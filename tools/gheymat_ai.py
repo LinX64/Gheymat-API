@@ -226,6 +226,11 @@ def shadow_signals(daily, signals_http, archive_root, now, log, env) -> None:
 
 def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=print, env=None, http=None,
              signals_http=None, archive_root=None, refresh_news: bool = True, live_prices=None) -> dict | None:
+    try:
+        import gheymat_clearing
+        gheymat_clearing.publish(write_doc, now, log)
+    except Exception as e:
+        log(f"ai: clearing skipped: {type(e).__name__}")
     news_ids = run_news(write_doc, load_doc, now, log, env, http, archive_root, refresh_news)
     state_dir = (os.environ if env is None else env).get("GHEYMAT_STATE_DIR") or None
     try:
