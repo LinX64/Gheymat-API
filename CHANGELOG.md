@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0 (2026-12-03)
+
+Feed for the 1.9 Pro wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). Wire shapes only gain a document; existing documents are unchanged.
+
+### Added
+- Sealed bank transfer times document (`v1/ai/clearing`): Paya cycle times, the Satna cut-off, weekday rules, closed weekdays and upcoming holidays, from `tools/clearing_schedule.json`; clients compute the schedule on device in Tehran time (#72).
+
 ## 1.8.1 (2026-11-26)
 
 Feed patch for the 1.8 wave. Clients: iOS 1.8.1 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes.
