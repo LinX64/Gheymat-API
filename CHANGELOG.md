@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.1 (2026-12-05)
+
+Feed patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes.
+
+### Added
+- Evaluation-only forecast range variants, scored every night against the published method by the pre-registered switch rule; one registered challenger decides the verdict (#75).
+
+### Changed
+- Unknown forecast method names raise instead of falling back to another band (#75).
+
+### Fixed
+- The daily accuracy report evaluates every night even without the export key; only the encrypted export needs it. Its summary also counts live forecasts above and below the range (#75).
+
 ## 1.9.0 (2026-12-03)
 
 Feed for the 1.9 Pro wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). Wire shapes only gain a document; existing documents are unchanged.
