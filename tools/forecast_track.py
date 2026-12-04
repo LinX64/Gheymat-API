@@ -16,6 +16,7 @@ INFO = b"forecast-log"
 NONCE_LEN = 12
 KEY_LEN = 32
 TRACK_LIMIT = 12
+WEEK_START = 5
 TRACK_KEYS = ("basisDate", "target", "likely", "low", "high", "actual", "hit")
 
 _warned = False
@@ -161,7 +162,21 @@ def previous_track(previous) -> list[dict]:
         return []
     kept = [dict(i) for i in items if _valid_entry(i)]
     kept.sort(key=lambda i: i["basisDate"], reverse=True)
-    return kept[:TRACK_LIMIT]
+    return kept
+
+
+def _week_of(text):
+    day = _day(text)
+    return None if day is None else day - timedelta(days=(day.weekday() - WEEK_START) % 7)
+
+
+def weekly(entries: list[dict]) -> list[dict]:
+    first = {}
+    for item in entries:
+        week = _week_of(item["basisDate"])
+        if week is not None and (week not in first or item["basisDate"] < first[week]["basisDate"]):
+            first[week] = item
+    return [first[w] for w in sorted(first, reverse=True)][:TRACK_LIMIT]
 
 
 def _day(text):
@@ -221,8 +236,7 @@ def merge_track(previous: list[dict], own: list[dict]) -> list[dict]:
     merged = {i["basisDate"]: i for i in own}
     for i in previous:
         merged[i["basisDate"]] = i
-    ordered = [merged[d] for d in sorted(merged, reverse=True)]
-    return ordered[:TRACK_LIMIT]
+    return weekly([merged[d] for d in sorted(merged, reverse=True)])
 
 
 def _skip(state: dict, e: Exception, log) -> None:
@@ -238,14 +252,14 @@ def _skip_code(e: Exception, log) -> None:
 def build_track(state: dict | None, code: str, points: list[dict], previous, log=print) -> list[dict]:
     fallback = previous_track(previous)
     if state is None or state["dead"]:
-        return fallback
+        return weekly(fallback)
     try:
         series = fc.Series(fc.clean_series(points))
         resolve_pending(state, code, series)
         return merge_track(fallback, own_track(state, code))
     except Exception as e:
         _skip_code(e, log)
-        return fallback
+        return weekly(fallback)
 
 
 def record_forecast(state: dict | None, doc: dict, log=print) -> None:

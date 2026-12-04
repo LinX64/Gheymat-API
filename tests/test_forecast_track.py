@@ -152,24 +152,62 @@ def test_corrupt_archive_keeps_the_previous_track(tmp_path):
     assert len(read_log(tmp_path)) == 1
 
 
+def resolved(state, day, actual=100.0, code="usd"):
+    target = (date.fromisoformat(day) + timedelta(days=7)).isoformat()
+    state["records"][day] = {"date": day, "codes": {code: {
+        "target": target, "low": 90.0, "likely": 100.0, "high": 110.0,
+        "actual": actual, "actualDate": target, "hit": True}}}
+
+
 def test_track_shape_order_and_cap(tmp_path):
     state = fresh_state(tmp_path)
-    for i in range(15):
-        day = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
-        target = (date(2026, 1, 8) + timedelta(days=i)).isoformat()
-        state["records"][day] = {"date": day, "codes": {"usd": {
-            "target": target, "low": 90.0, "likely": 100.0, "high": 110.0,
-            "actual": 100.0 + i, "actualDate": target, "hit": True}}}
+    first = date(2025, 10, 4)
+    for i in range(15 * 7):
+        day = first + timedelta(days=i)
+        if day.weekday() != 4:
+            resolved(state, day.isoformat(), 100.0 + i)
     state["records"]["2026-02-01"] = {"date": "2026-02-01", "codes": {"usd": {
         "target": "2026-02-08", "low": 90.0, "likely": 100.0, "high": 110.0,
         "actual": None, "actualDate": None, "hit": None}}}
     track = ft.build_track(state, "usd", [{"date": "2026-02-01", "price": 100.0}], None)
     assert len(track) == 12
     assert [t["basisDate"] for t in track] == sorted((t["basisDate"] for t in track), reverse=True)
-    assert track[0]["basisDate"] == "2026-01-15" and track[-1]["basisDate"] == "2026-01-04"
+    assert all(date.fromisoformat(t["basisDate"]).weekday() == 5 for t in track)
+    assert track[0]["basisDate"] == "2026-01-10" and track[-1]["basisDate"] == "2025-10-25"
     assert all(list(t) == list(ft.TRACK_KEYS) for t in track)
-    assert track[0] == {"basisDate": "2026-01-15", "target": "2026-01-22", "likely": 100.0, "low": 90.0,
-                        "high": 110.0, "actual": 114.0, "hit": True}
+    assert track[0] == {"basisDate": "2026-01-10", "target": "2026-01-17", "likely": 100.0, "low": 90.0,
+                        "high": 110.0, "actual": 198.0, "hit": True}
+
+
+def test_one_entry_per_saturday_to_friday_week():
+    days = ["2026-11-27", "2026-11-26", "2026-11-24", "2026-11-23", "2026-11-22", "2026-11-21", "2026-11-20"]
+    assert [t["basisDate"] for t in ft.weekly([entry(d) for d in days])] == ["2026-11-21", "2026-11-20"]
+
+
+def test_a_withheld_saturday_falls_to_the_next_day_of_its_week():
+    days = ["2026-11-25", "2026-11-23", "2026-11-17", "2026-11-15"]
+    assert [t["basisDate"] for t in ft.weekly([entry(d) for d in days])] == ["2026-11-23", "2026-11-15"]
+
+
+def test_a_published_week_entry_never_changes_as_the_week_resolves(tmp_path):
+    state = fresh_state(tmp_path)
+    resolved(state, "2026-11-21", 101.0)
+    resolved(state, "2026-11-28", 102.0)
+    before = ft.build_track(state, "usd", [{"date": "2026-12-05", "price": 100.0}], None)
+    for i, day in enumerate(("2026-11-29", "2026-11-30", "2026-12-01")):
+        resolved(state, day, 110.0 + i)
+    after = ft.build_track(state, "usd", [{"date": "2026-12-08", "price": 100.0}], {"track": before})
+    assert after == before
+    assert [t["basisDate"] for t in after] == ["2026-11-28", "2026-11-21"]
+
+
+def test_the_daily_track_of_the_previous_document_becomes_weekly(tmp_path):
+    previous = {"track": [entry(d) for d in ("2026-11-26", "2026-11-25", "2026-11-24", "2026-11-23")]}
+    assert [t["basisDate"] for t in ft.build_track(None, "usd", [], previous)] == ["2026-11-23"]
+    state = fresh_state(tmp_path)
+    resolved(state, "2026-11-22")
+    track = ft.build_track(state, "usd", [{"date": "2026-12-01", "price": 100.0}], previous)
+    assert [t["basisDate"] for t in track] == ["2026-11-22"]
 
 
 def test_published_values_win_over_the_archive_in_the_merge(tmp_path):
