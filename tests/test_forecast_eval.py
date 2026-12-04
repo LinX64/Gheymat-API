@@ -54,7 +54,7 @@ def test_no_lookahead_detects_future_leak(monkeypatch):
     original = fc.backtest
     returns = fc.Series(fc.clean_series(pts)).horizon_returns()
 
-    for method in fc.METHODS:
+    for method in fc.FILTERED_METHODS | fc.EMPIRICAL_METHODS:
         def leaky(series, rets, m=method, band_fn=None, _method=method):
             return original(
                 series, rets, m,

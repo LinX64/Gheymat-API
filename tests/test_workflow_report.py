@@ -64,8 +64,8 @@ def test_report_secrets_only_in_build_step():
         assert name in step
     for name in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY"):
         assert name not in before
-    assert before.count("GHEYMAT_OWNER_PUBKEY") == 1
-    assert "secrets.GHEYMAT_OWNER_PUBKEY != ''" in before
+    assert "GHEYMAT_OWNER_PUBKEY" not in before
+    assert TEXT.count("GHEYMAT_OWNER_PUBKEY") == step.count("GHEYMAT_OWNER_PUBKEY")
 
 
 def test_report_upload_pinned_with_retention():
@@ -101,3 +101,10 @@ def test_the_day_is_claimed_before_any_long_work():
 def test_nothing_gets_a_token_it_does_not_need_and_the_build_step_is_capped():
     build = job("report").split("- name: Build report")[1].split("- name: Warn when nothing was produced")[0]
     assert "GH_TOKEN" not in build and "timeout-minutes: 3" in build
+
+
+def test_warning_depends_on_evaluation_not_export():
+    body = job("report")
+    warn = body.split("- name: Warn when nothing was produced")[1].split("- name: Upload report")[0]
+    assert "if: always() && steps.check.outputs.skip == 'false' && steps.run.outputs.evaluated != 'true'" in warn
+    assert "REPORT_KEYED" not in TEXT

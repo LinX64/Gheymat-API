@@ -73,7 +73,7 @@ def evaluate(points: list[dict], method: str) -> dict | None:
     return _metrics(weeks, method) if weeks else None
 
 
-PUBLISHED_METHODS = tuple(m for m in fc.METHODS if m not in fc.BLEND_METHODS)
+PUBLISHED_METHODS = ("fhs", "eq")
 
 
 def compare(points: list[dict], methods=PUBLISHED_METHODS) -> dict:
@@ -106,11 +106,15 @@ def check_no_lookahead(points: list[dict], method: str, cut) -> bool:
     full = fc.Series(closes)
     weeks = fc.backtest(full, full.horizon_returns(), method)
     head = fc.Series([c for c in closes if c[0] <= cut])
-    head_returns = head.horizon_returns(method)
+    composed = method in fc.COMPOSED_METHODS
+    head_returns = None if composed else head.horizon_returns(method)
     for w in weeks:
         if w["basisDate"] + timedelta(days=fc.HORIZON_DAYS) > cut:
             continue
-        band = fc.band_at(head_returns, w["basisDate"], head.sigma_at(w["basisDate"], method), method)
+        if composed:
+            band = fc.method_band(head, w["basisDate"], method)
+        else:
+            band = fc.band_at(head_returns, w["basisDate"], head.sigma_at(w["basisDate"], method), method)
         if band is None:
             return False
         expected = tuple(w["basis"] * math.exp(x) for x in band)
@@ -168,8 +172,6 @@ MIN_CODE_SHARE = 2 / 3
 HOLDOUT_WEEKS = 52
 PRIMARY_CODE = "usd"
 BINS = ("low", "mid", "high")
-TERCILE_LOW = 1 / 3
-TERCILE_HIGH = 2 / 3
 
 
 def sigma_percentile(series, basis_date) -> float | None:
@@ -184,12 +186,7 @@ def sigma_percentile(series, basis_date) -> float | None:
     return (less + 0.5 * equal) / len(trailing)
 
 
-def regime_bin(pct: float) -> str:
-    if pct < TERCILE_LOW:
-        return "low"
-    if pct >= TERCILE_HIGH:
-        return "high"
-    return "mid"
+regime_bin = fc.regime_bin
 
 
 def _features(series, returns, basis_date, basis_price) -> tuple[float | None, bool]:
@@ -359,16 +356,29 @@ SWITCH_MIN_CODE_SHARE = 2 / 3
 SWITCH_HOLDOUT_WEEKS = 52
 
 
-def switch_rows(points: list[dict], method: str) -> list[dict] | None:
+def switch_rows_many(points: list[dict], methods) -> dict:
     closes = fc.clean_series(points)
     if not closes:
-        return None
+        return {m: None for m in methods}
     series = fc.Series(closes)
-    weeks = fc.backtest(series, series.horizon_returns(method), method)
-    if len(weeks) < fc.MIN_BACKTEST_WEEKS:
-        return None
-    return [{"basisDate": w["basisDate"], "inside": w["inside"], "intervalScore": w["intervalScore"],
-             "pct": sigma_percentile(series, w["basisDate"])} for w in weeks]
+    pcts = {}
+    out = {}
+    for method in methods:
+        returns = series.returns_for(None if method in fc.COMPOSED_METHODS else method)
+        weeks = fc.backtest(series, returns, method)
+        if len(weeks) < fc.MIN_BACKTEST_WEEKS:
+            out[method] = None
+            continue
+        for w in weeks:
+            if w["basisDate"] not in pcts:
+                pcts[w["basisDate"]] = sigma_percentile(series, w["basisDate"])
+        out[method] = [{"basisDate": w["basisDate"], "inside": w["inside"], "intervalScore": w["intervalScore"],
+                        "pct": pcts[w["basisDate"]]} for w in weeks]
+    return out
+
+
+def switch_rows(points: list[dict], method: str) -> list[dict] | None:
+    return switch_rows_many(points, [method])[method]
 
 
 def _paired(default_rows: list[dict], candidate_rows: list[dict]) -> list[tuple[dict, dict]]:
@@ -395,10 +405,7 @@ def _positive(x) -> bool:
     return x is not None and x > 0
 
 
-def switch_decision(default_outcomes: dict, candidate_outcomes: dict) -> dict:
-    def out(switch, reason):
-        return {"switch": switch, "reason": reason}
-
+def _per_code_pairs(default_outcomes: dict, candidate_outcomes: dict) -> dict:
     per_code = {}
     for code in sorted(set(default_outcomes) & set(candidate_outcomes)):
         d, c = default_outcomes[code], candidate_outcomes[code]
@@ -406,6 +413,29 @@ def switch_decision(default_outcomes: dict, candidate_outcomes: dict) -> dict:
             pairs = _paired(d, c)
             if len(pairs) > SWITCH_HOLDOUT_WEEKS:
                 per_code[code] = (pairs[:-SWITCH_HOLDOUT_WEEKS], pairs[-SWITCH_HOLDOUT_WEEKS:])
+    return per_code
+
+
+def switch_stats(default_outcomes: dict, candidate_outcomes: dict, since=None) -> dict:
+    per_code = _per_code_pairs(default_outcomes, candidate_outcomes)
+    agree = 0
+    for pre, _ in per_code.values():
+        st = _pair_stats(pre)
+        if _positive(st["gain"]) and _positive(st["lowGain"]):
+            agree += 1
+    recent = None
+    if since is not None:
+        recent = _pair_stats([p for pre, tail in per_code.values() for p in pre + tail if p[0]["basisDate"] >= since])
+    return {"pre": _pair_stats([p for pre, _ in per_code.values() for p in pre]),
+            "holdout": _pair_stats([p for _, tail in per_code.values() for p in tail]),
+            "since": recent, "codesAgree": agree, "codesPaired": len(per_code)}
+
+
+def switch_decision(default_outcomes: dict, candidate_outcomes: dict) -> dict:
+    def out(switch, reason):
+        return {"switch": switch, "reason": reason}
+
+    per_code = _per_code_pairs(default_outcomes, candidate_outcomes)
     if not per_code:
         return out(False, "no-data")
     pooled = [p for pre, _ in per_code.values() for p in pre]

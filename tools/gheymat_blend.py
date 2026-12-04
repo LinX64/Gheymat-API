@@ -208,7 +208,7 @@ def _aligned(baseline_weeks, variant_weeks):
 
 def best_variant(code, series, returns, signal_ctx, baseline_weeks=None, method=fc.DEFAULT_METHOD):
     report = {}
-    if signal_ctx is None or not series.dates:
+    if signal_ctx is None or not series.dates or method in fc.COMPOSED_METHODS:
         return {"name": "baseline", "spec": None, "report": report}
     if baseline_weeks is None:
         baseline_weeks = fc.backtest(series, returns, method)
@@ -288,7 +288,7 @@ def method_name(method, suffix):
 
 def expected_methods(signal_ctx, method=fc.DEFAULT_METHOD):
     names = {fc.METHODS[method]}
-    if signal_ctx is not None:
+    if signal_ctx is not None and method not in fc.COMPOSED_METHODS:
         for spec in VARIANTS:
             if spec["signal"] is not None and signal_ctx.has(spec["signal"]):
                 names.add(method_name(method, spec["suffix"]))

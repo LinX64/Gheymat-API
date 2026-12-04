@@ -63,7 +63,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPORT_FORCE: ${{ inputs.force_report && 'true' || 'false' }}
-          REPORT_KEYED: ${{ secrets.GHEYMAT_OWNER_PUBKEY != '' && 'true' || 'false' }}
         run: python3 tools/accuracy_report.py --check
 
       - name: Mark the day
@@ -112,7 +111,7 @@ jobs:
         run: python tools/accuracy_report.py
 
       - name: Warn when nothing was produced
-        if: always() && steps.check.outputs.skip == 'false' && steps.run.outputs.report != 'true'
+        if: always() && steps.check.outputs.skip == 'false' && steps.run.outputs.evaluated != 'true'
         continue-on-error: true
         run: echo "::warning::report not produced"
 
