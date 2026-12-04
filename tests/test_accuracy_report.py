@@ -1,12 +1,14 @@
 import base64
 import json
+import math
 import os
 import pathlib
+import random
 import re
 import subprocess
 import sys
 import types
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -128,21 +130,41 @@ def test_run_gap_boundary(monkeypatch, tmp_path):
     assert any(line.startswith("report: codes=1") for line in logs)
 
 
-def test_check_skips_when_not_keyed(tmp_path):
-    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(tmp_path / "o"), "REPORT_KEYED": "false"}
+@pytest.mark.parametrize("keyed", [None, "false"])
+def test_check_does_not_skip_when_not_keyed(tmp_path, keyed):
+    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(tmp_path / "o")}
+    if keyed is not None:
+        env["REPORT_KEYED"] = keyed
     fake = runner("0")
     logs = []
-    assert ar.check(env, CLOSED, logs.append, fake) is True
-    assert fake.calls == [] and logs == ["report not exported (no key)"]
-    env["REPORT_KEYED"] = "true"
-    assert ar.check(env, CLOSED, lambda *_: None, runner("0")) is False
+    assert ar.check(env, CLOSED, logs.append, fake) is False
+    assert len(fake.calls) == 1 and logs == []
+    assert read_out(tmp_path / "o")["skip"] == "false"
 
 
 def test_run_exits_at_once_when_window_close(monkeypatch, tmp_path):
     monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: pytest.fail("fetched"))
     logs = []
     assert ar.run({"GITHUB_OUTPUT": str(tmp_path / "o")}, NEAR_OPEN, logs.append, lambda: 0.0) == 0
-    assert read_out(tmp_path / "o") == {"report": "false"}
+    assert read_out(tmp_path / "o") == {"report": "false", "evaluated": "false"}
+
+
+def test_invalid_key_and_missing_history_emit_not_evaluated(monkeypatch, tmp_path):
+    out = tmp_path / "o"
+    monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: pytest.fail("fetched"))
+    ar.run({"GHEYMAT_OWNER_PUBKEY": "not-a-key", "GITHUB_OUTPUT": str(out)}, CLOSED, lambda *_: None, lambda: 0.0)
+    assert read_out(out) == {"report": "false", "evaluated": "false"}
+    out2 = tmp_path / "p"
+    monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: None)
+    ar.run({"GITHUB_OUTPUT": str(out2)}, CLOSED, lambda *_: None, lambda: 0.0)
+    assert read_out(out2) == {"report": "false", "evaluated": "false"}
+
+
+def test_main_exception_emits_not_evaluated(monkeypatch, tmp_path):
+    monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: daily_of(["alpha"]))
+    monkeypatch.setattr(ar, "build", lambda *a, **k: 1 / 0)
+    assert ar.main([], {"GITHUB_OUTPUT": str(tmp_path / "o")}, CLOSED, lambda *_: None, lambda: 0.0) == 0
+    assert read_out(tmp_path / "o") == {"report": "false", "evaluated": "false"}
 
 
 def test_quality_clean():
@@ -209,7 +231,34 @@ def test_track_stats(tmp_path):
     out = ar.track_stats(tmp_path, env)
     assert out["scored"] == 3 and out["hits"] == 2
     assert out["rate"] == pytest.approx(2 / 3)
-    assert out["codes"]["alpha"] == {"scored": 2, "hits": 2}
+    assert out["codes"]["alpha"] == {"scored": 2, "hits": 2, "above": 0, "below": 0}
+
+
+def test_track_stats_above_below_and_days(tmp_path):
+    env = {"GHEYMAT_PAYLOAD_KEY": KEY}
+    write_track(tmp_path, env, [
+        {"date": "2026-01-01", "codes": {
+            "alpha": {"actual": 12, "low": 8, "high": 10, "hit": False},
+            "beta": {"actual": 5, "low": 8, "high": 10, "hit": False}}},
+        {"date": "2026-01-02", "codes": {
+            "alpha": {"actual": 9, "low": 8, "high": 10, "hit": True},
+            "beta": {"actual": "x", "low": 8, "high": 10, "hit": True}}},
+        {"date": "2026-01-03", "codes": {
+            "alpha": {"actual": None, "low": 8, "high": 10, "hit": None},
+            "beta": {"actual": 20, "low": 8, "high": 10, "hit": False}}},
+        {"date": "2026-01-04", "codes": {"alpha": {"actual": 11, "low": 8, "high": 10, "hit": False}}},
+        {"date": "2026-01-05", "codes": {"alpha": {"actual": None, "low": 8, "high": 10, "hit": None}}},
+    ])
+    out = ar.track_stats(tmp_path, env)
+    assert out["scored"] == 6 and out["hits"] == 2
+    assert out["above"] == 3 and out["below"] == 1 and out["days"] == 4
+    assert out["codes"]["alpha"] == {"scored": 3, "hits": 1, "above": 2, "below": 0}
+    assert out["codes"]["beta"] == {"scored": 3, "hits": 1, "above": 1, "below": 1}
+
+
+def test_track_stats_empty_shape(tmp_path):
+    out = ar.track_stats(tmp_path, {"GHEYMAT_PAYLOAD_KEY": KEY})
+    assert out == {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0}
 
 
 def test_track_stats_missing_or_wrong_key(tmp_path):
@@ -240,11 +289,19 @@ def daily_of(codes):
     return {"codes": {c: series([100000 + (i % 7) * 1111 for i in range(60)]) for c in codes}}
 
 
+def stub_challenger(monkeypatch, watched=()):
+    import gheymat_forecast as fc
+    monkeypatch.setattr(fc, "CHALLENGER", "fhs2", raising=False)
+    monkeypatch.setattr(fc, "WATCHED", watched, raising=False)
+    monkeypatch.setattr(fc, "CHALLENGER_SINCE", date(2026, 2, 1), raising=False)
+
+
 def stub_eval(monkeypatch, passing=True):
     monkeypatch.setattr(ar, "evaluate_code", lambda code, s, t, g: {
         "diag": {"coverage": 0.8, "weeks": 10}, "pass": passing, "reason": None, "compare": {}, "regime": None})
     import forecast_eval
-    monkeypatch.setattr(forecast_eval, "switch_rows", lambda points, method: None)
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", lambda points, methods: {m: None for m in methods}, raising=False)
+    stub_challenger(monkeypatch)
 
 
 def test_report_round_trip_and_clean_logs(monkeypatch, tmp_path):
@@ -258,7 +315,7 @@ def test_report_round_trip_and_clean_logs(monkeypatch, tmp_path):
            "GITHUB_REPOSITORY": "owner/repo"}
     logs = []
     assert ar.main([], env, CLOSED, logs.append, lambda: 0.0) == 0
-    assert read_out(tmp_path / "o") == {"report": "true"}
+    assert read_out(tmp_path / "o") == {"report": "true", "evaluated": "true"}
     sealed = (tmp_path / "out" / "report.bin").read_bytes()
     body = json.loads(night_export.decrypt_report(private.read_bytes(), sealed))
     assert set(body["codes"]) == {"alpha", "beta"}
@@ -269,10 +326,10 @@ def test_report_round_trip_and_clean_logs(monkeypatch, tmp_path):
     assert "http" not in text and "github.com" not in text
     assert not re.search(r"\d{4,}", text)
     allowed = re.compile(r"report: codes=\d+ passing=\d+ quality_issues=\d+ live_scored=\d+ "
-                         r"seconds=\d+ partial=(yes|no)|report: skipped \([a-z ]+\)|report not exported \(no key\)|"
+                         r"live_inside=\d+ live_above=\d+ live_below=\d+ seconds=\d+ partial=(yes|no)|report: skipped \([a-z ]+\)|report not exported \(no key\)|"
                          r"report: [a-z ]+ failed \(\w+\)|" + SWITCH_LINE.pattern)
     assert all(allowed.fullmatch(line) for line in logs), logs
-    assert "codes=2 passing=2 quality_issues=0 live_scored=0" in text
+    assert "codes=2 passing=2 quality_issues=0 live_scored=0 live_inside=0 live_above=0 live_below=0" in text
     assert "partial=no" in text
 
 
@@ -284,7 +341,7 @@ def test_no_owner_key_computes_but_does_not_export(monkeypatch, tmp_path):
     assert ar.run(env, CLOSED, logs.append, lambda: 0.0) == 0
     assert "report not exported (no key)" in logs
     assert not (tmp_path / "out").exists()
-    assert read_out(tmp_path / "o") == {"report": "false"}
+    assert read_out(tmp_path / "o") == {"report": "false", "evaluated": "true"}
 
 
 def test_time_budget_marks_partial(monkeypatch, tmp_path):
@@ -358,7 +415,11 @@ def read_body(private, tmp_path):
 def stub_switch(monkeypatch, decision):
     import forecast_eval
     calls = []
-    monkeypatch.setattr(forecast_eval, "switch_rows", lambda points, method: [{"m": method}])
+    stub_challenger(monkeypatch)
+    monkeypatch.setattr(forecast_eval, "switch_rows_many",
+                        lambda points, methods: {m: [{"m": m}] for m in methods}, raising=False)
+    monkeypatch.setattr(forecast_eval, "switch_stats",
+                        lambda default, other, since=None: {"n": len(default), "since": since}, raising=False)
 
     def decide(default, candidate):
         calls.append((default, candidate))
@@ -391,7 +452,9 @@ def test_switch_verdict_reaches_log_and_body(monkeypatch, tmp_path, switch, reas
     assert set(calls[0][0]) == {"alpha", "beta", "gamma"} and set(calls[0][1]) == {"alpha", "beta", "gamma"}
     assert calls[0][0]["alpha"] == [{"m": "fhs"}] and calls[0][1]["alpha"] == [{"m": "fhs2"}]
     body = read_body(private, tmp_path)
-    assert body["switch"] == {"verdict": "PASS" if switch else "FAIL", "reason": reason, "pooled": 3}
+    assert body["switch"] == {"verdict": "PASS" if switch else "FAIL", "reason": reason, "pooled": 3,
+                              "challenger": "fhs2", "since": "2026-02-01", "stats": {"n": 3, "since": "2026-02-01"},
+                              "watched": {}, "watchedPartial": False}
 
 
 def test_switch_unknown_reason_is_not_printed(monkeypatch, tmp_path):
@@ -410,10 +473,10 @@ def test_switch_partial_when_budget_runs_out(monkeypatch, tmp_path):
     import forecast_eval
     now = {"v": 0.0}
 
-    def slow(points, method):
+    def slow(points, methods):
         now["v"] += 200
-        return [{"m": method}]
-    monkeypatch.setattr(forecast_eval, "switch_rows", slow)
+        return {m: [{"m": m}] for m in methods}
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", slow, raising=False)
     monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: daily_of(["a", "b", "c"]))
     private, env = switch_env(tmp_path)
     logs = []
@@ -443,17 +506,18 @@ def test_switch_failure_gives_na_and_report_still_written(monkeypatch, tmp_path)
     logs = []
     assert ar.run(env, CLOSED, logs.append, lambda: 0.0) == 0
     assert "report: switch=NA" in logs
-    assert read_out(tmp_path / "o") == {"report": "true"}
+    assert read_out(tmp_path / "o") == {"report": "true", "evaluated": "true"}
     body = read_body(private, tmp_path)
     assert set(body["codes"]) == {"alpha", "beta"} and body["switch"]["verdict"] == "NA"
-    assert any(line.startswith("report: codes=2 passing=2 quality_issues=0 live_scored=0") for line in logs)
+    assert any(line.startswith("report: codes=2 passing=2 quality_issues=0 live_scored=0 live_inside=0") for line in logs)
     assert all("987654" not in line for line in logs)
 
 
 def test_switch_row_failure_gives_na(monkeypatch, tmp_path):
     stub_eval(monkeypatch)
     import forecast_eval
-    monkeypatch.setattr(forecast_eval, "switch_rows", lambda p, m: 1 / 0)
+    stub_challenger(monkeypatch)
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", lambda p, m: 1 / 0, raising=False)
     monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: daily_of(["alpha"]))
     logs = []
     assert ar.run({"GITHUB_OUTPUT": str(tmp_path / "o")}, CLOSED, logs.append, lambda: 0.0) == 0
@@ -464,7 +528,7 @@ def test_switch_skips_codes_without_rows(monkeypatch, tmp_path):
     stub_eval(monkeypatch)
     calls = stub_switch(monkeypatch, {"switch": False, "reason": "no-data"})
     import forecast_eval
-    monkeypatch.setattr(forecast_eval, "switch_rows", lambda p, m: None)
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", lambda p, ms: {m: None for m in ms}, raising=False)
     monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: daily_of(["alpha", "beta"]))
     logs = []
     ar.run({"GITHUB_OUTPUT": str(tmp_path / "o")}, CLOSED, logs.append, lambda: 0.0)
@@ -495,12 +559,12 @@ def test_switch_pools_only_codes_with_both_methods(monkeypatch, tmp_path):
     import forecast_eval
     seen = []
 
-    def rows(points, method):
-        seen.append(method)
-        if len(seen) <= 2:
-            return [{"m": method}] if method == "fhs" else None
-        return [{"m": method}]
-    monkeypatch.setattr(forecast_eval, "switch_rows", rows)
+    def rows(points, methods):
+        seen.append(methods)
+        if len(seen) == 1:
+            return {"fhs": [{"m": "fhs"}], "fhs2": None}
+        return {m: [{"m": m}] for m in methods}
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", rows, raising=False)
     monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: daily_of(["alpha", "beta"]))
     private, env = switch_env(tmp_path)
     ar.run(env, CLOSED, lambda line: None, lambda: 0.0)
@@ -515,11 +579,10 @@ def test_switch_partial_between_method_calls(monkeypatch, tmp_path):
     import forecast_eval
     now = {"v": 0.0}
 
-    def rows(points, method):
-        if method == "fhs":
-            now["v"] += 200
-        return [{"m": method}]
-    monkeypatch.setattr(forecast_eval, "switch_rows", rows)
+    def rows(points, methods):
+        now["v"] += 200
+        return {m: [{"m": m}] for m in methods}
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", rows, raising=False)
     monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: daily_of(["a"]))
     logs = []
     ar.run({"GITHUB_OUTPUT": str(tmp_path / "o")}, CLOSED, logs.append, lambda: now["v"])
@@ -562,3 +625,140 @@ def test_report_judges_day_window_only_for_day_gap():
     morning = datetime(2026, 11, 21, 4, 30, tzinfo=timezone.utc).timestamp()
     assert ar.window_too_close(morning - 301) is False
     assert ar.window_too_close(morning - 299) is True
+
+
+def direct_switch(monkeypatch, watched=("w1", "w2"), decisions=None, rows=None, stats=None):
+    import forecast_eval
+    stub_challenger(monkeypatch, watched)
+    seen = []
+    decisions = decisions or {}
+
+    def many(points, methods):
+        seen.append(methods)
+        if rows:
+            return rows(methods)
+        return {m: [{"m": m}] for m in methods}
+
+    def decide(default, other):
+        method = next(iter(other.values()))[0]["m"]
+        outcome = decisions.get(method, {"switch": True, "reason": "all-conditions-met"})
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", many, raising=False)
+    monkeypatch.setattr(forecast_eval, "switch_decision", decide)
+    monkeypatch.setattr(forecast_eval, "switch_stats",
+                        lambda default, other, since=None: {"m": next(iter(other.values()))[0]["m"], "since": since},
+                        raising=False)
+    return seen
+
+
+def run_switch(clock=lambda: 0.0, codes=("alpha", "beta"), partial=False):
+    daily = daily_of(list(codes))
+    return ar.switch_outcome(daily, list(codes), partial, clock, 0.0)
+
+
+def test_switch_outcome_challenger_decides_and_watched_are_stored(monkeypatch):
+    seen = direct_switch(monkeypatch, decisions={"fhs2": {"switch": True, "reason": "all-conditions-met"},
+                                                 "w1": {"switch": False, "reason": "score-gain"},
+                                                 "w2": {"switch": True, "reason": "all-conditions-met"}})
+    out = run_switch()
+    assert out["verdict"] == "PASS" and out["reason"] == "all-conditions-met" and out["pooled"] == 2
+    assert out["challenger"] == "fhs2" and out["since"] == "2026-02-01"
+    assert out["stats"] == {"m": "fhs2", "since": date(2026, 2, 1)}
+    assert seen[:2] == [("fhs", "fhs2")] * 2
+    assert out["watched"] == {
+        "w1": {"verdict": "FAIL", "reason": "score-gain", "stats": {"m": "w1", "since": None}},
+        "w2": {"verdict": "PASS", "reason": "all-conditions-met", "stats": {"m": "w2", "since": None}}}
+    assert out["watchedPartial"] is False
+    assert seen[2:] == [("w1",), ("w1",), ("w2",), ("w2",)]
+
+
+def test_switch_outcome_challenger_fail_still_runs_watched(monkeypatch):
+    direct_switch(monkeypatch, watched=("w1",), decisions={"fhs2": {"switch": False, "reason": "holdout"}})
+    out = run_switch()
+    assert out["verdict"] == "FAIL" and out["reason"] == "holdout" and set(out["watched"]) == {"w1"}
+
+
+def test_switch_outcome_partial_and_na_keep_empty_watched(monkeypatch):
+    seen = direct_switch(monkeypatch)
+    out = run_switch(partial=True)
+    assert out["verdict"] == "PARTIAL" and out["watched"] == {} and out["watchedPartial"] is False
+    assert out["stats"] is None and seen == []
+    direct_switch(monkeypatch, decisions={"fhs2": {"switch": True, "reason": "no-data"}})
+    out = run_switch()
+    assert out["verdict"] == "NA" and out["stats"] is None and out["watched"] == {}
+    assert out["watchedPartial"] is False
+
+
+def test_switch_outcome_budget_out_in_pass_one_is_partial(monkeypatch):
+    now = {"v": 0.0}
+
+    def rows(methods):
+        now["v"] += 200
+        return {m: [{"m": m}] for m in methods}
+    direct_switch(monkeypatch, rows=rows)
+    out = run_switch(clock=lambda: now["v"])
+    assert out["verdict"] == "PARTIAL" and out["watched"] == {} and out["stats"] is None
+
+
+def test_switch_outcome_budget_out_in_pass_two_keeps_verdict(monkeypatch):
+    now = {"v": 0.0}
+
+    def rows(methods):
+        if methods == ("w2",):
+            now["v"] += 200
+        return {m: [{"m": m}] for m in methods}
+    direct_switch(monkeypatch, rows=rows)
+    out = run_switch(clock=lambda: now["v"])
+    assert out["verdict"] == "PASS" and out["pooled"] == 2 and out["stats"]["m"] == "fhs2"
+    assert set(out["watched"]) == {"w1"} and out["watchedPartial"] is True
+
+
+def test_switch_outcome_exception_in_pass_two_keeps_verdict(monkeypatch):
+    direct_switch(monkeypatch, decisions={"w1": ValueError("x")})
+    out = run_switch()
+    assert out["verdict"] == "PASS" and out["reason"] == "all-conditions-met" and out["pooled"] == 2
+    assert out["stats"]["m"] == "fhs2" and set(out["watched"]) == {"w2"}
+
+
+def test_switch_outcome_rows_exception_in_pass_two_keeps_verdict(monkeypatch):
+    def rows(methods):
+        if methods == ("w1",):
+            raise ValueError("x")
+        return {m: [{"m": m}] for m in methods}
+    direct_switch(monkeypatch, rows=rows)
+    out = run_switch()
+    assert out["verdict"] == "PASS" and set(out["watched"]) == {"w2"} and out["watchedPartial"] is False
+
+
+def test_switch_line_never_names_a_method(monkeypatch):
+    direct_switch(monkeypatch)
+    out = run_switch()
+    line = ar.switch_line(out)
+    assert line == "report: switch=PASS reason=all-conditions-met"
+    for name in ("fhs", "fhs2", "w1", "w2", out["challenger"]):
+        assert name not in line
+
+
+def test_switch_outcome_runs_the_real_methods():
+    import gheymat_forecast as fc
+
+    def walk(seed):
+        rng = random.Random(seed)
+        day, price, out = date(2018, 1, 1), 50000.0, {}
+        while day <= date(2026, 11, 1):
+            if day.weekday() != fc.FRIDAY:
+                price *= math.exp(rng.gauss(0.0, 0.02 if day.year > 2023 else 0.006))
+                out[day.isoformat()] = [None, round(price, 2)]
+            day += timedelta(days=1)
+        return out
+
+    daily = {"codes": {"alpha": walk(3), "beta": walk(4)}}
+    out = ar.switch_outcome(daily, ["alpha", "beta"], False, lambda: 0.0, 0.0)
+    assert out["verdict"] in ("PASS", "FAIL") and out["reason"] in ar.SWITCH_REASONS
+    assert out["pooled"] == 2 and out["challenger"] == fc.CHALLENGER
+    assert out["since"] == fc.CHALLENGER_SINCE.isoformat()
+    assert set(out["watched"]) == set(fc.WATCHED) and out["watchedPartial"] is False
+    assert json.loads(json.dumps(out)) == out
+    assert SWITCH_LINE.fullmatch(ar.switch_line(out))
