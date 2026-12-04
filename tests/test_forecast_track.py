@@ -492,3 +492,26 @@ def test_a_plain_leftover_that_is_not_json_is_dropped(tmp_path):
     assert state["records"] == {} and state["changed"] is True
     assert ft.flush(state) is True
     assert not (folder / "forecast-log.json").exists() and read_log(tmp_path) == []
+
+
+def daily_previous(weeks):
+    first = date(2026, 1, 3)
+    days = [first + timedelta(days=i) for i in range(weeks * 7) if (first + timedelta(days=i)).weekday() != 4]
+    return {"track": [entry(d.isoformat()) for d in reversed(days)]}
+
+
+def test_a_dead_log_still_publishes_a_weekly_capped_track(tmp_path):
+    state = fresh_state(tmp_path)
+    state["dead"] = True
+    track = ft.build_track(state, "usd", [], daily_previous(15))
+    assert len(track) == 12 and all(date.fromisoformat(t["basisDate"]).weekday() == 5 for t in track)
+
+
+def test_a_failing_code_still_publishes_a_weekly_capped_track(tmp_path, monkeypatch):
+    state = fresh_state(tmp_path)
+
+    def boom(*_args):
+        raise RuntimeError("x")
+    monkeypatch.setattr(ft, "resolve_pending", boom)
+    track = ft.build_track(state, "usd", [{"date": "2026-04-20", "price": 100.0}], daily_previous(15), lambda *_: None)
+    assert len(track) == 12 and all(date.fromisoformat(t["basisDate"]).weekday() == 5 for t in track)
