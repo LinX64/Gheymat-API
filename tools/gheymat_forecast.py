@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right, insort
 from datetime import date, timedelta
 from statistics import median
 
-METHODS = {"fhs": "filtered-quantile-v1", "eq": "empirical-quantile-v1", "fhs2": "filtered-quantile-v2"}
+METHODS = {"fhs": "filtered-quantile-v1", "eq": "empirical-quantile-v1", "fhs2": "filtered-quantile-v2",
+           "regime": "regime-quantile-v1", "mix": "blended-quantile-v1", "mix2": "blended-quantile-v2"}
 DEFAULT_METHOD = "fhs"
 METHOD = METHODS[DEFAULT_METHOD]
 EWMA_LAMBDA = 0.94
@@ -14,6 +15,16 @@ BLEND_WEIGHT = 0.5
 BLEND_LONG_RETURNS = 250
 BLEND_METHODS = frozenset({"fhs2"})
 FILTERED_METHODS = frozenset({"fhs", "fhs2"})
+EMPIRICAL_METHODS = frozenset({"eq"})
+REGIME_METHODS = frozenset({"regime"})
+MIXES = {"mix": ("fhs", "regime"), "mix2": ("fhs2", "regime")}
+COMPOSED_METHODS = REGIME_METHODS | frozenset(MIXES)
+CHALLENGER = "mix"
+WATCHED = ("fhs2", "regime", "mix2")
+CHALLENGER_SINCE = date(2026, 12, 5)
+REGIME_MIN_RETURNS = 100
+TERCILE_LOW = 1 / 3
+TERCILE_HIGH = 2 / 3
 MIN_SIGMA = 1e-5
 HORIZON_DAYS = 7
 BAND = 0.8
@@ -53,14 +64,32 @@ def quantile(sorted_values, q):
     return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (pos - lo)
 
 
+def regime_bin(pct):
+    if pct < TERCILE_LOW:
+        return "low"
+    if pct >= TERCILE_HIGH:
+        return "high"
+    return "mid"
+
+
+def _check_method(method):
+    if method is not None and (method not in METHODS or method in MIXES):
+        raise ValueError(method)
+
+
 class Series:
     def __init__(self, closes):
         self.dates = [d for d, _ in closes]
         self.prices = [p for _, p in closes]
         self.sigma = ewma_sigma(self.prices)
         self._blend = None
+        self._returns = {}
+        self._regimes = None
+        self._regime_by_date = None
+        self._bands = {}
 
     def sigma_for(self, method=None):
+        _check_method(method)
         if method in BLEND_METHODS:
             if self._blend is None:
                 self._blend = blended_sigma(self.prices, self.sigma)
@@ -76,6 +105,42 @@ class Series:
         if i < 0 or self.dates[i] < earliest:
             return None
         return self.dates[i], self.prices[i]
+
+    def returns_for(self, method=None):
+        _check_method(method)
+        key = method in BLEND_METHODS
+        if key not in self._returns:
+            self._returns[key] = self.horizon_returns(method)
+        return self._returns[key]
+
+    def regimes(self):
+        if self._regimes is None:
+            window, out, lo, hi = [], [], 0, 0
+            for i, d in enumerate(self.dates):
+                while hi < i:
+                    insort(window, self.sigma[hi])
+                    hi += 1
+                new_lo = bisect_left(self.dates, d - timedelta(days=LOOKBACK_DAYS))
+                while lo < new_lo:
+                    del window[bisect_left(window, self.sigma[lo])]
+                    lo += 1
+                if i - lo < MIN_RETURNS_FOR_BAND:
+                    out.append(None)
+                    continue
+                now = self.sigma[i]
+                less = bisect_left(window, now)
+                equal = bisect_right(window, now) - less
+                out.append(regime_bin((less + 0.5 * equal) / len(window)))
+            self._regimes = out
+        return self._regimes
+
+    def regime_of(self, day):
+        if self._regime_by_date is None:
+            self._regime_by_date = dict(zip(self.dates, self.regimes()))
+        if day in self._regime_by_date:
+            return self._regime_by_date[day]
+        i = bisect_right(self.dates, day) - 1
+        return self.regimes()[i] if i >= 0 else None
 
     def horizon_returns(self, method=None):
         out = []
@@ -120,6 +185,8 @@ def blended_sigma(prices, ewma=None, weight=BLEND_WEIGHT, long_returns=BLEND_LON
 
 
 def band_at(returns, basis_date, sigma_now=None, method=DEFAULT_METHOD):
+    if method not in FILTERED_METHODS and method not in EMPIRICAL_METHODS:
+        raise ValueError(method)
     earliest = basis_date - timedelta(days=LOOKBACK_DAYS)
     window = [(r, s) for b, t, r, s in returns if t <= basis_date and b >= earliest]
     if len(window) < MIN_RETURNS_FOR_BAND:
@@ -131,6 +198,33 @@ def band_at(returns, basis_date, sigma_now=None, method=DEFAULT_METHOD):
         return tuple(quantile(usable, q) * sigma_now for q in (Q_LOW, Q_MID, Q_HIGH))
     usable = sorted(r for r, _ in window)
     return quantile(usable, Q_LOW), quantile(usable, Q_MID), quantile(usable, Q_HIGH)
+
+
+def regime_band(series, returns, basis_date, sigma_now):
+    earliest = basis_date - timedelta(days=LOOKBACK_DAYS)
+    window = [(b, r / s) for b, t, r, s in returns if t <= basis_date and b >= earliest]
+    if len(window) < MIN_RETURNS_FOR_BAND or sigma_now is None:
+        return None
+    state = series.regime_of(basis_date)
+    same = [v for b, v in window if state is not None and series.regime_of(b) == state]
+    usable = sorted(same if len(same) >= REGIME_MIN_RETURNS else [v for _, v in window])
+    return tuple(quantile(usable, q) * sigma_now for q in (Q_LOW, Q_MID, Q_HIGH))
+
+
+def method_band(series, basis_date, method):
+    if method not in METHODS:
+        raise ValueError(method)
+    key = (method, basis_date)
+    if key not in series._bands:
+        if method in MIXES:
+            bands = [method_band(series, basis_date, m) for m in MIXES[method]]
+            band = None if any(b is None for b in bands) else tuple(sum(v) / len(v) for v in zip(*bands))
+        elif method in REGIME_METHODS:
+            band = regime_band(series, series.returns_for(method), basis_date, series.sigma_at(basis_date, method))
+        else:
+            band = band_at(series.returns_for(method), basis_date, series.sigma_at(basis_date, method), method)
+        series._bands[key] = band
+    return series._bands[key]
 
 
 def interval_score(lo, hi, actual, alpha=1 - BAND):
@@ -161,6 +255,11 @@ def summarize(weeks):
 
 
 def backtest(series, returns, method=DEFAULT_METHOD, band_fn=None):
+    if method not in METHODS:
+        raise ValueError(method)
+    composed = method in COMPOSED_METHODS
+    if composed and band_fn is not None:
+        raise ValueError(method)
     if method in BLEND_METHODS:
         returns = series.horizon_returns(method)
     weeks = []
@@ -174,11 +273,13 @@ def backtest(series, returns, method=DEFAULT_METHOD, band_fn=None):
             bdate, bprice = basis
             target = bdate + timedelta(days=HORIZON_DAYS)
             actual = series.close_on_or_before(target, target - timedelta(days=TARGET_SLACK_DAYS))
-            sigma_now = series.sigma_at(bdate, method)
-            if band_fn is None:
+            if composed:
+                band = method_band(series, bdate, method)
+            elif band_fn is None:
+                sigma_now = series.sigma_at(bdate, method)
                 band = band_at(returns, bdate, sigma_now, method)
             else:
-                band = band_fn(bdate, sigma_now)
+                band = band_fn(bdate, series.sigma_at(bdate, method))
             if actual is not None and band is not None:
                 lo, mid, hi = (bprice * math.exp(x) for x in band)
                 weeks.append({
@@ -241,7 +342,8 @@ def build_forecast(code, points, today, generated_at, history_close=None, method
     gap = max_recent_gap(series, today)
     if gap is None or gap > MAX_RECENT_GAP_DAYS:
         return None, "recent-gap"
-    returns = series.horizon_returns(method)
+    composed = method in COMPOSED_METHODS
+    returns = series.returns_for(None if composed else method)
     weeks = backtest(series, returns, method)
     if len(weeks) < MIN_BACKTEST_WEEKS:
         return None, "history"
@@ -251,7 +353,10 @@ def build_forecast(code, points, today, generated_at, history_close=None, method
         return None, "calibration"
     if not COVERAGE_RECENT[0] <= cov_recent <= COVERAGE_RECENT[1]:
         return None, "calibration-recent"
-    band = band_at(returns, basis_date, series.sigma_at(basis_date, method), method)
+    if composed:
+        band = method_band(series, basis_date, method)
+    else:
+        band = band_at(returns, basis_date, series.sigma_at(basis_date, method), method)
     if band is None:
         return None, "history"
     low, likely, high = (basis_price * math.exp(x) for x in band)
@@ -263,7 +368,7 @@ def build_forecast(code, points, today, generated_at, history_close=None, method
     if not (0 < low <= likely <= high) or high / low > widest:
         return None, "sanity"
     method_name, signals, cov_out, weeks_out = METHODS[method], [], cov_all, len(weeks)
-    if signal_ctx is not None and method not in BLEND_METHODS:
+    if signal_ctx is not None and method not in BLEND_METHODS and not composed:
         try:
             import gheymat_blend
             pick = gheymat_blend.choose(code, series, returns, signal_ctx, weeks, basis_date, method)

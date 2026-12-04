@@ -111,9 +111,6 @@ def check(env, now: float, log, runner=subprocess.run) -> bool:
     if window_too_close(now):
         skip = True
         log("report: skipped (window close)")
-    elif str(env.get("REPORT_KEYED", "")).lower() == "false":
-        skip = True
-        log("report not exported (no key)")
     elif str(env.get("REPORT_FORCE", "")).lower() != "true":
         found = artifact_exists(env, name, runner)
         if found is None or found:
@@ -191,8 +188,12 @@ def cross_check(daily_codes: dict, live: dict) -> dict:
     return {"compared": compared, "over1": over_low, "over3": over_high, "codes": per_code}
 
 
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def track_stats(feed_dir, env) -> dict:
-    out = {"scored": 0, "hits": 0, "rate": None, "codes": {}}
+    out = {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0}
     try:
         import forecast_track
         import headline_log
@@ -203,6 +204,7 @@ def track_stats(feed_dir, env) -> dict:
         records = forecast_track._decrypt(forecast_track._derive(master), path.read_bytes())
     except Exception:
         return out
+    basis_dates = set()
     for record in records:
         codes = record.get("codes")
         if not isinstance(codes, dict):
@@ -210,11 +212,17 @@ def track_stats(feed_dir, env) -> dict:
         for code, entry in codes.items():
             if not isinstance(entry, dict) or entry.get("actual") is None or not isinstance(entry.get("hit"), bool):
                 continue
-            slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0})
-            slot["scored"] += 1
-            slot["hits"] += entry["hit"]
-            out["scored"] += 1
-            out["hits"] += entry["hit"]
+            above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
+            below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
+            slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0, "above": 0, "below": 0})
+            for target in (slot, out):
+                target["scored"] += 1
+                target["hits"] += entry["hit"]
+                target["above"] += above
+                target["below"] += below
+            if isinstance(record.get("date"), str):
+                basis_dates.add(record["date"])
+    out["days"] = len(basis_dates)
     if out["scored"]:
         out["rate"] = out["hits"] / out["scored"]
     return out
@@ -308,40 +316,84 @@ def switch_line(result: dict) -> str:
     return "report: switch=NA"
 
 
+def _undecided(verdict: str, challenger=None, since=None) -> dict:
+    return {"verdict": verdict, "reason": None, "pooled": 0, "challenger": challenger, "since": since,
+            "stats": None, "watched": {}, "watchedPartial": False}
+
+
+def _decided(forecast_eval, default_rows: dict, other_rows: dict):
+    decision = forecast_eval.switch_decision(default_rows, other_rows)
+    reason = decision.get("reason")
+    passed = reason == "all-conditions-met"
+    if reason not in SWITCH_REASONS or passed != (decision.get("switch") is True):
+        return None
+    return ("PASS" if passed else "FAIL"), reason
+
+
+def _watched_outcomes(forecast_eval, fc, points_by_code: dict, default_rows: dict, clock, started: float):
+    watched: dict = {}
+    for method in fc.WATCHED:
+        try:
+            rows: dict = {}
+            for code, points in points_by_code.items():
+                if clock() - started >= TOTAL_SECONDS:
+                    return watched, True
+                found = forecast_eval.switch_rows_many(points, (method,)).get(method)
+                if found:
+                    rows[code] = found
+            paired = {code: default_rows[code] for code in rows}
+            decided = _decided(forecast_eval, paired, rows)
+            if decided is None:
+                continue
+            watched[method] = {"verdict": decided[0], "reason": decided[1],
+                               "stats": forecast_eval.switch_stats(paired, rows, since=None)}
+        except Exception:
+            continue
+    return watched, False
+
+
 def switch_outcome(daily: dict, codes: list, partial: bool, clock, started: float) -> dict:
+    challenger = since = None
     try:
-        if partial:
-            return {"verdict": "PARTIAL", "reason": None, "pooled": 0}
         import forecast_eval
         import forecast_report
         import gheymat_forecast as fc
-        candidates = sorted(fc.BLEND_METHODS)
-        if len(candidates) != 1:
-            return {"verdict": "NA", "reason": None, "pooled": 0}
+        challenger = fc.CHALLENGER
+        since = fc.CHALLENGER_SINCE.isoformat()
+        if partial:
+            return _undecided("PARTIAL", challenger, since)
         default_rows: dict = {}
-        candidate_rows: dict = {}
+        challenger_rows: dict = {}
+        points_by_code: dict = {}
         for code in codes:
             series = daily["codes"][code]
             if not isinstance(series, dict) or not series:
                 continue
             if clock() - started >= TOTAL_SECONDS:
-                return {"verdict": "PARTIAL", "reason": None, "pooled": 0}
+                return _undecided("PARTIAL", challenger, since)
             points = forecast_report.points_from_daily(series)
-            base = forecast_eval.switch_rows(points, fc.DEFAULT_METHOD)
-            if base and clock() - started >= TOTAL_SECONDS:
-                return {"verdict": "PARTIAL", "reason": None, "pooled": 0}
-            other = forecast_eval.switch_rows(points, candidates[0])
-            if base and other:
-                default_rows[code] = base
-                candidate_rows[code] = other
-        decision = forecast_eval.switch_decision(default_rows, candidate_rows)
-        reason = decision.get("reason")
-        passed = reason == "all-conditions-met"
-        if reason not in SWITCH_REASONS or passed != (decision.get("switch") is True):
-            return {"verdict": "NA", "reason": None, "pooled": 0}
-        return {"verdict": "PASS" if passed else "FAIL", "reason": reason, "pooled": len(default_rows)}
+            found = forecast_eval.switch_rows_many(points, (fc.DEFAULT_METHOD, challenger))
+            if clock() - started >= TOTAL_SECONDS:
+                return _undecided("PARTIAL", challenger, since)
+            if found.get(fc.DEFAULT_METHOD) and found.get(challenger):
+                default_rows[code] = found[fc.DEFAULT_METHOD]
+                challenger_rows[code] = found[challenger]
+                points_by_code[code] = points
+        decided = _decided(forecast_eval, default_rows, challenger_rows)
+        if decided is None:
+            return _undecided("NA", challenger, since)
+        result = {"verdict": decided[0], "reason": decided[1], "pooled": len(default_rows),
+                  "challenger": challenger, "since": since,
+                  "stats": forecast_eval.switch_stats(default_rows, challenger_rows, since=fc.CHALLENGER_SINCE),
+                  "watched": {}, "watchedPartial": False}
+        try:
+            result["watched"], result["watchedPartial"] = _watched_outcomes(
+                forecast_eval, fc, points_by_code, default_rows, clock, started)
+        except Exception:
+            pass
+        return result
     except Exception:
-        return {"verdict": "NA", "reason": None, "pooled": 0}
+        return _undecided("NA", challenger, since)
 
 
 def _round(value) -> str:
@@ -387,7 +439,8 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir) ->
             "archiveVsLive": cross, "switch": switch}
     summary = {"codes": len(results), "passing": sum(1 for r in results.values() if r.get("pass")),
                "pooled": pooled, "issues": sum(1 for q in scan.values() if q["issues"]),
-               "scored": track["scored"], "partial": partial}
+               "scored": track["scored"], "inside": track["hits"], "above": track["above"],
+               "below": track["below"], "partial": partial}
     return body, summary
 
 
@@ -395,13 +448,13 @@ def run(env, now: float, log, clock) -> int:
     started = clock()
     if window_too_close(now):
         log("report: skipped (window close)")
-        _emit(env, report=False)
+        _emit(env, report=False, evaluated=False)
         return 0
     feed_dir = env.get("REPORT_FEED_DIR", FEED_DIR)
     pub = (env.get("GHEYMAT_OWNER_PUBKEY") or "").strip()
     if pub and not valid_public_key(pub):
         log("report: skipped (invalid key)")
-        _emit(env, report=False)
+        _emit(env, report=False, evaluated=False)
         return 0
     try:
         with tempfile.TemporaryDirectory() as work:
@@ -411,7 +464,7 @@ def run(env, now: float, log, clock) -> int:
         daily = None
     if not isinstance(daily, dict) or not isinstance(daily.get("codes"), dict) or not daily["codes"]:
         log("report: skipped (history unavailable)")
-        _emit(env, report=False)
+        _emit(env, report=False, evaluated=False)
         return 0
     body, summary = build(env, daily, now, log, clock, started, feed_dir)
     exported = False
@@ -423,8 +476,9 @@ def run(env, now: float, log, clock) -> int:
         log("report not exported (no key)")
     log(f"report: codes={summary['codes']} passing={summary['passing']} "
         f"quality_issues={summary['issues']} live_scored={summary['scored']} "
+        f"live_inside={summary['inside']} live_above={summary['above']} live_below={summary['below']} "
         f"seconds={int(clock() - started)} partial={'yes' if summary['partial'] else 'no'}")
-    _emit(env, report=exported)
+    _emit(env, report=exported, evaluated=True)
     return 0
 
 
@@ -439,7 +493,7 @@ def main(argv=None, environ=None, now=None, log=print, clock=time.monotonic) -> 
         return run(environ, now, log, clock)
     except (Exception, SystemExit) as e:
         log(f"report: failed ({type(e).__name__})")
-        _emit(environ, report=False, **({"skip": True} if "--check" in argv else {}))
+        _emit(environ, report=False, evaluated=False, **({"skip": True} if "--check" in argv else {}))
         return 0
 
 
