@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.2 (2026-12-05)
+
+Feed patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes.
+
+### Changed
+- Forecast `track` holds one entry per Saturday-to-Friday week (the first resolved forecast made that week) for the last 12 weeks, instead of one per day, so the app's "last 12 weeks" strip covers real weeks. At the switch the daily entries that were not the first of their week drop out once: the strip starts with one or two cells and gains one a week, and the newest entry moves back once, which can post one extra verdict alert on iOS (#78).
+
 ## 1.9.1 (2026-12-05)
 
 Feed patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes.
