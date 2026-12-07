@@ -246,7 +246,7 @@ def _fa(text):
 
 
 def signal_entry(spec, change):
-    change = round(change, 1)
+    change = round(change, 1) + 0.0
     trend = "up" if change > FLAT_PCT else "down" if change < -FLAT_PCT else "flat"
     key = spec["signal"]
     if key == "news":
