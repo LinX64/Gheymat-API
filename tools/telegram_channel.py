@@ -280,7 +280,7 @@ def check_lengths():
     return texts
 
 
-def send(post, notify=True):
+def send(post, notify=True, timeout=30):
     return call("sendMessage", {
         "chat_id": CHANNEL,
         "text": post["text"],
@@ -288,7 +288,7 @@ def send(post, notify=True):
         "link_preview_options": {"is_disabled": True},
         "reply_markup": {"inline_keyboard": post["buttons"]},
         "disable_notification": not notify,
-    })
+    }, timeout=timeout)
 
 
 class TelegramError(Exception):
