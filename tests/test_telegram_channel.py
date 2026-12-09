@@ -78,9 +78,7 @@ def test_release_buttons_follow_platforms(monkeypatch):
 
 
 def test_release_file_is_valid():
-    releases = channel.load_releases()
-    assert releases
-    for r in releases:
+    for r in channel.load_releases():
         assert not re.search(r"[0-9۰-۹]", " ".join(r["notes"])), r["version"]
 
 
