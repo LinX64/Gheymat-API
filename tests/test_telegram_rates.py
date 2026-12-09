@@ -24,9 +24,11 @@ class Send:
     def __init__(self, ok=True):
         self.ok = ok
         self.texts = []
+        self.posts = []
 
-    def __call__(self, text):
-        self.texts.append(text)
+    def __call__(self, post):
+        self.posts.append(post)
+        self.texts.append(post["text"])
         if not self.ok:
             raise tr.telegram_channel.TelegramError("sendMessage: Too Many Requests")
         return True
@@ -44,8 +46,33 @@ def test_post_has_three_rates_time_and_app_pitch(tmp_path):
     assert "۸۵٬۲۰۰" in text and "۶٬۸۰۰٬۰۰۰" in text and "۷۲٬۵۰۰٬۰۰۰" in text
     assert "۹۹٬۰۰۰" not in text
     assert "۱۳:۳۵" in text
-    assert any(p in text for p in tr.PITCHES) and "apps.apple.com" in text
+    assert any(p in text for p in tr.PITCHES)
+    assert "https://" not in text
+    assert text.endswith("#قیمت\n📢 " + tr.telegram_channel.CHANNEL)
+    buttons = [b for row in send.posts[0]["buttons"] for b in row]
+    assert any("apps.apple.com" in b["url"] for b in buttons)
     assert len(text) <= tr.telegram_channel.MESSAGE_LIMIT
+
+
+def test_android_button_follows_flag(tmp_path, monkeypatch):
+    values = {"usd": 85200, "gram": 6800000, "emami": 72500000}
+    monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "1")
+    urls = [b["url"] for row in tr.build_message(values, NOW)["buttons"] for b in row]
+    assert any("play.google.com" in u for u in urls)
+    monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "")
+    urls = [b["url"] for row in tr.build_message(values, NOW)["buttons"] for b in row]
+    assert not any("play.google.com" in u for u in urls)
+
+
+def test_default_send_posts_html_quietly_with_short_timeout(monkeypatch):
+    calls = []
+    monkeypatch.setattr(tr.telegram_channel, "call", lambda method, fields=None, files=None, timeout=30: calls.append((method, fields, timeout)))
+    tr._default_send({"text": "<b>x</b>", "buttons": [[{"text": "a", "url": "https://x"}]]})
+    method, fields, timeout = calls[0]
+    assert method == "sendMessage" and timeout == 10
+    assert fields["parse_mode"] == "HTML" and fields["disable_notification"] is True
+    assert fields["link_preview_options"] == {"is_disabled": True}
+    assert fields["reply_markup"] == {"inline_keyboard": [[{"text": "a", "url": "https://x"}]]}
 
 
 def test_rates_appear_in_fixed_order(tmp_path):
@@ -115,7 +142,7 @@ def test_snapshot_calls_it_and_workflow_passes_token():
 def test_persian_digits_only_outside_links(tmp_path):
     send = Send()
     go(tmp_path, send)
-    text = re.sub(r"https://\S+", "", send.texts[0])
+    text = send.texts[0].replace(tr.telegram_channel.CHANNEL, "")
     assert not re.search(r"[0-9]", text)
 
 
@@ -131,7 +158,7 @@ def test_every_message_fits_the_limit(monkeypatch):
         monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", flag)
         for i in range(len(tr.PITCHES)):
             now = datetime.fromtimestamp(300 * i, timezone.utc)
-            assert len(tr.build_message(values, now, i)) <= tr.telegram_channel.MESSAGE_LIMIT
+            assert len(tr.build_message(values, now, i)["text"]) <= tr.telegram_channel.MESSAGE_LIMIT
 
 
 def test_successive_posts_rotate_pitches(tmp_path):
@@ -145,7 +172,7 @@ def test_successive_posts_rotate_pitches(tmp_path):
 
 
 def test_send_killed_after_delivery_does_not_repost(tmp_path):
-    def killed(text):
+    def killed(post):
         raise SystemExit(1)
 
     try:

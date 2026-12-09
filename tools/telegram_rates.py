@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import tempfile
@@ -91,20 +92,12 @@ def build_message(values, now, pitch_index=0, observed_at=None):
     shown = _observed(observed_at, now) if observed_at else now
     lines.append(_persian("🕒 ساعت " + shown.astimezone(TEHRAN).strftime("%H:%M")))
     pitch = PITCHES[pitch_index % len(PITCHES)]
-    return "\n".join(lines) + "\n\n" + pitch + "\n\n" + telegram_channel.links_block()
+    text = "\n\n".join(html.escape(part) for part in ("\n".join(lines), pitch, telegram_channel.footer("#قیمت")))
+    return {"text": text, "buttons": telegram_channel.download_buttons()}
 
 
-def _default_send(text):
-    return telegram_channel.call(
-        "sendMessage",
-        {
-            "chat_id": telegram_channel.CHANNEL,
-            "text": text,
-            "disable_notification": True,
-            "link_preview_options": {"is_disabled": True},
-        },
-        timeout=10,
-    )
+def _default_send(post):
+    return telegram_channel.send(post, notify=False, timeout=10)
 
 
 def _save(path, state):
