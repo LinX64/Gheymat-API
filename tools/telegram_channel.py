@@ -1,4 +1,5 @@
 import datetime
+import html
 import json
 import os
 import sys
@@ -15,22 +16,35 @@ IOS_REVIEW = "https://apps.apple.com/app/id6823214886?action=write-review"
 PLAY_SHORT = "https://play.google.com/store/apps/details?id=com.gheymat.app"
 PLAY_CAMPAIGN = "https://play.google.com/store/apps/details?id=com.gheymat.app&referrer=utm_source%3Dtelegram-channel%26utm_campaign%3Dchannel"
 
+RELEASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_releases.json")
+
 DESCRIPTION_LIMIT = 255
 MESSAGE_LIMIT = 4096
+BUTTON_LIMIT = 64
+PLATFORMS = {"ios": ["آیفون", "آیپد", "مک", "اپل واچ"], "android": ["اندروید"]}
+PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+TIP_TAG = "#ترفند"
+RELEASE_TAG = "#نسخه_جدید"
 
 POSTS = [
-    "دلار امروز چنده؟ طلا چی؟ همه‌ش تو «قیمت» هست. کنار هر نرخ هم نوشته آخرین بار کی آپدیت شده 👌",
-    "کنجکاوی دلار چند سال پیش چند بود؟ 🤔 نمودار دلار و ارزهای اصلی تو «قیمت» تا ۱۳۹۷ عقب می‌ره.",
-    "می‌خوای ببینی یه مبلغ دلار یا یورو چند تومن می‌شه؟ برو تو تب تبدیل «قیمت»، عدد رو بزن، تمام 💸",
-    "یه ویجت «قیمت» بذار رو صفحه اصلی یا صفحه قفل گوشیت، دیگه لازم نیست هی اپ رو باز کنی 📱",
-    "اپل واچ داری؟ ⌚️ «قیمت» رو ساعتم هست؛ علاقه‌مندی‌هات و نمودارشون همیشه رو مچته.",
-    "نت قطع شد؟ 😬 نگران نباش، آخرین قیمت‌هایی که گرفتی تو اپ می‌مونه و ساعتشم می‌بینی.",
-    "«قیمت» تبلیغ نداره و برای دیدن قیمت‌ها هم لازم نیست ثبت‌نام کنی. همین 🙌",
-    "پرو داری؟ تو تب «بپرس» هر سؤالی درباره دلار و طلا و سکه داری بپرس، جواب کوتاه و سرراست می‌گیری.",
-    "ارزهایی که زیاد چکشون می‌کنی رو بزن به علاقه‌مندی‌ها که همیشه دم دستت باشن ⭐️",
+    ("هر نرخ با ساعتش 🕒", "دلار، یورو، طلا، سکه و کریپتو همه تو «قیمت» هست و کنار هر نرخ نوشته آخرین بار کی آپدیت شده. دیگه لازم نیست حدس بزنی قیمتی که می‌بینی مال کیه 👌"),
+    ("دلار چند سال پیش چند بود؟ 🤔", "نمودار دلار و ارزهای اصلی تو «قیمت» تا ۱۳۹۷ عقب می‌ره. انگشتت رو روی نمودار بکش تا قیمت هر روزش رو ببینی 📈"),
+    ("تبدیل در یک لحظه 💸", "تو تب تبدیل یه مبلغ آماده رو بزن، با کمتر و بیشتر جابه‌جاش کن یا عدد خودت رو تایپ کن؛ معادلش همون‌جا میاد."),
+    ("ویجت رو صفحهٔ اصلی 📱", "یه ویجت «قیمت» بذار رو صفحهٔ اصلی یا صفحهٔ قفل گوشیت؛ دیگه لازم نیست هی اپ رو باز کنی."),
+    ("رو مچت هم هست ⌚️", "اپل واچ داری؟ «قیمت» رو ساعتم هست؛ علاقه‌مندی‌هات و نمودارشون همیشه رو مچته."),
+    ("نت قطع شد؟ 😬", "نگران نباش؛ آخرین قیمت‌هایی که گرفتی تو اپ می‌مونه و ساعتشم کنارش هست. وصل که شدی خودش تازه می‌شه."),
+    ("بی‌تبلیغ، بی‌ثبت‌نام 🙌", "«قیمت» تبلیغ نداره و برای دیدن قیمت‌ها لازم نیست ثبت‌نام کنی. همین."),
+    ("هشدار قیمت 🔔", "رو هر نرخ زنگوله رو بزن و یه سطح بذار؛ وقتی دلار یا طلا بهش رسید خبرت می‌کنیم. دیگه لازم نیست هر ساعت چک کنی."),
+    ("علاقه‌مندی‌ها ⭐️", "ارزهایی که زیاد چکشون می‌کنی رو بزن به علاقه‌مندی‌ها که همیشه اول صفحه باشن."),
+    ("از «قیمت» بپرس 🤖", "با پرو هر سؤالی دربارهٔ دلار و طلا و سکه داری بپرس. حتی لازم نیست تایپ کنی؛ یه موضوع رو بزن و جواب کوتاه و سرراست بگیر."),
+    ("هفتهٔ پیش رو 🔮", "پیش‌بینی پرو محتمل‌ترین قیمت دلار برای هفتهٔ بعد و بازه‌ش رو نشون می‌ده، با کارنامهٔ هفته‌های قبل که ببینی چقدر درست درومده. تخمینه، نه توصیهٔ مالی."),
+    ("خلاصهٔ امروز بازار ☕️", "زیر کارت دلار یه خلاصهٔ کوتاه از بازار امروز هست که هوش مصنوعی می‌نویسه؛ با پرو کاملش رو بخون."),
+    ("حواله‌ت کی می‌شینه؟ 🏦", "ابزار ساعت حواله‌های بانکی تو پرو می‌گه چرخهٔ بعدی پایا کیه و ساتنا تا کی وقت داره، با یادآور قبل از بسته شدنش."),
+    ("حباب سکه 🪙", "کنار هر سکه می‌بینی قیمتش چقدر بالاتر از طلای داخلشه. قبل از خرید سکه یه نگاه بنداز."),
+    ("تومن یا ریال؟ 🔁", "هر کدوم که راحت‌تری؛ از تنظیمات واحد رو عوض کن. زبان اپ هم فارسی یا انگلیسیه، به انتخاب خودت."),
 ]
 
-RATING_POST = "«قیمت» به کارت اومده؟ یه نظر کوتاه تو اپ استور بنویس که بقیه هم پیداش کنن 🙏"
+RATING_POST = ("«قیمت» به کارت اومده؟ 🙏", "یه نظر کوتاه بنویس که بقیه هم پیداش کنن. همین چند کلمه کلی کمک می‌کنه.")
 SLOT_BY_WEEKDAY = {0: 0, 2: 1, 5: 2}
 
 
@@ -38,11 +52,29 @@ def android_live():
     return os.environ.get("TELEGRAM_ANDROID_LIVE", "").strip() == "1"
 
 
-def links_block():
-    lines = ["دانلود برای آیفون، آیپد، مک و اپل واچ 👇", IOS_CAMPAIGN]
-    if android_live():
-        lines += ["دانلود برای اندروید 👇", PLAY_CAMPAIGN]
-    return "\n".join(lines)
+def devices(platforms):
+    names = [name for p in platforms for name in PLATFORMS[p]]
+    return names[0] if len(names) == 1 else "، ".join(names[:-1]) + " و " + names[-1]
+
+
+def footer(tag):
+    return f"{tag}\n📢 {CHANNEL}"
+
+
+def html_post(title, lines, tag):
+    body = "\n\n".join(html.escape(line) for line in lines)
+    return f"<b>{html.escape(title)}</b>\n\n{body}\n\n{html.escape(footer(tag))}"
+
+
+def button(text, url):
+    return [{"text": text, "url": url}]
+
+
+def download_buttons(android=None):
+    rows = [button("🍎 دانلود برای آیفون، آیپد و مک", IOS_CAMPAIGN)]
+    if android_live() if android is None else android:
+        rows.append(button("🤖 دانلود برای اندروید", PLAY_CAMPAIGN))
+    return rows
 
 
 def description():
@@ -56,11 +88,70 @@ def description():
 
 
 def welcome():
-    return "\n\n".join([
-        "سلام! خوش اومدی به کانال «قیمت» 👋",
-        "اینجا از آپدیت‌های اپ، قابلیت‌های تازه و چندتا ترفند باحال می‌گیم. قیمت‌ها هم که تو خود اپه 😉",
-        links_block(),
-    ])
+    text = html_post("سلام! خوش اومدی به کانال «قیمت» 👋", [
+        "اینجا از نسخه‌های تازهٔ اپ، قابلیت‌های جدید و چندتا ترفند باحال می‌گیم. قیمت‌ها هم که تو خود اپه 😉",
+        "دانلود برای " + devices(["ios", "android"] if android_live() else ["ios"]) + " 👇",
+    ], "#قیمت")
+    return {"text": text, "buttons": download_buttons()}
+
+
+def tip_post(post):
+    title, body = post
+    return {"text": html_post(title, [body], TIP_TAG), "buttons": download_buttons()}
+
+
+def rating_post():
+    title, body = RATING_POST
+    rows = [button("⭐️ نظر در اپ استور", IOS_REVIEW)]
+    if android_live():
+        rows.append(button("⭐️ نظر در گوگل پلی", PLAY_SHORT))
+    return {"text": html_post(title, [body], "#قیمت"), "buttons": rows}
+
+
+def load_releases(path=RELEASES):
+    with open(path, encoding="utf-8") as handle:
+        releases = json.load(handle)
+    for release in releases:
+        version = release.get("version", "")
+        if not version or not all(part.isdigit() for part in version.split(".")):
+            raise SystemExit(f"release version {version!r} is not like 1.9.0")
+        platforms = release.get("platforms") or []
+        if not platforms or any(p not in PLATFORMS for p in platforms):
+            raise SystemExit(f"release {version}: platforms must be a non-empty subset of {sorted(PLATFORMS)}")
+        release["announce_on"] = datetime.date.fromisoformat(release.get("announce_on", ""))
+        notes = release.get("notes") or []
+        if not notes or not all(isinstance(n, str) and n.strip() for n in notes):
+            raise SystemExit(f"release {version}: notes must be a non-empty list of lines")
+    return releases
+
+
+def first_slot(day):
+    while day.weekday() not in SLOT_BY_WEEKDAY:
+        day += datetime.timedelta(days=1)
+    return day
+
+
+def due_release(today, releases):
+    due = [r for r in releases if first_slot(r["announce_on"]) == today]
+    return max(due, key=lambda r: tuple(int(p) for p in r["version"].split(".")), default=None)
+
+
+def release_post(release):
+    version = release["version"].translate(PERSIAN_DIGITS)
+    where = devices(release["platforms"])
+    notes = "\n".join("• " + html.escape(note) for note in release["notes"])
+    text = (
+        f"<b>🆕 نسخهٔ {version} «قیمت» اومد!</b>\n"
+        f"برای {html.escape(where)}\n\n"
+        f"<b>تازه‌ها:</b>\n{notes}\n\n"
+        f"آپدیت کن و امتحانش کن 👇\n\n{html.escape(footer(RELEASE_TAG))}"
+    )
+    rows = []
+    if "ios" in release["platforms"]:
+        rows.append(button("🍎 آپدیت در اپ استور", IOS_CAMPAIGN))
+    if "android" in release["platforms"]:
+        rows.append(button("🤖 آپدیت در گوگل پلی", PLAY_CAMPAIGN))
+    return {"text": text, "buttons": rows}
 
 
 def post_index(today):
@@ -68,25 +159,47 @@ def post_index(today):
     return (today.toordinal() // 7 * 3 + slot) % (len(POSTS) + 1)
 
 
-def scheduled_post(today):
-    pool = POSTS + [RATING_POST]
-    text = pool[post_index(today)]
-    if text == RATING_POST:
-        return text + "\n\n" + IOS_REVIEW
-    return text + "\n\n" + links_block()
+def scheduled_post(today, releases=None):
+    release = due_release(today, load_releases() if releases is None else releases)
+    if release:
+        return release_post(release)
+    index = post_index(today)
+    return rating_post() if index == len(POSTS) else tip_post(POSTS[index])
+
+
+def all_posts():
+    posts = {"welcome": welcome(), "rating": rating_post()}
+    for i, post in enumerate(POSTS):
+        posts[f"tip{i}"] = tip_post(post)
+    for release in load_releases():
+        posts["release " + release["version"]] = release_post(release)
+    return posts
 
 
 def check_lengths():
-    texts = {"description": description(), "welcome": welcome()}
-    pool = POSTS + [RATING_POST]
-    for i, text in enumerate(pool):
-        tail = IOS_REVIEW if text == RATING_POST else links_block()
-        texts[f"post{i}"] = text + "\n\n" + tail
-    for name, text in texts.items():
-        limit = DESCRIPTION_LIMIT if name == "description" else MESSAGE_LIMIT
-        if len(text) > limit:
-            raise SystemExit(f"{name} is {len(text)} characters, limit {limit}")
+    texts = {"description": description()}
+    if len(texts["description"]) > DESCRIPTION_LIMIT:
+        raise SystemExit(f"description is {len(texts['description'])} characters, limit {DESCRIPTION_LIMIT}")
+    for name, post in all_posts().items():
+        if len(post["text"]) > MESSAGE_LIMIT:
+            raise SystemExit(f"{name} is {len(post['text'])} characters, limit {MESSAGE_LIMIT}")
+        for row in post["buttons"]:
+            for b in row:
+                if len(b["text"].encode()) > BUTTON_LIMIT or not b["url"].startswith("https://"):
+                    raise SystemExit(f"{name}: bad button {b['text']!r}")
+        texts[name] = post
     return texts
+
+
+def send(post, notify=True):
+    return call("sendMessage", {
+        "chat_id": CHANNEL,
+        "text": post["text"],
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+        "reply_markup": {"inline_keyboard": post["buttons"]},
+        "disable_notification": not notify,
+    })
 
 
 class TelegramError(Exception):
@@ -161,7 +274,11 @@ def main():
     texts = check_lengths()
     if mode == "dry":
         for name, text in texts.items():
+            if isinstance(text, dict):
+                buttons = " | ".join(b["text"] for row in text["buttons"] for b in row)
+                text = f"{text['text']}\n[{buttons}]"
             print(f"--- {name} ({len(text)})\n{text}")
+        print(f"--- today: {datetime.date.today()} -> {scheduled_post(datetime.date.today())['text'].splitlines()[0]}")
         return
     if mode not in NEEDS:
         raise SystemExit(f"unknown mode {mode}")
@@ -174,11 +291,11 @@ def main():
             tolerant("setChatPhoto", {"chat_id": CHANNEL}, {"photo": ("gheymat.png", handle.read())})
         print("photo set")
     elif mode == "welcome":
-        message = call("sendMessage", {"chat_id": CHANNEL, "text": welcome(), "disable_notification": True})
+        message = send(welcome(), notify=False)
         call("pinChatMessage", {"chat_id": CHANNEL, "message_id": message["message_id"], "disable_notification": True})
         print(f"welcome posted and pinned (message {message['message_id']})")
     elif mode == "post":
-        message = call("sendMessage", {"chat_id": CHANNEL, "text": scheduled_post(datetime.date.today())})
+        message = send(scheduled_post(datetime.date.today()))
         print(f"posted message {message['message_id']}")
 
 
