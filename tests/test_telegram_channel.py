@@ -258,3 +258,12 @@ def test_workflow_runs_release_check_daily():
     assert 'cron: "0 9 * * *"' in text
     assert "github.event.schedule == '0 9 * * *' && 'release'" in text
     assert channel.RELEASE_CHECK_HOUR == 9
+
+
+def test_description_has_every_link_within_limit(monkeypatch):
+    for live in ("", "1"):
+        monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", live)
+        text = channel.description()
+        assert len(text) <= channel.DESCRIPTION_LIMIT
+        assert channel.IOS_SHORT in text and channel.WEBSITE in text
+        assert (channel.PLAY_SHORT in text) == bool(live)
