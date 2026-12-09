@@ -17,6 +17,8 @@ IOS_REVIEW = "https://apps.apple.com/app/id6823214886?action=write-review"
 PLAY_SHORT = "https://play.google.com/store/apps/details?id=com.gheymat.app"
 PLAY_CAMPAIGN = "https://play.google.com/store/apps/details?id=com.gheymat.app&referrer=utm_source%3Dtelegram-channel%26utm_campaign%3Dchannel"
 
+WEBSITE = "https://gheymat.pl"
+
 RELEASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_releases.json")
 
 DESCRIPTION_LIMIT = 255
@@ -80,11 +82,12 @@ def download_buttons(android=None):
 
 def description():
     lines = [
-        "دلار و طلا و سکه و کریپتو رو با اپ «قیمت» دنبال کن. کنار هر نرخ نوشته کی آپدیت شده، تبلیغم نداره 😉",
-        "آیفون: " + IOS_SHORT,
+        "دلار، طلا، سکه و کریپتو با ساعت آپدیت هر نرخ؛ بی‌تبلیغ. هشدار قیمت و دستیار هوش مصنوعی 🤖",
+        "آیفون، آیپد، مک و واچ: " + IOS_SHORT,
     ]
     if android_live():
         lines.append("اندروید: " + PLAY_SHORT)
+    lines.append("سایت: " + WEBSITE)
     return "\n".join(lines)
 
 
