@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.3 (2026-12-09)
+
+Publisher patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes.
+
+### Added
+- Telegram channel rates post from each publish iteration: dollar, 18k gold gram and Emami coin with the Tehran fetch time, one of twelve rotating app and Pro pitches, and the store links. At most one silent post per 5 minutes, none when the three values are unchanged; master runs only (#88).
+
+### Fixed
+- Signal reasons and changes never show a negative zero ("-0.0%") for a tiny weekly fall (#86).
+
 ## 1.9.2 (2026-12-05)
 
 Feed patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes.
