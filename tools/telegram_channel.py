@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-CHANNEL = os.environ.get("TELEGRAM_CHANNEL", "@gheymat_fresh")
+CHANNEL = os.environ.get("TELEGRAM_CHANNEL", "@gheymat_app_ai")
 ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_icon.png")
 
 IOS_SHORT = "https://apps.apple.com/app/id6823214886"
