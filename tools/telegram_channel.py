@@ -180,7 +180,7 @@ def persian_lines(text):
     lines = []
     for raw in re.split(r"<br\s*/?>|\n", text or ""):
         line = re.sub(r"<[^>]+>", "", html.unescape(raw)).strip().lstrip("•*-–· ").strip()
-        if not line:
+        if not line or (not lines and line.endswith(":")):
             continue
         if PERSIAN.search(line) and len(LATIN.findall(line)) <= len(PERSIAN.findall(line)):
             lines.append(line)
@@ -195,7 +195,16 @@ def parse_ios(payload):
         raise StoreError("App Store lookup returned no app")
     app = results[0]
     released = datetime.datetime.fromisoformat(app["currentVersionReleaseDate"].replace("Z", "+00:00"))
-    return {"version": app["version"], "released": released, "notes": persian_lines(app.get("releaseNotes"))}
+    return {"version": checked_version(app.get("version")), "released": released, "notes": persian_lines(app.get("releaseNotes"))}
+
+
+VERSION = re.compile(r"\d+(\.\d+)+")
+
+
+def checked_version(version):
+    if not isinstance(version, str) or not VERSION.fullmatch(version):
+        raise StoreError(f"store version {version!r} is not like 1.9.0")
+    return version
 
 
 def dig(data, path):
@@ -204,20 +213,28 @@ def dig(data, path):
     return data
 
 
+def play_field(app, index):
+    if index < len(app) and not isinstance(app[index], dict):
+        return app[index]
+    if app and isinstance(app[-1], dict):
+        return app[-1][str(index + 1)]
+    raise LookupError(index)
+
+
 def parse_play(page):
     for block in re.findall(r"AF_initDataCallback\(\{key: 'ds:5'[\s\S]*?data:([\s\S]*?), sideChannel: \{\}\}\);", page):
         try:
-            data = json.loads(block)
-            version = dig(data, [1, 2, 140, 0, 0, 0])
-            updated = dig(data, [1, 2, 145, 0, 1, 0])
+            app = dig(json.loads(block), [1, 2])
+            version = dig(play_field(app, 140), [0, 0, 0])
+            updated = dig(play_field(app, 145), [0, 1, 0])
         except (ValueError, LookupError, TypeError):
             continue
         try:
-            notes = dig(data, [1, 2, 144, 1, 1])
+            notes = dig(play_field(app, 144), [1, 1])
         except (LookupError, TypeError):
             notes = ""
         released = datetime.datetime.fromtimestamp(int(updated), datetime.timezone.utc)
-        return {"version": str(version), "released": released, "notes": persian_lines(notes)}
+        return {"version": checked_version(version), "released": released, "notes": persian_lines(notes)}
     raise StoreError("Google Play page has no version (page layout changed?)")
 
 
@@ -240,7 +257,10 @@ def due_store_release(today, ios, android, known_versions):
     notes = ios["notes"] or android["notes"]
     if not notes:
         raise SystemExit(f"{ios['version']} is live on both stores but neither has Persian release notes")
-    return {"version": ios["version"], "platforms": ["ios", "android"], "notes": notes}
+    release = {"version": ios["version"], "platforms": ["ios", "android"], "notes": list(notes)}
+    while len(release["notes"]) > 1 and len(release_post(release)["text"]) > MESSAGE_LIMIT:
+        release["notes"].pop()
+    return release
 
 
 def post_index(today):

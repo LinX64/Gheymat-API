@@ -150,7 +150,7 @@ def test_persian_notes_stop_at_english_section():
         "وضعیت بالای صفحه حالا می‌گوید: «زنده · ۲ دقیقه پیش»",
     ]
     assert channel.persian_lines("نسخهٔ ۱.۹.۰:<br>• خلاصهٔ امروز<br>• پیش‌بینی &amp; هشدار") == [
-        "نسخهٔ ۱.۹.۰:", "خلاصهٔ امروز", "پیش‌بینی & هشدار",
+        "خلاصهٔ امروز", "پیش‌بینی & هشدار",
     ]
 
 
@@ -164,20 +164,52 @@ def test_parse_ios_lookup():
     assert len(r["notes"]) == 2
 
 
-def test_parse_play_page():
-    data = [None, [None, None, [None] * 146]]
-    app = data[1][2]
-    app[140] = [[["1.9.0"]]]
-    app[144] = [None, [None, "نسخهٔ تازه<br>• خلاصهٔ امروز"]]
-    app[145] = [[None, [1764950000]]]
-    page = (
+def play_page(app):
+    data = [None, [None, None, app]]
+    return (
         "<script>AF_initDataCallback({key: 'ds:4', hash: '1', data:[1], sideChannel: {}});</script>"
         f"<script>AF_initDataCallback({{key: 'ds:5', hash: '2', data:{json.dumps(data, ensure_ascii=False)}, sideChannel: {{}}}});</script>"
     )
-    r = channel.parse_play(page)
+
+
+def test_parse_play_page():
+    app = [None] * 112 + [{
+        "141": [[["1.9.0"]], [[[37]], [[[26, "8.0"]]]]],
+        "145": [None, [None, "نسخهٔ ۱.۹.۰:<br>• خلاصهٔ امروز<br>• پیش‌بینی هفته"]],
+        "146": [["۱۴ آذر ۱۴۰۵", [1796475783, 625000000]]],
+    }]
+    r = channel.parse_play(play_page(app))
     assert r["version"] == "1.9.0"
-    assert r["released"] == datetime.datetime.fromtimestamp(1764950000, datetime.timezone.utc)
-    assert r["notes"] == ["نسخهٔ تازه", "خلاصهٔ امروز"]
+    assert r["released"] == datetime.datetime.fromtimestamp(1796475783, datetime.timezone.utc)
+    assert r["notes"] == ["خلاصهٔ امروز", "پیش‌بینی هفته"]
+
+
+def test_parse_play_dense_layout():
+    app = [None] * 146
+    app[140] = [[["1.9.0"]]]
+    app[144] = [None, [None, "خلاصهٔ امروز"]]
+    app[145] = [[None, [1764950000]]]
+    r = channel.parse_play(play_page(app))
+    assert r["version"] == "1.9.0"
+    assert r["notes"] == ["خلاصهٔ امروز"]
+
+
+def test_store_version_must_look_like_a_version():
+    app = [None] * 112 + [{"141": [[["Varies with device"]]], "146": [[None, [1796475783]]]}]
+    try:
+        channel.parse_play(play_page(app))
+    except channel.StoreError:
+        return
+    raise AssertionError("non-version accepted")
+
+
+def test_long_store_notes_are_trimmed_to_fit():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0))
+    ios["notes"] = ["خلاصه " * 120] * 12
+    android = store("2.0.0", utc(2026, 12, 9, 14, 0))
+    due = channel.due_store_release(datetime.date(2026, 12, 10), ios, android, set())
+    assert 0 < len(due["notes"]) < 12
+    assert len(channel.release_post(due)["text"]) <= channel.MESSAGE_LIMIT
 
 
 def test_parse_play_layout_change_fails_loudly():
