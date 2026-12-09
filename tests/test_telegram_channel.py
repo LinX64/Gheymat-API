@@ -1,5 +1,6 @@
 import datetime
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -19,11 +20,76 @@ def test_every_text_fits_telegram_limits(monkeypatch):
         channel.check_lengths()
 
 
+def text_of(post):
+    return post if isinstance(post, str) else post["text"]
+
+
 def test_no_rate_numbers_in_any_text(monkeypatch):
     monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "1")
-    for name, text in channel.check_lengths().items():
-        digits = re.findall(r"[0-9۰-۹]+", without_urls(text))
+    versions = {r["version"].translate(channel.PERSIAN_DIGITS) for r in channel.load_releases()}
+    for name, post in channel.check_lengths().items():
+        text = without_urls(text_of(post))
+        for version in versions:
+            text = text.replace(version, "")
+        digits = re.findall(r"[0-9۰-۹]+", text)
         assert all(d == "۱۳۹۷" for d in digits), (name, digits)
+
+
+def test_posts_have_no_raw_links_and_valid_html(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "1")
+    for name, post in channel.all_posts().items():
+        assert "https://" not in post["text"], name
+        assert post["buttons"], name
+        stripped = re.sub(r"</?b>", "", post["text"])
+        assert "<" not in stripped and ">" not in stripped, name
+        assert post["text"].count("<b>") == post["text"].count("</b>"), name
+
+
+def release(version, announce_on, platforms=("ios", "android")):
+    return {"version": version, "platforms": list(platforms), "announce_on": announce_on, "notes": ["x"]}
+
+
+def test_release_goes_out_on_first_slot_once():
+    releases = [release("1.9.0", datetime.date(2026, 12, 6))]
+    posted = []
+    day = datetime.date(2026, 12, 1)
+    while day < datetime.date(2027, 1, 1):
+        if day.weekday() in channel.SLOT_BY_WEEKDAY:
+            if channel.RELEASE_TAG in channel.scheduled_post(day, releases)["text"]:
+                posted.append(day)
+        day += datetime.timedelta(days=1)
+    assert posted == [datetime.date(2026, 12, 7)]
+
+
+def test_release_on_slot_day_and_newest_wins():
+    releases = [release("1.9.0", datetime.date(2026, 12, 9)), release("1.10.0", datetime.date(2026, 12, 8))]
+    post = channel.scheduled_post(datetime.date(2026, 12, 9), releases)
+    assert "۱.۱۰.۰" in post["text"]
+
+
+def test_release_buttons_follow_platforms(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "")
+    both = channel.release_post(release("1.9.0", datetime.date(2026, 12, 7)))
+    urls = [b["url"] for row in both["buttons"] for b in row]
+    assert any("apps.apple.com" in u for u in urls) and any("play.google.com" in u for u in urls)
+    ios = channel.release_post(release("1.9.1", datetime.date(2026, 12, 7), ("ios",)))
+    assert all("play.google.com" not in b["url"] for row in ios["buttons"] for b in row)
+    assert "اندروید" not in ios["text"]
+
+
+def test_release_file_is_valid():
+    for r in channel.load_releases():
+        assert not re.search(r"[0-9۰-۹]", " ".join(r["notes"])), r["version"]
+
+
+def test_bad_release_file_fails(tmp_path):
+    path = tmp_path / "r.json"
+    path.write_text('[{"version": "1.9", "platforms": ["web"], "announce_on": "2026-12-07", "notes": ["x"]}]')
+    try:
+        channel.load_releases(str(path))
+    except SystemExit:
+        return
+    raise AssertionError("bad platform accepted")
 
 
 def test_rotation_shows_every_post_once_per_cycle():
@@ -38,10 +104,15 @@ def test_rotation_shows_every_post_once_per_cycle():
 
 
 def test_android_link_only_when_live(monkeypatch):
+    def urls(post):
+        return " ".join(b["url"] for row in post["buttons"] for b in row)
+
     monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "")
-    assert "play.google.com" not in channel.welcome()
+    assert "play.google.com" not in urls(channel.welcome())
+    assert "play.google.com" not in urls(channel.tip_post(channel.POSTS[0]))
     monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "1")
-    assert "play.google.com" in channel.welcome()
+    assert "play.google.com" in urls(channel.welcome())
+    assert "play.google.com" in urls(channel.rating_post())
     assert "play.google.com" in channel.description()
 
 
@@ -57,3 +128,133 @@ def test_channel_photo_is_a_png():
     data = Path(channel.ICON).read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(data) < 10 * 1024 * 1024
+
+
+IOS_NOTES = (
+    "• ظاهر تازه صفحه‌های پرو و صفحه اشتراک\n• وضعیت بالای صفحه حالا می‌گوید: «زنده · ۲ دقیقه پیش»\n\n"
+    "• Pro screens have a fresh look\n• Header status now reads \"Live · 2 min ago\""
+)
+
+
+def utc(*args):
+    return datetime.datetime(*args, tzinfo=datetime.timezone.utc)
+
+
+def store(version, released, notes=("نکته",)):
+    return {"version": version, "released": released, "notes": list(notes)}
+
+
+def test_persian_notes_stop_at_english_section():
+    assert channel.persian_lines(IOS_NOTES) == [
+        "ظاهر تازه صفحه‌های پرو و صفحه اشتراک",
+        "وضعیت بالای صفحه حالا می‌گوید: «زنده · ۲ دقیقه پیش»",
+    ]
+    assert channel.persian_lines("نسخهٔ ۱.۹.۰:<br>• خلاصهٔ امروز<br>• پیش‌بینی &amp; هشدار") == [
+        "خلاصهٔ امروز", "پیش‌بینی & هشدار",
+    ]
+
+
+def test_parse_ios_lookup():
+    payload = json.dumps({"resultCount": 1, "results": [{
+        "version": "1.9.0", "currentVersionReleaseDate": "2026-12-05T18:10:44Z", "releaseNotes": IOS_NOTES,
+    }]})
+    r = channel.parse_ios(payload)
+    assert r["version"] == "1.9.0"
+    assert r["released"] == utc(2026, 12, 5, 18, 10, 44)
+    assert len(r["notes"]) == 2
+
+
+def play_page(app):
+    data = [None, [None, None, app]]
+    return (
+        "<script>AF_initDataCallback({key: 'ds:4', hash: '1', data:[1], sideChannel: {}});</script>"
+        f"<script>AF_initDataCallback({{key: 'ds:5', hash: '2', data:{json.dumps(data, ensure_ascii=False)}, sideChannel: {{}}}});</script>"
+    )
+
+
+def test_parse_play_page():
+    app = [None] * 112 + [{
+        "141": [[["1.9.0"]], [[[37]], [[[26, "8.0"]]]]],
+        "145": [None, [None, "نسخهٔ ۱.۹.۰:<br>• خلاصهٔ امروز<br>• پیش‌بینی هفته"]],
+        "146": [["۱۴ آذر ۱۴۰۵", [1796475783, 625000000]]],
+    }]
+    r = channel.parse_play(play_page(app))
+    assert r["version"] == "1.9.0"
+    assert r["released"] == datetime.datetime.fromtimestamp(1796475783, datetime.timezone.utc)
+    assert r["notes"] == ["خلاصهٔ امروز", "پیش‌بینی هفته"]
+
+
+def test_parse_play_dense_layout():
+    app = [None] * 146
+    app[140] = [[["1.9.0"]]]
+    app[144] = [None, [None, "خلاصهٔ امروز"]]
+    app[145] = [[None, [1764950000]]]
+    r = channel.parse_play(play_page(app))
+    assert r["version"] == "1.9.0"
+    assert r["notes"] == ["خلاصهٔ امروز"]
+
+
+def test_store_version_must_look_like_a_version():
+    app = [None] * 112 + [{"141": [[["Varies with device"]]], "146": [[None, [1796475783]]]}]
+    try:
+        channel.parse_play(play_page(app))
+    except channel.StoreError:
+        return
+    raise AssertionError("non-version accepted")
+
+
+def test_long_store_notes_are_trimmed_to_fit():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0))
+    ios["notes"] = ["خلاصه " * 120] * 12
+    android = store("2.0.0", utc(2026, 12, 9, 14, 0))
+    due = channel.due_store_release(datetime.date(2026, 12, 10), ios, android, set())
+    assert 0 < len(due["notes"]) < 12
+    assert len(channel.release_post(due)["text"]) <= channel.MESSAGE_LIMIT
+
+
+def test_parse_play_layout_change_fails_loudly():
+    try:
+        channel.parse_play("<html>nothing here</html>")
+    except channel.StoreError:
+        return
+    raise AssertionError("missing version accepted")
+
+
+def test_announced_once_when_both_stores_have_it():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0))
+    android = store("2.0.0", utc(2026, 12, 11, 14, 0))
+    posted = [
+        day for day in (datetime.date(2026, 12, d) for d in range(9, 16))
+        if channel.due_store_release(day, ios, android, set())
+    ]
+    assert posted == [datetime.date(2026, 12, 12)]
+
+
+def test_not_announced_while_one_store_lags():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0))
+    android = store("1.9.0", utc(2026, 12, 5, 8, 0))
+    for d in range(9, 16):
+        assert channel.due_store_release(datetime.date(2026, 12, d), ios, android, set()) is None
+
+
+def test_versions_in_release_file_are_not_announced_twice():
+    ios = store("1.9.0", utc(2026, 12, 5, 18, 0))
+    android = store("1.9.0", utc(2026, 12, 5, 12, 0))
+    assert channel.due_store_release(datetime.date(2026, 12, 6), ios, android, set())
+    assert channel.due_store_release(datetime.date(2026, 12, 6), ios, android, {"1.9.0"}) is None
+
+
+def test_store_release_post_has_both_buttons_and_ios_notes():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0), ["از آیفون"])
+    android = store("2.0.0", utc(2026, 12, 10, 9, 0), ["از اندروید"])
+    post = channel.release_post(channel.due_store_release(datetime.date(2026, 12, 11), ios, android, set()))
+    assert "از آیفون" in post["text"] and "از اندروید" not in post["text"]
+    urls = " ".join(b["url"] for row in post["buttons"] for b in row)
+    assert "apps.apple.com" in urls and "play.google.com" in urls
+
+
+def test_workflow_runs_release_check_daily():
+    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
+    assert 'cron: "0 9 * * *"' in text
+    assert "github.event.schedule == '0 9 * * *' && 'release'" in text
+    assert channel.RELEASE_CHECK_HOUR == 9
