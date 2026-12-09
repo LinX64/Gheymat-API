@@ -76,6 +76,7 @@ APP_SECRETS = (
     "GHEYMAT_AI_SOURCES",
     "GHEYMAT_AI_SOURCES_EXTRA",
     "LIVE_NOTIFY_SECRET",
+    "TELEGRAM_BOT_TOKEN",
     *STORE_SECRETS,
 )
 NEWS_LOG_PREFIXES = ("news:", "::warning::news:", "ai: news")
@@ -609,6 +610,8 @@ class Loop:
                 "GHEYMAT_AI_SOURCES_EXTRA",
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
+                "LIVE_NOTIFY_SECRET",
+                "TELEGRAM_BOT_TOKEN",
             )
             code, output = self.env.run(
                 ["wrangler", "pages", "deploy", "site", "--project-name", CLOUDFLARE_PROJECT, "--branch", "master"],

@@ -93,7 +93,7 @@ class TelegramError(Exception):
     pass
 
 
-def call(method, fields=None, files=None):
+def call(method, fields=None, files=None, timeout=30):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not token:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
@@ -111,7 +111,7 @@ def call(method, fields=None, files=None):
     else:
         request = urllib.request.Request(url, data=json.dumps(fields or {}).encode(), headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.load(response)
     except urllib.error.HTTPError as error:
         try:

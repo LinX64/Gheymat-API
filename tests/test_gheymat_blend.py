@@ -227,3 +227,12 @@ def test_news_feature_none_before_first_marked_day_plus_lookback():
     lookback = timedelta(days=gb.NEWS_LOOKBACK_DAYS)
     assert ctx.feature("news", first + lookback - timedelta(days=1)) is None
     assert ctx.feature("news", first + lookback + timedelta(days=3)) is not None
+
+
+def test_signal_entry_rounds_tiny_negative_change_to_plain_zero():
+    for spec in (next(v for v in gb.VARIANTS if v["signal"] == "oil"),
+                 next(v for v in gb.VARIANTS if v["signal"] == "news")):
+        e = gb.signal_entry(spec, -0.04)
+        assert e["trend"] == "flat"
+        assert str(e["change"]) == "0.0"
+        assert "-0.0" not in e["reason"]["en"]

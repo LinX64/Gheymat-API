@@ -1,0 +1,191 @@
+import json
+import pathlib
+import re
+import sys
+from datetime import datetime, timezone
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
+import telegram_rates as tr
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ENV = {"TELEGRAM_BOT_TOKEN": "123:secret-token"}
+NOW = datetime(2026, 12, 9, 10, 5, tzinfo=timezone.utc)
+RATES = [
+    {"code": "usd", "sell": 85200, "buy": 85000, "price": None},
+    {"code": "eur", "sell": 99000, "buy": 98800, "price": None},
+    {"code": "gram", "sell": 6800000, "buy": 6790000, "price": None},
+    {"code": "emami", "sell": 72500000, "buy": 72000000, "price": None},
+]
+
+
+class Send:
+    def __init__(self, ok=True):
+        self.ok = ok
+        self.texts = []
+
+    def __call__(self, text):
+        self.texts.append(text)
+        if not self.ok:
+            raise tr.telegram_channel.TelegramError("sendMessage: Too Many Requests")
+        return True
+
+
+def go(tmp, send, rates=RATES, now=NOW, env=ENV, logs=None):
+    log = (logs if logs is not None else []).append
+    return tr.run(env, None if tmp is None else str(tmp), rates, now, log, send)
+
+
+def test_post_has_three_rates_time_and_app_pitch(tmp_path):
+    send = Send()
+    assert go(tmp_path, send)
+    text = send.texts[0]
+    assert "۸۵٬۲۰۰" in text and "۶٬۸۰۰٬۰۰۰" in text and "۷۲٬۵۰۰٬۰۰۰" in text
+    assert "۹۹٬۰۰۰" not in text
+    assert "۱۳:۳۵" in text
+    assert any(p in text for p in tr.PITCHES) and "apps.apple.com" in text
+    assert len(text) <= tr.telegram_channel.MESSAGE_LIMIT
+
+
+def test_rates_appear_in_fixed_order(tmp_path):
+    send = Send()
+    go(tmp_path, send, rates=list(reversed(RATES)))
+    text = send.texts[0]
+    assert text.index("۸۵٬۲۰۰") < text.index("۶٬۸۰۰٬۰۰۰") < text.index("۷۲٬۵۰۰٬۰۰۰")
+
+
+def test_waits_five_minutes_between_posts(tmp_path):
+    send = Send()
+    assert go(tmp_path, send)
+    moved = [dict(r, sell=r["sell"] + 100) for r in RATES]
+    assert not go(tmp_path, send, rates=moved, now=NOW.replace(minute=8))
+    assert go(tmp_path, send, rates=moved, now=NOW.replace(minute=10))
+    assert len(send.texts) == 2
+
+
+def test_unchanged_rates_are_not_reposted(tmp_path):
+    send = Send()
+    assert go(tmp_path, send)
+    assert not go(tmp_path, send, now=NOW.replace(minute=20))
+    assert len(send.texts) == 1
+
+
+def test_missing_rate_skips_post(tmp_path):
+    send = Send()
+    assert not go(tmp_path, send, rates=[r for r in RATES if r["code"] != "emami"])
+    assert not go(tmp_path, send, rates=[dict(r, sell=None) if r["code"] == "usd" else r for r in RATES])
+    assert send.texts == []
+
+
+def test_no_token_does_nothing(tmp_path):
+    send = Send()
+    assert not go(tmp_path, send, env={})
+    assert send.texts == []
+
+
+def test_failure_is_logged_without_token_and_retried_next_time(tmp_path):
+    logs = []
+    assert not go(tmp_path, Send(ok=False), logs=logs)
+    assert logs and all("secret-token" not in line for line in logs)
+    assert not go(tmp_path, Send(), now=NOW.replace(minute=6))
+    send = Send()
+    assert go(tmp_path, send, now=NOW.replace(minute=10))
+
+
+def test_state_holds_only_time_values_and_pitch(tmp_path):
+    go(tmp_path, Send())
+    state = json.loads((tmp_path / tr.STATE_FILE).read_text())
+    assert set(state) == {"at", "values", "pitch"}
+
+
+def test_runs_without_state_dir():
+    assert go(None, Send())
+
+
+def test_snapshot_calls_it_and_workflow_passes_token():
+    snapshot = (ROOT / "tools/gheymat_snapshot.py").read_text()
+    assert "telegram_rates.run(" in snapshot
+    workflow = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
+    assert "TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.TELEGRAM_BOT_TOKEN || '' }}" in workflow
+    import publish_loop
+    assert "TELEGRAM_BOT_TOKEN" in publish_loop.APP_SECRETS[1:]
+
+
+def test_persian_digits_only_outside_links(tmp_path):
+    send = Send()
+    go(tmp_path, send)
+    text = re.sub(r"https://\S+", "", send.texts[0])
+    assert not re.search(r"[0-9]", text)
+
+
+def test_pitches_use_only_allowed_digits_and_words():
+    for pitch in tr.PITCHES:
+        assert not re.search(r"[0-9۰-۹]", pitch.replace("۱۳۹۷", ""))
+        assert "لحظه" not in pitch and "آنلاین" not in pitch
+
+
+def test_every_message_fits_the_limit(monkeypatch):
+    values = {"usd": 85200, "gram": 6800000, "emami": 72500000}
+    for flag in ("", "1"):
+        monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", flag)
+        for i in range(len(tr.PITCHES)):
+            now = datetime.fromtimestamp(300 * i, timezone.utc)
+            assert len(tr.build_message(values, now, i)) <= tr.telegram_channel.MESSAGE_LIMIT
+
+
+def test_successive_posts_rotate_pitches(tmp_path):
+    send = Send()
+    for k in range(len(tr.PITCHES) + 1):
+        moved = [dict(r, sell=r["sell"] + k) for r in RATES]
+        assert go(tmp_path, send, rates=moved, now=datetime.fromtimestamp(NOW.timestamp() + 295 * k, timezone.utc))
+    pitches = [t.split("\n\n")[1] for t in send.texts]
+    assert all(a != b for a, b in zip(pitches, pitches[1:]))
+    assert sorted(set(pitches)) == sorted(tr.PITCHES)
+
+
+def test_send_killed_after_delivery_does_not_repost(tmp_path):
+    def killed(text):
+        raise SystemExit(1)
+
+    try:
+        go(tmp_path, killed)
+    except SystemExit:
+        pass
+    send = Send()
+    assert not go(tmp_path, send, now=NOW.replace(minute=30))
+    assert send.texts == []
+
+
+def test_time_shows_when_prices_were_observed(tmp_path):
+    send = Send()
+    tr.run(ENV, str(tmp_path), RATES, NOW, lambda *_: None, send, observed_at="2026-12-09T09:58:00Z")
+    assert "۱۳:۲۸" in send.texts[0]
+
+
+
+def test_unwritable_state_skips_post(tmp_path, monkeypatch):
+    send = Send()
+
+    def boom(path, text):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tr, "_write_atomic", boom)
+    logs = []
+    assert not go(tmp_path, send, logs=logs)
+    assert send.texts == []
+    assert logs == ["telegram-rates: skipped (OSError)"]
+
+
+@pytest.mark.parametrize("content", ["[]", "null", "{bad", '{"at": "x", "values": {}}'])
+def test_corrupt_state_does_not_silence_channel(tmp_path, content):
+    (tmp_path / tr.STATE_FILE).write_text(content)
+    send = Send()
+    assert go(tmp_path, send)
+    assert len(send.texts) == 1
+
+
+def test_wrangler_deploy_env_drops_telegram_token():
+    src = (ROOT / "tools/publish_loop.py").read_text()
+    block = src[src.index("scrub_deploy = ("):src.index("code, output = self.env.run(", src.index("scrub_deploy = ("))]
+    assert '"TELEGRAM_BOT_TOKEN"' in block and '"LIVE_NOTIFY_SECRET"' in block
