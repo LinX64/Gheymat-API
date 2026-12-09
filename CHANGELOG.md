@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.9.4 (2026-12-10)
+
+Telegram channel patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes; feed unchanged.
+
+### Added
+- Channel posts as HTML with a bold title, hashtag and channel handle; store links as inline buttons; 15 rotating tips (#81).
+- Automatic release announcements: once the same version is live on both stores, one post with the Persian release notes and update buttons; `detect` and `dry` modes for checking without posting (#81).
+
+### Changed
+- Rates post uses HTML with download buttons (#81).
+- Channel description lists every device and links the App Store, Google Play and the website (#93).
+
+### Fixed
+- Posts go to the renamed channel handle (#91).
+
 ## 1.9.3 (2026-12-09)
 
 Publisher patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes.
