@@ -2,6 +2,7 @@ import datetime
 import html
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -154,6 +155,94 @@ def release_post(release):
     return {"text": text, "buttons": rows}
 
 
+IOS_LOOKUP = "https://itunes.apple.com/lookup?id=6823214886"
+PLAY_PAGE = "https://play.google.com/store/apps/details?id=com.gheymat.app&hl=fa&gl=US"
+RELEASE_CHECK_HOUR = 9
+NOTES_LIMIT = 12
+PERSIAN = re.compile(r"[\u0600-\u06FF]")
+LATIN = re.compile(r"[A-Za-z]")
+
+
+class StoreError(Exception):
+    pass
+
+
+def fetch(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (gheymat-telegram)"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise StoreError(f"{url.split('/')[2]}: {type(error).__name__}") from None
+
+
+def persian_lines(text):
+    lines = []
+    for raw in re.split(r"<br\s*/?>|\n", text or ""):
+        line = re.sub(r"<[^>]+>", "", html.unescape(raw)).strip().lstrip("•*-–· ").strip()
+        if not line:
+            continue
+        if PERSIAN.search(line) and len(LATIN.findall(line)) <= len(PERSIAN.findall(line)):
+            lines.append(line)
+        elif lines:
+            break
+    return lines[:NOTES_LIMIT]
+
+
+def parse_ios(payload):
+    results = json.loads(payload).get("results") or []
+    if not results:
+        raise StoreError("App Store lookup returned no app")
+    app = results[0]
+    released = datetime.datetime.fromisoformat(app["currentVersionReleaseDate"].replace("Z", "+00:00"))
+    return {"version": app["version"], "released": released, "notes": persian_lines(app.get("releaseNotes"))}
+
+
+def dig(data, path):
+    for key in path:
+        data = data[key]
+    return data
+
+
+def parse_play(page):
+    for block in re.findall(r"AF_initDataCallback\(\{key: 'ds:5'[\s\S]*?data:([\s\S]*?), sideChannel: \{\}\}\);", page):
+        try:
+            data = json.loads(block)
+            version = dig(data, [1, 2, 140, 0, 0, 0])
+            updated = dig(data, [1, 2, 145, 0, 1, 0])
+        except (ValueError, LookupError, TypeError):
+            continue
+        try:
+            notes = dig(data, [1, 2, 144, 1, 1])
+        except (LookupError, TypeError):
+            notes = ""
+        released = datetime.datetime.fromtimestamp(int(updated), datetime.timezone.utc)
+        return {"version": str(version), "released": released, "notes": persian_lines(notes)}
+    raise StoreError("Google Play page has no version (page layout changed?)")
+
+
+def store_releases():
+    return parse_ios(fetch(IOS_LOOKUP)), parse_play(fetch(PLAY_PAGE))
+
+
+def release_window(today):
+    end = datetime.datetime.combine(today, datetime.time(RELEASE_CHECK_HOUR), datetime.timezone.utc)
+    return end - datetime.timedelta(days=1), end
+
+
+def due_store_release(today, ios, android, known_versions):
+    if ios["version"] != android["version"] or ios["version"] in known_versions:
+        return None
+    start, end = release_window(today)
+    live_on_both = max(ios["released"], android["released"])
+    if not start <= live_on_both < end:
+        return None
+    notes = ios["notes"] or android["notes"]
+    if not notes:
+        raise SystemExit(f"{ios['version']} is live on both stores but neither has Persian release notes")
+    return {"version": ios["version"], "platforms": ["ios", "android"], "notes": notes}
+
+
 def post_index(today):
     slot = SLOT_BY_WEEKDAY.get(today.weekday(), 0)
     return (today.toordinal() // 7 * 3 + slot) % (len(POSTS) + 1)
@@ -254,6 +343,7 @@ NEEDS = {
     "photo": ["can_change_info"],
     "welcome": ["can_post_messages", "can_edit_messages"],
     "post": ["can_post_messages"],
+    "release": ["can_post_messages"],
 }
 
 
@@ -280,6 +370,16 @@ def main():
             print(f"--- {name} ({len(text)})\n{text}")
         print(f"--- today: {datetime.date.today()} -> {scheduled_post(datetime.date.today())['text'].splitlines()[0]}")
         return
+    if mode == "detect":
+        ios, android = store_releases()
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        for name, r in (("App Store", ios), ("Google Play", android)):
+            print(f"{name}: {r['version']} live since {r['released']:%Y-%m-%d %H:%M} UTC, {len(r['notes'])} Persian note lines")
+        due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})
+        print("due today:", due["version"] if due else "nothing")
+        if due:
+            print(release_post(due)["text"])
+        return
     if mode not in NEEDS:
         raise SystemExit(f"unknown mode {mode}")
     check_rights(mode)
@@ -297,6 +397,16 @@ def main():
     elif mode == "post":
         message = send(scheduled_post(datetime.date.today()))
         print(f"posted message {message['message_id']}")
+    elif mode == "release":
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        ios, android = store_releases()
+        print(f"App Store {ios['version']} ({ios['released']:%Y-%m-%d}), Google Play {android['version']} ({android['released']:%Y-%m-%d})")
+        due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})
+        if not due:
+            print("no new version live on both stores in the last day")
+            return
+        message = send(release_post(due))
+        print(f"announced {due['version']} (message {message['message_id']})")
 
 
 if __name__ == "__main__":

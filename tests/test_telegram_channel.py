@@ -1,5 +1,6 @@
 import datetime
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -129,3 +130,101 @@ def test_channel_photo_is_a_png():
     data = Path(channel.ICON).read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(data) < 10 * 1024 * 1024
+
+
+IOS_NOTES = (
+    "• ظاهر تازه صفحه‌های پرو و صفحه اشتراک\n• وضعیت بالای صفحه حالا می‌گوید: «زنده · ۲ دقیقه پیش»\n\n"
+    "• Pro screens have a fresh look\n• Header status now reads \"Live · 2 min ago\""
+)
+
+
+def utc(*args):
+    return datetime.datetime(*args, tzinfo=datetime.timezone.utc)
+
+
+def store(version, released, notes=("نکته",)):
+    return {"version": version, "released": released, "notes": list(notes)}
+
+
+def test_persian_notes_stop_at_english_section():
+    assert channel.persian_lines(IOS_NOTES) == [
+        "ظاهر تازه صفحه‌های پرو و صفحه اشتراک",
+        "وضعیت بالای صفحه حالا می‌گوید: «زنده · ۲ دقیقه پیش»",
+    ]
+    assert channel.persian_lines("نسخهٔ ۱.۹.۰:<br>• خلاصهٔ امروز<br>• پیش‌بینی &amp; هشدار") == [
+        "نسخهٔ ۱.۹.۰:", "خلاصهٔ امروز", "پیش‌بینی & هشدار",
+    ]
+
+
+def test_parse_ios_lookup():
+    payload = json.dumps({"resultCount": 1, "results": [{
+        "version": "1.9.0", "currentVersionReleaseDate": "2026-12-05T18:10:44Z", "releaseNotes": IOS_NOTES,
+    }]})
+    r = channel.parse_ios(payload)
+    assert r["version"] == "1.9.0"
+    assert r["released"] == utc(2026, 12, 5, 18, 10, 44)
+    assert len(r["notes"]) == 2
+
+
+def test_parse_play_page():
+    data = [None, [None, None, [None] * 146]]
+    app = data[1][2]
+    app[140] = [[["1.9.0"]]]
+    app[144] = [None, [None, "نسخهٔ تازه<br>• خلاصهٔ امروز"]]
+    app[145] = [[None, [1764950000]]]
+    page = (
+        "<script>AF_initDataCallback({key: 'ds:4', hash: '1', data:[1], sideChannel: {}});</script>"
+        f"<script>AF_initDataCallback({{key: 'ds:5', hash: '2', data:{json.dumps(data, ensure_ascii=False)}, sideChannel: {{}}}});</script>"
+    )
+    r = channel.parse_play(page)
+    assert r["version"] == "1.9.0"
+    assert r["released"] == datetime.datetime.fromtimestamp(1764950000, datetime.timezone.utc)
+    assert r["notes"] == ["نسخهٔ تازه", "خلاصهٔ امروز"]
+
+
+def test_parse_play_layout_change_fails_loudly():
+    try:
+        channel.parse_play("<html>nothing here</html>")
+    except channel.StoreError:
+        return
+    raise AssertionError("missing version accepted")
+
+
+def test_announced_once_when_both_stores_have_it():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0))
+    android = store("2.0.0", utc(2026, 12, 11, 14, 0))
+    posted = [
+        day for day in (datetime.date(2026, 12, d) for d in range(9, 16))
+        if channel.due_store_release(day, ios, android, set())
+    ]
+    assert posted == [datetime.date(2026, 12, 12)]
+
+
+def test_not_announced_while_one_store_lags():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0))
+    android = store("1.9.0", utc(2026, 12, 5, 8, 0))
+    for d in range(9, 16):
+        assert channel.due_store_release(datetime.date(2026, 12, d), ios, android, set()) is None
+
+
+def test_versions_in_release_file_are_not_announced_twice():
+    ios = store("1.9.0", utc(2026, 12, 5, 18, 0))
+    android = store("1.9.0", utc(2026, 12, 5, 12, 0))
+    assert channel.due_store_release(datetime.date(2026, 12, 6), ios, android, set())
+    assert channel.due_store_release(datetime.date(2026, 12, 6), ios, android, {"1.9.0"}) is None
+
+
+def test_store_release_post_has_both_buttons_and_ios_notes():
+    ios = store("2.0.0", utc(2026, 12, 10, 8, 0), ["از آیفون"])
+    android = store("2.0.0", utc(2026, 12, 10, 9, 0), ["از اندروید"])
+    post = channel.release_post(channel.due_store_release(datetime.date(2026, 12, 11), ios, android, set()))
+    assert "از آیفون" in post["text"] and "از اندروید" not in post["text"]
+    urls = " ".join(b["url"] for row in post["buttons"] for b in row)
+    assert "apps.apple.com" in urls and "play.google.com" in urls
+
+
+def test_workflow_runs_release_check_daily():
+    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
+    assert 'cron: "0 9 * * *"' in text
+    assert "github.event.schedule == '0 9 * * *' && 'release'" in text
+    assert channel.RELEASE_CHECK_HOUR == 9
