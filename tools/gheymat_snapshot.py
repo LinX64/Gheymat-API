@@ -1192,6 +1192,11 @@ def _publish(args) -> int:
                         load_doc=lambda logical: load_published(out, logical, SEALER))
     except Exception:
         pass
+    try:
+        import telegram_rates
+        telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(timezone.utc))
+    except Exception:
+        pass
     return 0
 
 
