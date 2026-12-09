@@ -1194,7 +1194,8 @@ def _publish(args) -> int:
         pass
     try:
         import telegram_rates
-        telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(timezone.utc))
+        telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(timezone.utc),
+                           observed_at=snapshot["fetchedAt"])
     except Exception:
         pass
     return 0

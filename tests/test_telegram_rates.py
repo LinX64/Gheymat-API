@@ -88,15 +88,15 @@ def test_failure_is_logged_without_token_and_retried_next_time(tmp_path):
     logs = []
     assert not go(tmp_path, Send(ok=False), logs=logs)
     assert logs and all("secret-token" not in line for line in logs)
-    assert not (tmp_path / tr.STATE_FILE).exists()
+    assert not go(tmp_path, Send(), now=NOW.replace(minute=6))
     send = Send()
-    assert go(tmp_path, send, now=NOW.replace(minute=6))
+    assert go(tmp_path, send, now=NOW.replace(minute=10))
 
 
-def test_state_holds_only_time_and_values(tmp_path):
+def test_state_holds_only_time_values_and_pitch(tmp_path):
     go(tmp_path, Send())
     state = json.loads((tmp_path / tr.STATE_FILE).read_text())
-    assert set(state) == {"at", "values"}
+    assert set(state) == {"at", "values", "pitch"}
 
 
 def test_runs_without_state_dir():
@@ -107,7 +107,7 @@ def test_snapshot_calls_it_and_workflow_passes_token():
     snapshot = (ROOT / "tools/gheymat_snapshot.py").read_text()
     assert "telegram_rates.run(" in snapshot
     workflow = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    assert "TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}" in workflow
+    assert "TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.TELEGRAM_BOT_TOKEN || '' }}" in workflow
     import publish_loop
     assert "TELEGRAM_BOT_TOKEN" in publish_loop.APP_SECRETS[1:]
 
@@ -131,18 +131,40 @@ def test_every_message_fits_the_limit(monkeypatch):
         monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", flag)
         for i in range(len(tr.PITCHES)):
             now = datetime.fromtimestamp(300 * i, timezone.utc)
-            assert len(tr.build_message(values, now)) <= tr.telegram_channel.MESSAGE_LIMIT
+            assert len(tr.build_message(values, now, i)) <= tr.telegram_channel.MESSAGE_LIMIT
 
 
-def test_consecutive_slots_rotate_pitches():
-    values = {"usd": 1, "gram": 2, "emami": 3}
-    for i in range(len(tr.PITCHES) * 2):
-        a = tr.build_message(values, datetime.fromtimestamp(300 * i, timezone.utc))
-        b = tr.build_message(values, datetime.fromtimestamp(300 * (i + 1), timezone.utc))
-        assert a.split("\n\n")[1] != b.split("\n\n")[1]
+def test_successive_posts_rotate_pitches(tmp_path):
+    send = Send()
+    for k in range(len(tr.PITCHES) + 1):
+        moved = [dict(r, sell=r["sell"] + k) for r in RATES]
+        assert go(tmp_path, send, rates=moved, now=datetime.fromtimestamp(NOW.timestamp() + 295 * k, timezone.utc))
+    pitches = [t.split("\n\n")[1] for t in send.texts]
+    assert all(a != b for a, b in zip(pitches, pitches[1:]))
+    assert sorted(set(pitches)) == sorted(tr.PITCHES)
 
 
-def test_state_write_failure_after_send_still_counts_as_posted(tmp_path, monkeypatch):
+def test_send_killed_after_delivery_does_not_repost(tmp_path):
+    def killed(text):
+        raise SystemExit(1)
+
+    try:
+        go(tmp_path, killed)
+    except SystemExit:
+        pass
+    send = Send()
+    assert not go(tmp_path, send, now=NOW.replace(minute=30))
+    assert send.texts == []
+
+
+def test_time_shows_when_prices_were_observed(tmp_path):
+    send = Send()
+    tr.run(ENV, str(tmp_path), RATES, NOW, lambda *_: None, send, observed_at="2026-12-09T09:58:00Z")
+    assert "۱۳:۲۸" in send.texts[0]
+
+
+
+def test_unwritable_state_skips_post(tmp_path, monkeypatch):
     send = Send()
 
     def boom(path, text):
@@ -150,10 +172,9 @@ def test_state_write_failure_after_send_still_counts_as_posted(tmp_path, monkeyp
 
     monkeypatch.setattr(tr, "_write_atomic", boom)
     logs = []
-    assert go(tmp_path, send, logs=logs)
-    assert len(send.texts) == 1
-    assert "telegram-rates: posted" in logs
-    assert any("state not saved" in line for line in logs)
+    assert not go(tmp_path, send, logs=logs)
+    assert send.texts == []
+    assert logs == ["telegram-rates: skipped (OSError)"]
 
 
 @pytest.mark.parametrize("content", ["[]", "null", "{bad", '{"at": "x", "values": {}}'])

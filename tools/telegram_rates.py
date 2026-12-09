@@ -1,14 +1,13 @@
 import json
 import os
 import tempfile
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import telegram_channel
 
 STATE_FILE = "telegram-rates.json"
 MIN_GAP_SECONDS = 290
-SLOT_SECONDS = 300
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 CODES = (
     ("usd", "💵 دلار"),
@@ -79,10 +78,19 @@ def _money(value):
     return _persian(f"{value:,}").replace(",", "٬") + " تومن"
 
 
-def build_message(values, now):
+def _observed(observed_at, now):
+    try:
+        moment = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+    except ValueError:
+        return now
+    return moment if moment.tzinfo else now
+
+
+def build_message(values, now, pitch_index=0, observed_at=None):
     lines = [f"{label}: {_money(values[code])}" for code, label in CODES]
-    lines.append(_persian("🕒 ساعت " + now.astimezone(TEHRAN).strftime("%H:%M")))
-    pitch = PITCHES[int(now.timestamp() // SLOT_SECONDS) % len(PITCHES)]
+    shown = _observed(observed_at, now) if observed_at else now
+    lines.append(_persian("🕒 ساعت " + shown.astimezone(TEHRAN).strftime("%H:%M")))
+    pitch = PITCHES[pitch_index % len(PITCHES)]
     return "\n".join(lines) + "\n\n" + pitch + "\n\n" + telegram_channel.links_block()
 
 
@@ -99,7 +107,16 @@ def _default_send(text):
     )
 
 
-def run(env, state_dir, rates, now, log=print, send=None) -> bool:
+def _save(path, state):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(path, json.dumps(state, separators=(",", ":"), sort_keys=True))
+
+
+def _index(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def run(env, state_dir, rates, now, log=print, send=None, observed_at=None) -> bool:
     try:
         if not (env or {}).get("TELEGRAM_BOT_TOKEN"):
             return False
@@ -107,21 +124,23 @@ def run(env, state_dir, rates, now, log=print, send=None) -> bool:
         if values is None:
             return False
         path = Path(state_dir) / STATE_FILE if state_dir else None
+        last = _load(path) if path is not None else {}
+        if last.get("values") == values:
+            return False
+        at = last.get("at")
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and now.timestamp() - at < MIN_GAP_SECONDS:
+            return False
+        pitch = _index(last.get("pitch"))
+        stamp = int(now.timestamp())
         if path is not None:
-            last = _load(path)
-            if last.get("values") == values:
-                return False
-            at = last.get("at")
-            if isinstance(at, (int, float)) and not isinstance(at, bool) and now.timestamp() - at < MIN_GAP_SECONDS:
-                return False
-        (send or _default_send)(build_message(values, now))
+            _save(path, {"at": stamp, "values": values, "pitch": (pitch + 1) % len(PITCHES)})
+        try:
+            (send or _default_send)(build_message(values, now, pitch, observed_at))
+        except Exception:
+            if path is not None:
+                _save(path, {"at": stamp, "values": last.get("values"), "pitch": pitch})
+            raise
         log("telegram-rates: posted")
-        if path is not None:
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                _write_atomic(path, json.dumps({"at": int(now.timestamp()), "values": values}, separators=(",", ":"), sort_keys=True))
-            except Exception as e:
-                log(f"telegram-rates: state not saved ({type(e).__name__})")
         return True
     except Exception as e:
         log(f"telegram-rates: skipped ({type(e).__name__})")
