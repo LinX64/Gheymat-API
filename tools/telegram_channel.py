@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -17,7 +18,7 @@ IOS_REVIEW = "https://apps.apple.com/app/id6823214886?action=write-review"
 PLAY_SHORT = "https://play.google.com/store/apps/details?id=com.gheymat.app"
 PLAY_CAMPAIGN = "https://play.google.com/store/apps/details?id=com.gheymat.app&referrer=utm_source%3Dtelegram-channel%26utm_campaign%3Dchannel"
 
-WEBSITE = "https://gheymat.pl"
+WEBSITE = "https://gheymatapp.com"
 
 RELEASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_releases.json")
 
@@ -242,7 +243,7 @@ def parse_play(page):
 
 
 def store_releases():
-    return parse_ios(fetch(IOS_LOOKUP)), parse_play(fetch(PLAY_PAGE))
+    return parse_ios(fetch(f"{IOS_LOOKUP}&country=us&t={int(time.time())}")), parse_play(fetch(PLAY_PAGE))
 
 
 def release_window(today):
@@ -304,14 +305,16 @@ def check_lengths():
 
 
 def send(post, notify=True, timeout=30):
-    return call("sendMessage", {
+    fields = {
         "chat_id": CHANNEL,
         "text": post["text"],
         "parse_mode": "HTML",
         "link_preview_options": {"is_disabled": True},
-        "reply_markup": {"inline_keyboard": post["buttons"]},
         "disable_notification": not notify,
-    }, timeout=timeout)
+    }
+    if post["buttons"]:
+        fields["reply_markup"] = {"inline_keyboard": post["buttons"]}
+    return call("sendMessage", fields, timeout=timeout)
 
 
 class TelegramError(Exception):

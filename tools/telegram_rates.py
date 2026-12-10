@@ -17,21 +17,6 @@ CODES = (
 )
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
-PITCHES = [
-    "دلار و سکه رو دیدی؟ 👀 بقیه ارزها، طلا، سکه‌های دیگه و ارز دیجیتال هم تو اپ «قیمت» هست. دانلودش کن، رایگانه.",
-    "پرو که بگیری، تو تب «بپرس» هر سؤالی درباره دلار، طلا و سکه داری می‌تونی بپرسی و جواب کوتاه و سرراست می‌گیری 🙌",
-    "کنجکاوی دلار چند سال پیش چی بود؟ 🤔 تو اپ «قیمت» نمودار دلار و ارزهای اصلی رو تا ۱۳۹۷ ببین و روندشو یه نگاه بفهم.",
-    "پرو یه خلاصه‌ی خبرهای بازار هم بهت می‌ده و هر خبر یه خط فارسی کوتاه داره 📰 پرو رو امتحان کن.",
-    "یه ویجت «قیمت» بذار رو صفحه اصلی یا قفل گوشیت؛ بدون باز کردن اپ، نرخ‌ها جلوی چشمته 📱",
-    "می‌خوای بدونی هفته‌ی بعد دلار احتمالاً کجا می‌ره؟ 🤔 پرو یه بازه‌ی پیش‌بینی هفتگی می‌ده؛ فقط برای دانستنه، نه تصمیم‌گیری.",
-    "اپل واچ داری؟ ⌚️ «قیمت» رو مچتم هست. دانلودش کن و هر وقت خواستی یه نگاه بنداز.",
-    "خبرهای بازار دیگه لازم نیست یکی‌یکی بخونی. پرو خلاصه‌شون رو کنار هم می‌ذاره، با «خلاصه‌ی امروز» که یه نگاه سریع به بازار بهت می‌ده ☕️",
-    "اینترنت قطع شد؟ 😬 آخرین قیمت‌هایی که دیدی تو اپ می‌مونه. «قیمت» تبلیغ نداره و ثبت‌نام هم لازم نیست؛ دانلودش کن.",
-    "تو پرو خبرهای مهم رو روی خود نمودار هم می‌بینی 📈 یه نگاه بنداز ببین کجاها قیمت تکون خورده.",
-    "می‌خوای بدونی ارز دیجیتال و سکه‌ها چطور رفتن؟ 📈 تو اپ «قیمت» نمودارشون هست. دانلود کن و ببین.",
-    "ارزهایی که زیاد چک می‌کنی رو بذار تو علاقه‌مندی‌ها 📌 هر وقت سر زدی، همون بالا منتظرته. «قیمت» رو دانلود کن.",
-]
-
 
 def _write_atomic(path: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
@@ -87,13 +72,12 @@ def _observed(observed_at, now):
     return moment if moment.tzinfo else now
 
 
-def build_message(values, now, pitch_index=0, observed_at=None):
+def build_message(values, now, observed_at=None):
     lines = [f"{label}: {_money(values[code])}" for code, label in CODES]
     shown = _observed(observed_at, now) if observed_at else now
     lines.append(_persian("🕒 ساعت " + shown.astimezone(TEHRAN).strftime("%H:%M")))
-    pitch = PITCHES[pitch_index % len(PITCHES)]
-    text = "\n\n".join(html.escape(part) for part in ("\n".join(lines), pitch, telegram_channel.footer("#قیمت")))
-    return {"text": text, "buttons": telegram_channel.download_buttons()}
+    text = "\n\n".join(html.escape(part) for part in ("\n".join(lines), telegram_channel.footer("#قیمت")))
+    return {"text": text, "buttons": []}
 
 
 def _default_send(post):
@@ -103,10 +87,6 @@ def _default_send(post):
 def _save(path, state):
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(path, json.dumps(state, separators=(",", ":"), sort_keys=True))
-
-
-def _index(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def run(env, state_dir, rates, now, log=print, send=None, observed_at=None) -> bool:
@@ -123,15 +103,14 @@ def run(env, state_dir, rates, now, log=print, send=None, observed_at=None) -> b
         at = last.get("at")
         if isinstance(at, (int, float)) and not isinstance(at, bool) and now.timestamp() - at < MIN_GAP_SECONDS:
             return False
-        pitch = _index(last.get("pitch"))
         stamp = int(now.timestamp())
         if path is not None:
-            _save(path, {"at": stamp, "values": values, "pitch": (pitch + 1) % len(PITCHES)})
+            _save(path, {"at": stamp, "values": values})
         try:
-            (send or _default_send)(build_message(values, now, pitch, observed_at))
+            (send or _default_send)(build_message(values, now, observed_at))
         except Exception:
             if path is not None:
-                _save(path, {"at": stamp, "values": last.get("values"), "pitch": pitch})
+                _save(path, {"at": stamp, "values": last.get("values")})
             raise
         log("telegram-rates: posted")
         return True
