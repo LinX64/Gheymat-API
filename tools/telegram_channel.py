@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -242,7 +243,7 @@ def parse_play(page):
 
 
 def store_releases():
-    return parse_ios(fetch(IOS_LOOKUP)), parse_play(fetch(PLAY_PAGE))
+    return parse_ios(fetch(f"{IOS_LOOKUP}&country=us&t={int(time.time())}")), parse_play(fetch(PLAY_PAGE))
 
 
 def release_window(today):
