@@ -267,3 +267,10 @@ def test_description_has_every_link_within_limit(monkeypatch):
         assert len(text) <= channel.DESCRIPTION_LIMIT
         assert channel.IOS_SHORT in text and channel.WEBSITE in text
         assert (channel.PLAY_SHORT in text) == bool(live)
+
+
+def test_send_without_buttons_has_no_keyboard(monkeypatch):
+    calls = []
+    monkeypatch.setattr(channel, "call", lambda method, fields=None, files=None, timeout=30: calls.append(fields))
+    channel.send({"text": "x", "buttons": []})
+    assert "reply_markup" not in calls[0]

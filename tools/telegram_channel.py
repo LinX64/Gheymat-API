@@ -304,14 +304,16 @@ def check_lengths():
 
 
 def send(post, notify=True, timeout=30):
-    return call("sendMessage", {
+    fields = {
         "chat_id": CHANNEL,
         "text": post["text"],
         "parse_mode": "HTML",
         "link_preview_options": {"is_disabled": True},
-        "reply_markup": {"inline_keyboard": post["buttons"]},
         "disable_notification": not notify,
-    }, timeout=timeout)
+    }
+    if post["buttons"]:
+        fields["reply_markup"] = {"inline_keyboard": post["buttons"]}
+    return call("sendMessage", fields, timeout=timeout)
 
 
 class TelegramError(Exception):
