@@ -17,7 +17,7 @@ IOS_REVIEW = "https://apps.apple.com/app/id6823214886?action=write-review"
 PLAY_SHORT = "https://play.google.com/store/apps/details?id=com.gheymat.app"
 PLAY_CAMPAIGN = "https://play.google.com/store/apps/details?id=com.gheymat.app&referrer=utm_source%3Dtelegram-channel%26utm_campaign%3Dchannel"
 
-WEBSITE = "https://gheymat.pl"
+WEBSITE = "https://gheymatapp.com"
 
 RELEASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_releases.json")
 
