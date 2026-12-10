@@ -274,3 +274,14 @@ def test_send_without_buttons_has_no_keyboard(monkeypatch):
     monkeypatch.setattr(channel, "call", lambda method, fields=None, files=None, timeout=30: calls.append(fields))
     channel.send({"text": "x", "buttons": []})
     assert "reply_markup" not in calls[0]
+
+
+def test_store_releases_bypasses_cached_app_store_lookup(monkeypatch):
+    urls = []
+    monkeypatch.setattr(channel, "fetch", lambda url: urls.append(url) or url)
+    monkeypatch.setattr(channel, "parse_ios", lambda payload: payload)
+    monkeypatch.setattr(channel, "parse_play", lambda page: page)
+    monkeypatch.setattr(channel.time, "time", lambda: 1796908952.5)
+    ios, play = channel.store_releases()
+    assert ios == channel.IOS_LOOKUP + "&country=us&t=1796908952"
+    assert play == channel.PLAY_PAGE
