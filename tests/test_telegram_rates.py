@@ -39,29 +39,18 @@ def go(tmp, send, rates=RATES, now=NOW, env=ENV, logs=None):
     return tr.run(env, None if tmp is None else str(tmp), rates, now, log, send)
 
 
-def test_post_has_three_rates_time_and_app_pitch(tmp_path):
+def test_post_shows_only_rates_and_time(tmp_path):
     send = Send()
     assert go(tmp_path, send)
     text = send.texts[0]
     assert "۸۵٬۲۰۰" in text and "۶٬۸۰۰٬۰۰۰" in text and "۷۲٬۵۰۰٬۰۰۰" in text
     assert "۹۹٬۰۰۰" not in text
     assert "۱۳:۳۵" in text
-    assert any(p in text for p in tr.PITCHES)
+    assert text.split("\n\n")[1] == "#قیمت\n📢 " + tr.telegram_channel.CHANNEL
     assert "https://" not in text
     assert text.endswith("#قیمت\n📢 " + tr.telegram_channel.CHANNEL)
-    buttons = [b for row in send.posts[0]["buttons"] for b in row]
-    assert any("apps.apple.com" in b["url"] for b in buttons)
+    assert send.posts[0]["buttons"] == []
     assert len(text) <= tr.telegram_channel.MESSAGE_LIMIT
-
-
-def test_android_button_follows_flag(tmp_path, monkeypatch):
-    values = {"usd": 85200, "gram": 6800000, "emami": 72500000}
-    monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "1")
-    urls = [b["url"] for row in tr.build_message(values, NOW)["buttons"] for b in row]
-    assert any("play.google.com" in u for u in urls)
-    monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", "")
-    urls = [b["url"] for row in tr.build_message(values, NOW)["buttons"] for b in row]
-    assert not any("play.google.com" in u for u in urls)
 
 
 def test_default_send_posts_html_quietly_with_short_timeout(monkeypatch):
@@ -120,10 +109,10 @@ def test_failure_is_logged_without_token_and_retried_next_time(tmp_path):
     assert go(tmp_path, send, now=NOW.replace(minute=10))
 
 
-def test_state_holds_only_time_values_and_pitch(tmp_path):
+def test_state_holds_only_time_and_values(tmp_path):
     go(tmp_path, Send())
     state = json.loads((tmp_path / tr.STATE_FILE).read_text())
-    assert set(state) == {"at", "values", "pitch"}
+    assert set(state) == {"at", "values"}
 
 
 def test_runs_without_state_dir():
@@ -144,31 +133,6 @@ def test_persian_digits_only_outside_links(tmp_path):
     go(tmp_path, send)
     text = send.texts[0].replace(tr.telegram_channel.CHANNEL, "")
     assert not re.search(r"[0-9]", text)
-
-
-def test_pitches_use_only_allowed_digits_and_words():
-    for pitch in tr.PITCHES:
-        assert not re.search(r"[0-9۰-۹]", pitch.replace("۱۳۹۷", ""))
-        assert "لحظه" not in pitch and "آنلاین" not in pitch
-
-
-def test_every_message_fits_the_limit(monkeypatch):
-    values = {"usd": 85200, "gram": 6800000, "emami": 72500000}
-    for flag in ("", "1"):
-        monkeypatch.setenv("TELEGRAM_ANDROID_LIVE", flag)
-        for i in range(len(tr.PITCHES)):
-            now = datetime.fromtimestamp(300 * i, timezone.utc)
-            assert len(tr.build_message(values, now, i)["text"]) <= tr.telegram_channel.MESSAGE_LIMIT
-
-
-def test_successive_posts_rotate_pitches(tmp_path):
-    send = Send()
-    for k in range(len(tr.PITCHES) + 1):
-        moved = [dict(r, sell=r["sell"] + k) for r in RATES]
-        assert go(tmp_path, send, rates=moved, now=datetime.fromtimestamp(NOW.timestamp() + 295 * k, timezone.utc))
-    pitches = [t.split("\n\n")[1] for t in send.texts]
-    assert all(a != b for a, b in zip(pitches, pitches[1:]))
-    assert sorted(set(pitches)) == sorted(tr.PITCHES)
 
 
 def test_send_killed_after_delivery_does_not_repost(tmp_path):
