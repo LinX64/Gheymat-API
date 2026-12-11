@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Live notify posts to api.gheymatapp.com; api.gheymat.pl keeps serving the same routes for installed older builds.
+
 ## 1.9.4 (2026-12-10)
 
 Telegram channel patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes; feed unchanged.
