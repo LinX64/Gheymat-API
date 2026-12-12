@@ -11,7 +11,9 @@ import time
 from pathlib import Path
 
 import cadence
+import fcm_hint
 
+HINT_MIN_SECONDS = 20
 TOOLS_DIR = Path(__file__).resolve().parent
 SNAPSHOT = "tools/gheymat_snapshot.py"
 VERIFY = "tools/verify_sealed.py"
@@ -293,11 +295,19 @@ class Loop:
         return self.bounded(min(timeout, cap))
 
     def mask(self, line):
-        for name in ("GH_TOKEN", "CLOUDFLARE_ACCOUNT_ID", *STORE_SECRETS):
-            value = self.environ.get(name)
+        values = [self.environ.get(name) for name in ("GH_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT", *STORE_SECRETS)]
+        values.append(self.fcm_private_key())
+        for value in values:
             if value:
                 line = line.replace(value, "***")
         return line
+
+    def fcm_private_key(self):
+        try:
+            key = json.loads(self.environ.get("FCM_SERVICE_ACCOUNT", "")).get("private_key")
+        except (ValueError, AttributeError):
+            return None
+        return key if isinstance(key, str) else None
 
     def say(self, line):
         self.env.emit(self.mask(line))
@@ -689,6 +699,13 @@ class Loop:
         self.say_err(f"#{self.iteration} GitHub push failed ({self.failures} in a row)")
         return "failed"
 
+    def send_hint(self):
+        left = self.time_left()
+        if left is not None and left < HINT_MIN_SECONDS:
+            self.say("fcm-hint: skipped")
+            return
+        fcm_hint.run(self.environ, "dist", self.environ.get("GHEYMAT_STATE_DIR", ""), log=self.say, now=self.env.now())
+
     def refresh_news(self):
         left = self.time_left()
         if left is not None and left < NEWS_MIN_SECONDS:
@@ -771,6 +788,8 @@ class Loop:
         else:
             app_published = gh_ok
         self.fast_ok = app_published
+        if app_published:
+            self.send_hint()
         if published:
             self.nothing = 0
         elif code != 0 or not gh_skip:
