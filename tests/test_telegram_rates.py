@@ -210,3 +210,14 @@ def test_dollar_or_coin_change_posts_with_current_gold(tmp_path):
     assert "۶٬۸۰۱٬۲۳۴" in send.texts[-1]
     assert go(tmp_path, send, rates=_with("emami", 72600000, moved), now=NOW.replace(minute=30))
     assert len(send.texts) == 3
+
+
+def test_gold_from_price_field_and_downward_moves(tmp_path):
+    rates = [dict(r, sell=None, price=6800000) if r["code"] == "gram" else r for r in RATES]
+    send = Send()
+    assert go(tmp_path, send, rates=rates)
+    small = [dict(r, price=6780000) if r["code"] == "gram" else r for r in rates]
+    assert not go(tmp_path, send, rates=small, now=NOW.replace(minute=20))
+    big = [dict(r, price=6760000) if r["code"] == "gram" else r for r in rates]
+    assert go(tmp_path, send, rates=big, now=NOW.replace(minute=30))
+    assert len(send.texts) == 2
