@@ -180,3 +180,44 @@ def test_wrangler_deploy_env_drops_telegram_token():
     src = (ROOT / "tools/publish_loop.py").read_text()
     block = src[src.index("scrub_deploy = ("):src.index("code, output = self.env.run(", src.index("scrub_deploy = ("))]
     assert '"TELEGRAM_BOT_TOKEN"' in block and '"LIVE_NOTIFY_SECRET"' in block
+
+
+def _with(code, sell, rates=RATES):
+    return [dict(r, sell=sell) if r["code"] == code else r for r in rates]
+
+
+def test_gold_gram_jitter_alone_is_not_posted(tmp_path):
+    send = Send()
+    assert go(tmp_path, send)
+    assert not go(tmp_path, send, rates=_with("gram", 6800000 + 12000), now=NOW.replace(minute=20))
+    assert not go(tmp_path, send, rates=_with("gram", 6800000 - 30000), now=NOW.replace(minute=30))
+    assert len(send.texts) == 1
+
+
+def test_gold_gram_drift_is_measured_from_the_last_post(tmp_path):
+    send = Send()
+    assert go(tmp_path, send)
+    assert not go(tmp_path, send, rates=_with("gram", 6820000), now=NOW.replace(minute=20))
+    assert go(tmp_path, send, rates=_with("gram", 6840000), now=NOW.replace(minute=30))
+    assert len(send.texts) == 2
+
+
+def test_dollar_or_coin_change_posts_with_current_gold(tmp_path):
+    send = Send()
+    assert go(tmp_path, send)
+    moved = _with("usd", 85300, _with("gram", 6801234))
+    assert go(tmp_path, send, rates=moved, now=NOW.replace(minute=20))
+    assert "۶٬۸۰۱٬۲۳۴" in send.texts[-1]
+    assert go(tmp_path, send, rates=_with("emami", 72600000, moved), now=NOW.replace(minute=30))
+    assert len(send.texts) == 3
+
+
+def test_gold_from_price_field_and_downward_moves(tmp_path):
+    rates = [dict(r, sell=None, price=6800000) if r["code"] == "gram" else r for r in RATES]
+    send = Send()
+    assert go(tmp_path, send, rates=rates)
+    small = [dict(r, price=6780000) if r["code"] == "gram" else r for r in rates]
+    assert not go(tmp_path, send, rates=small, now=NOW.replace(minute=20))
+    big = [dict(r, price=6760000) if r["code"] == "gram" else r for r in rates]
+    assert go(tmp_path, send, rates=big, now=NOW.replace(minute=30))
+    assert len(send.texts) == 2

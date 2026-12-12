@@ -15,6 +15,7 @@ CODES = (
     ("gram", "🔸 طلای ۱۸ عیار (گرم)"),
     ("emami", "🌖 سکه امامی"),
 )
+DRIFT_CODES = {"gram": 0.005}
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 
@@ -80,6 +81,22 @@ def build_message(values, now, observed_at=None):
     return {"text": text, "buttons": []}
 
 
+def _changed(last, values):
+    if not isinstance(last, dict):
+        return True
+    for code, _ in CODES:
+        before = last.get(code)
+        if not isinstance(before, int) or isinstance(before, bool) or before <= 0:
+            return True
+        step = DRIFT_CODES.get(code)
+        if step is None:
+            if values[code] != before:
+                return True
+        elif abs(values[code] - before) >= before * step:
+            return True
+    return False
+
+
 def _default_send(post):
     return telegram_channel.send(post, notify=False, timeout=10)
 
@@ -98,7 +115,7 @@ def run(env, state_dir, rates, now, log=print, send=None, observed_at=None) -> b
             return False
         path = Path(state_dir) / STATE_FILE if state_dir else None
         last = _load(path) if path is not None else {}
-        if last.get("values") == values:
+        if not _changed(last.get("values"), values):
             return False
         at = last.get("at")
         if isinstance(at, (int, float)) and not isinstance(at, bool) and now.timestamp() - at < MIN_GAP_SECONDS:
