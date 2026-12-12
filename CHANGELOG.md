@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- Telegram price posts go out only when a price really changes: the dollar or Emami coin moves, or 18k gold moves at least 0.5% from the last post. Gold is computed from the ounce and the dollar, so its few-thousand-toman jitter alone no longer posts every 6 minutes.
 - Live notify posts to api.gheymatapp.com; api.gheymat.pl keeps serving the same routes for installed older builds.
 
 ## 1.9.4 (2026-12-10)
