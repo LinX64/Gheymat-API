@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+## 1.9.5 (2026-12-12)
+
+Telegram and domain patch. Clients unchanged (iOS 2.0.2, Android 2.0.2 on api.gheymatapp.com); no document shape changes; feed unchanged.
+
+### Changed
+- Telegram price posts go out only when a price really changes: the dollar or Emami coin moves, or 18k gold moves at least 0.5% from the last post. 18k gold jitters by a few thousand toman between fetches, and that alone no longer posts every 6 minutes.
+- Live notify posts to api.gheymatapp.com; api.gheymat.pl keeps serving the same routes for installed older builds.
+
 ## 1.9.4 (2026-12-10)
 
 Telegram channel patch for the 1.9 wave. Clients: iOS 1.9.0 (build assigned by App Store Connect), Android 1.8.0 (build 8). No document shape changes; feed unchanged.

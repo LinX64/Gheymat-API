@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 STATE_FILE = "live-notify.json"
-DEFAULT_URL = "https://api.gheymat.pl/v1/live/notify"
+DEFAULT_URL = "https://api.gheymatapp.com/v1/live/notify"
 MAX_CODES = 20
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
