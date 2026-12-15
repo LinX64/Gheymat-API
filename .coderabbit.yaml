@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+early_access: false
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - develop
+      - master
+      - release/.*
+      - hotfix/.*
+  path_filters:
+    - "!**/ChannelKeys.*"
+    - "!**/*.xcconfig"
+    - "!**/google-services*.json*"
+    - "!**/GoogleService-Info*.plist"
+    - "!**/.env*"
+    - "!**/*.p8"
+    - "!**/*.p12"
+    - "!**/*.pem"
+    - "!**/*.jks"
+    - "!**/*.keystore"
+    - "!**/keystore.properties"
+    - "!**/local.properties"
+    - "!**/*service-account*.json"
+    - "!**/wrangler.toml"
+    - "!**/node_modules/**"
+    - "!**/build/**"
+    - "!**/*.png"
+    - "!**/*.jpg"
+chat:
+  auto_reply: true
+knowledge_base:
+  opt_out: true
+  web_search:
+    enabled: false
