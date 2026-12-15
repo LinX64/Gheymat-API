@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+early_access: false
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  disable_cache: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - ^develop$
+      - ^master$
+      - ^release/.*$
+      - ^hotfix/.*$
+  path_filters:
+    - "!**/ChannelKeys.*"
+    - "!**/*.xcconfig"
+    - "!**/google-services*.json*"
+    - "!**/GoogleService-Info*.plist"
+    - "!**/.env*"
+    - "!**/.dev.vars*"
+    - "!**/*.p8"
+    - "!**/*.p12"
+    - "!**/*.pem"
+    - "!**/*.key"
+    - "!**/*.cer"
+    - "!**/*.jks"
+    - "!**/*.keystore"
+    - "!**/*.mobileprovision"
+    - "!**/keystore.properties"
+    - "!**/secrets.properties"
+    - "!**/local.properties"
+    - "!**/.npmrc"
+    - "!**/*service-account*.json"
+    - "!**/play-*.json"
+    - "!**/wrangler.toml"
+    - "!**/wrangler.json*"
+    - "!**/node_modules/**"
+    - "!**/build/**"
+    - "!**/*.png"
+    - "!**/*.jpg"
+chat:
+  auto_reply: true
+  integrations:
+    jira:
+      usage: disabled
+    linear:
+      usage: disabled
+knowledge_base:
+  opt_out: true
+  web_search:
+    enabled: false
+  learnings:
+    scope: local
+  issues:
+    scope: local
+  pull_requests:
+    scope: local
+  jira:
+    usage: disabled
+  linear:
+    usage: disabled
+  mcp:
+    usage: disabled
