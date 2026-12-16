@@ -43,7 +43,8 @@ createServer(async (req, res) => {
       subscription: `sub_test_${counter}`,
       successUrl: form.get("success_url") ?? "",
       email: form.get("customer_email"),
-      metadata: { tier: form.get("metadata[tier]"), ...(form.get("metadata[useCase]") ? { useCase: form.get("metadata[useCase]") } : {}) },
+      price: form.get("line_items[0][price]"),
+      metadata: { tier: form.get("metadata[tier]"), claim_hash: form.get("metadata[claim_hash]"), ...(form.get("metadata[useCase]") ? { useCase: form.get("metadata[useCase]") } : {}) },
     });
     return send(res, 200, { id, url: `http://127.0.0.1:${port}/pay/${id}` });
   }
@@ -53,6 +54,21 @@ createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${secret}`) return send(res, 401, { error: { type: "invalid_request_error" } });
     const s = sessions.get(retrieve[1]);
     return s ? send(res, 200, view(s)) : send(res, 404, { error: { type: "invalid_request_error", code: "resource_missing" } });
+  }
+
+  const subscription = /^\/v1\/subscriptions\/([^/]+)$/.exec(path);
+  if (req.method === "GET" && subscription) {
+    if (req.headers.authorization !== `Bearer ${secret}`) return send(res, 401, { error: { type: "invalid_request_error" } });
+    const s = [...sessions.values()].find((x) => x.subscription === subscription[1]);
+    if (!s) return send(res, 404, { error: { type: "invalid_request_error", code: "resource_missing" } });
+    return send(res, 200, { id: s.subscription, status: s.canceled ? "canceled" : "active", items: { data: [{ price: { id: s.price } }] } });
+  }
+
+  const cancel = /^\/__cancel\/([^/]+)$/.exec(path);
+  if (req.method === "GET" && cancel) {
+    const s = [...sessions.values()].find((x) => x.subscription === cancel[1]);
+    if (s) s.canceled = true;
+    return send(res, s ? 200 : 404, {});
   }
 
   const pay = /^\/pay\/([^/]+)(\/complete)?$/.exec(path);

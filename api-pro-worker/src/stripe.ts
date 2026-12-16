@@ -5,7 +5,7 @@ import type { Env } from "./env";
 import type { Tier } from "./keys";
 
 export const WEBHOOK_TOLERANCE_SECONDS = 300;
-const DEFAULT_API_BASE = "https://api.stripe.com";
+const API_BASE = "https://api.stripe.com";
 const text = new TextEncoder();
 
 export class StripeError extends Error {
@@ -46,7 +46,7 @@ export function verifyWebhook(rawBody: string, header: string | null, secret: st
 }
 
 async function call(env: Env, path: string, init: RequestInit = {}): Promise<unknown> {
-  const response = await fetch(`${env.STRIPE_API_BASE || DEFAULT_API_BASE}/v1${path}`, {
+  const response = await fetch(`${API_BASE}/v1${path}`, {
     ...init,
     signal: AbortSignal.timeout(10_000),
     headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(init.headers as Record<string, string> | undefined) },
@@ -59,9 +59,10 @@ export interface CheckoutInput {
   email: string;
   tier: Tier;
   useCase?: string;
+  claimHash: string;
 }
 
-export async function createCheckoutSession(env: Env, input: CheckoutInput, price: string): Promise<string> {
+export async function createCheckoutSession(env: Env, input: CheckoutInput, price: string): Promise<{ id: string; url: string }> {
   const form = new URLSearchParams();
   form.set("mode", "subscription");
   form.set("line_items[0][price]", price);
@@ -70,15 +71,16 @@ export async function createCheckoutSession(env: Env, input: CheckoutInput, pric
   form.set("success_url", `${env.SITE_URL}/api/success?session_id={CHECKOUT_SESSION_ID}`);
   form.set("cancel_url", `${env.SITE_URL}/api`);
   form.set("metadata[tier]", input.tier);
+  form.set("metadata[claim_hash]", input.claimHash);
   form.set("subscription_data[metadata][tier]", input.tier);
   if (input.useCase) form.set("metadata[useCase]", input.useCase);
   const session = (await call(env, "/checkout/sessions", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: form.toString(),
-  })) as { url?: unknown };
-  if (typeof session.url !== "string") throw new StripeError(502);
-  return session.url;
+  })) as { id?: unknown; url?: unknown };
+  if (typeof session.id !== "string" || typeof session.url !== "string") throw new StripeError(502);
+  return { id: session.id, url: session.url };
 }
 
 export interface StripeSession {
@@ -91,4 +93,14 @@ export interface StripeSession {
 
 export async function retrieveSession(env: Env, id: string): Promise<StripeSession> {
   return (await call(env, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=subscription`)) as StripeSession;
+}
+
+export interface StripeSubscription {
+  id?: string;
+  status?: string;
+  items?: { data?: { price?: { id?: string } }[] };
+}
+
+export async function retrieveSubscription(env: Env, id: string): Promise<StripeSubscription> {
+  return (await call(env, `/subscriptions/${encodeURIComponent(id)}`)) as StripeSubscription;
 }

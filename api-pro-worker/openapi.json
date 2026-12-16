@@ -1,0 +1,933 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gheymat Data API",
+    "version": "1.0.0",
+    "description": "Key-protected JSON API with Gheymat's combined rates, cross-rates, daily history and next-week estimates for the Tehran market. Call it from your own servers. Browsers may call the data endpoints only from gheymatapp.com and www.gheymatapp.com, for the Try it out console in the docs; never put a key in a website or an app. This document is also served without a key at https://data.gheymatapp.com/v1/openapi.json."
+  },
+  "servers": [
+    {
+      "url": "https://data.gheymatapp.com"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Data",
+      "description": "Rates, history and estimates."
+    }
+  ],
+  "paths": {
+    "/v1/rates": {
+      "get": {
+        "operationId": "listRates",
+        "summary": "List all rates",
+        "description": "Returns every rate in the feed in one response. Costs one request from the daily limit.",
+        "tags": [
+          "Data"
+        ],
+        "responses": {
+          "200": {
+            "description": "The data.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/XRateLimitReset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatesResponse"
+                },
+                "example": {
+                  "updatedAt": "2026-01-15T08:00:00Z",
+                  "stale": false,
+                  "rates": [
+                    {
+                      "code": "usd",
+                      "kind": "currency",
+                      "unit": 1,
+                      "quote": "toman",
+                      "buy": 100000,
+                      "sell": 100200,
+                      "price": null,
+                      "usdPrice": null,
+                      "tomanPrice": null,
+                      "computed": false,
+                      "en": "US Dollar",
+                      "fa": "دلار آمریکا",
+                      "updatedAt": "2026-01-15T08:00:00Z"
+                    },
+                    {
+                      "code": "btc",
+                      "kind": "crypto",
+                      "unit": 1,
+                      "quote": "usd",
+                      "buy": null,
+                      "sell": null,
+                      "price": 90000,
+                      "usdPrice": 90000,
+                      "tomanPrice": 9000000000,
+                      "computed": false,
+                      "en": "Bitcoin",
+                      "fa": "بیت‌کوین",
+                      "updatedAt": "2026-01-15T08:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/rates/{code}": {
+      "get": {
+        "operationId": "getRate",
+        "summary": "Get one rate",
+        "description": "Returns the rate for one code.",
+        "tags": [
+          "Data"
+        ],
+        "responses": {
+          "200": {
+            "description": "The data.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/XRateLimitReset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateResponse"
+                },
+                "example": {
+                  "updatedAt": "2026-01-15T08:00:00Z",
+                  "stale": false,
+                  "rate": {
+                    "code": "usd",
+                    "kind": "currency",
+                    "unit": 1,
+                    "quote": "toman",
+                    "buy": 100000,
+                    "sell": 100200,
+                    "price": null,
+                    "usdPrice": null,
+                    "tomanPrice": null,
+                    "computed": false,
+                    "en": "US Dollar",
+                    "fa": "دلار آمریکا",
+                    "updatedAt": "2026-01-15T08:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Lowercase instrument code, for example usd, eur, btc.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]{1,32}$"
+            },
+            "example": "usd"
+          }
+        ]
+      }
+    },
+    "/v1/history/{code}": {
+      "get": {
+        "operationId": "getHistory",
+        "summary": "Get daily history",
+        "description": "Returns the most recent daily points for one code, oldest first. History is available for the codes the feed carries history for; other codes answer 404.",
+        "tags": [
+          "Data"
+        ],
+        "responses": {
+          "200": {
+            "description": "The data.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/XRateLimitReset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryResponse"
+                },
+                "example": {
+                  "code": "usd",
+                  "days": 2,
+                  "points": [
+                    {
+                      "date": "2026-01-14",
+                      "price": 100100,
+                      "buy": 100000,
+                      "sell": 100200
+                    },
+                    {
+                      "date": "2026-01-15",
+                      "price": 100150
+                    }
+                  ],
+                  "updatedAt": "2026-01-15T08:00:00Z",
+                  "stale": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Lowercase instrument code, for example usd, eur, btc.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]{1,32}$"
+            },
+            "example": "usd"
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Number of most recent points to return. Values below 1 become 1, above 365 become 365, and a missing or non-numeric value means 30.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365,
+              "default": 30
+            },
+            "example": 30
+          }
+        ]
+      }
+    },
+    "/v1/forecast/{code}": {
+      "get": {
+        "operationId": "getForecast",
+        "summary": "Get the next-week estimate",
+        "description": "Returns the next-week estimate for one code, with a likely range. It is an estimate, not financial advice.",
+        "tags": [
+          "Data"
+        ],
+        "responses": {
+          "200": {
+            "description": "The data.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/XRateLimitReset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForecastResponse"
+                },
+                "example": {
+                  "code": "usd",
+                  "generatedAt": "2026-01-15T08:00:00Z",
+                  "basis": {
+                    "date": "2026-01-15",
+                    "price": 100100
+                  },
+                  "horizonDays": 7,
+                  "target": "2026-01-22",
+                  "likely": 101000,
+                  "low": 99000,
+                  "high": 103000,
+                  "coverage": 0.8,
+                  "updatedAt": "2026-01-15T08:00:00Z",
+                  "stale": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Lowercase instrument code, for example usd, eur, btc.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]{1,32}$"
+            },
+            "example": "usd"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "gdk_ followed by 43 base64url characters",
+        "description": "Send the key as Authorization: Bearer <key>. Keys match ^gdk_[A-Za-z0-9_-]{43}$."
+      }
+    },
+    "headers": {
+      "XRateLimitLimit": {
+        "description": "Requests allowed per UTC day for your plan.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "XRateLimitRemaining": {
+        "description": "Requests left today after this one.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "XRateLimitReset": {
+        "description": "Unix time in seconds when the daily count resets, at the next 00:00 UTC.",
+        "schema": {
+          "type": "integer"
+        }
+      }
+    },
+    "schemas": {
+      "Rate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "kind",
+          "unit",
+          "quote",
+          "buy",
+          "sell",
+          "price",
+          "usdPrice",
+          "tomanPrice",
+          "computed",
+          "en",
+          "fa",
+          "updatedAt"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Lowercase code of the instrument, the same value you pass in the path.",
+            "examples": [
+              "usd"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Instrument family, for example currency, gold, coin or crypto.",
+            "examples": [
+              "currency"
+            ]
+          },
+          "unit": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "How many units of the code the quoted prices cover. Most rows use 1.",
+            "examples": [
+              1
+            ]
+          },
+          "quote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Currency the prices are quoted in, toman or usd.",
+            "examples": [
+              "toman"
+            ]
+          },
+          "buy": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Buy price in the quote currency. Null when the row has no buy and sell split.",
+            "examples": [
+              100000
+            ]
+          },
+          "sell": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Sell price in the quote currency. Null when the row has no buy and sell split.",
+            "examples": [
+              100200
+            ]
+          },
+          "price": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Single price in the quote currency, for rows quoted without a buy and sell split. Null otherwise.",
+            "examples": [
+              null
+            ]
+          },
+          "usdPrice": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Price in US dollars, present on crypto rows. Null otherwise.",
+            "examples": [
+              null
+            ]
+          },
+          "tomanPrice": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Price converted to toman, present on crypto rows. Null otherwise.",
+            "examples": [
+              null
+            ]
+          },
+          "computed": {
+            "type": "boolean",
+            "description": "True when Gheymat computes the row as a cross-rate instead of quoting it directly.",
+            "examples": [
+              false
+            ]
+          },
+          "en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "English display name.",
+            "examples": [
+              "US Dollar"
+            ]
+          },
+          "fa": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Persian display name.",
+            "examples": [
+              "دلار آمریکا"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Time the feed was published, UTC.",
+            "examples": [
+              "2026-01-15T08:00:00Z"
+            ]
+          }
+        }
+      },
+      "RateResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "updatedAt",
+          "stale",
+          "rate"
+        ],
+        "properties": {
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Time the underlying feed was published, UTC."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when the feed is more than 2 hours old. The data is still served."
+          },
+          "rate": {
+            "$ref": "#/components/schemas/Rate"
+          }
+        }
+      },
+      "RatesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "updatedAt",
+          "stale",
+          "rates"
+        ],
+        "properties": {
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Time the underlying feed was published, UTC."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when the feed is more than 2 hours old. The data is still served."
+          },
+          "rates": {
+            "type": "array",
+            "description": "Every rate in the feed.",
+            "items": {
+              "$ref": "#/components/schemas/Rate"
+            }
+          }
+        }
+      },
+      "HistoryPoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "price"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar day of the point."
+          },
+          "price": {
+            "type": "number",
+            "description": "Price for the day."
+          },
+          "buy": {
+            "type": "number",
+            "description": "Buy price for the day. Present only when the day has one."
+          },
+          "sell": {
+            "type": "number",
+            "description": "Sell price for the day. Present only when the day has one."
+          }
+        }
+      },
+      "HistoryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "days",
+          "points",
+          "updatedAt",
+          "stale"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Lowercase code of the instrument."
+          },
+          "days": {
+            "type": "integer",
+            "description": "Number of points returned."
+          },
+          "points": {
+            "type": "array",
+            "description": "Daily points, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/HistoryPoint"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Time the underlying feed was published, UTC."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when the feed is more than 2 hours old. The data is still served."
+          }
+        }
+      },
+      "ForecastBasis": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "price"
+        ],
+        "properties": {
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Day the estimate starts from."
+          },
+          "price": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Price on that day."
+          }
+        }
+      },
+      "ForecastResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "generatedAt",
+          "basis",
+          "horizonDays",
+          "target",
+          "likely",
+          "low",
+          "high",
+          "coverage",
+          "updatedAt",
+          "stale"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Lowercase code of the instrument."
+          },
+          "generatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Time the estimate was produced, UTC."
+          },
+          "basis": {
+            "$ref": "#/components/schemas/ForecastBasis"
+          },
+          "horizonDays": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "How many days ahead the estimate looks."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Day the estimate is for."
+          },
+          "likely": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Most likely price on the target day."
+          },
+          "low": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lower end of the likely range."
+          },
+          "high": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Upper end of the likely range."
+          },
+          "coverage": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Share of past outcomes that fell inside the range, from 0 to 1."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Time the underlying feed was published, UTC."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when the feed is more than 2 hours old. The data is still served."
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Machine-readable error code."
+          }
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "The key is missing, malformed or unknown.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "missing_key",
+                    "invalid_key"
+                  ],
+                  "description": "Machine-readable error code."
+                }
+              }
+            },
+            "example": {
+              "error": "missing_key"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The key exists but is disabled or revoked.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "disabled_key"
+                  ],
+                  "description": "Machine-readable error code."
+                }
+              }
+            },
+            "example": {
+              "error": "disabled_key"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The code is not in the feed, or it does not match the code format.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "unknown_code"
+                  ],
+                  "description": "Machine-readable error code."
+                }
+              }
+            },
+            "example": {
+              "error": "unknown_code"
+            }
+          }
+        },
+        "headers": {
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Reset": {
+            "$ref": "#/components/headers/XRateLimitReset"
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "The daily limit is used up (daily_limit), or too many failed authentications came from your address in a minute (too_many_requests).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "daily_limit",
+                    "too_many_requests"
+                  ],
+                  "description": "Machine-readable error code."
+                }
+              }
+            },
+            "example": {
+              "error": "daily_limit"
+            }
+          }
+        },
+        "headers": {
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Reset": {
+            "$ref": "#/components/headers/XRateLimitReset"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          },
+          "Retry-After": {
+            "description": "Seconds until the daily limit resets. Sent with daily_limit.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The data feed could not be loaded or did not pass verification. Nothing is counted against your limit.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "data_unavailable"
+                  ],
+                  "description": "Machine-readable error code."
+                }
+              }
+            },
+            "example": {
+              "error": "data_unavailable"
+            }
+          }
+        },
+        "headers": {
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Reset": {
+            "$ref": "#/components/headers/XRateLimitReset"
+          }
+        }
+      }
+    }
+  }
+}

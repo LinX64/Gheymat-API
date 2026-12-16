@@ -15,7 +15,7 @@ export function fail(status: number, error: string, extra: Record<string, string
   return json(status, { error }, extra);
 }
 
-export async function readCapped(request: Request, maxBytes: number): Promise<string | null> {
+export async function readCapped(request: { body: ReadableStream<Uint8Array> | null }, maxBytes: number): Promise<string | null> {
   if (request.body === null) return "";
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];

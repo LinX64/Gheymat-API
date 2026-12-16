@@ -184,3 +184,134 @@ describe("daily limits", () => {
     expect(res.headers.get("x-ratelimit-remaining")).toBe("2");
   });
 });
+
+describe("quota is spent only on served data", () => {
+  it("does not debit when the feed is down, the code is unknown or the document is invalid", async () => {
+    const env = makeEnv();
+    const { key } = await provision(env, "starter");
+    stubFetch([feedFetch({ "v1/latest": { status: 500 } })]);
+    for (let i = 0; i < 5; i++) expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(503);
+    stubFetch([feed()]);
+    const missing = await handle(api("/v1/rates/zzz", key), env, makeDeps());
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("x-ratelimit-limit")).toBe("3");
+    for (let i = 1; i <= 3; i++) {
+      const res = await handle(api("/v1/rates", key), env, makeDeps());
+      expect([res.status, res.headers.get("x-ratelimit-remaining")]).toEqual([200, String(3 - i)]);
+    }
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(429);
+  });
+});
+
+describe("key format and failure limiter", () => {
+  it("rejects a malformed key without reading the key store", async () => {
+    const { env, deps } = await setup();
+    const get = vi.spyOn(env.KEYS, "get");
+    for (const k of ["gdk_short", "gdk_" + "a".repeat(44), "gdk_" + "a".repeat(42) + "!", "x".repeat(47)]) {
+      const res = await handle(api("/v1/rates", k), env, deps);
+      expect([res.status, await res.json()]).toEqual([401, { error: "invalid_key" }]);
+    }
+    expect(get).not.toHaveBeenCalled();
+  });
+  it("answers 429 after 60 failures in a minute from one IP and counts only 401 and 403", async () => {
+    const { env, deps, key } = await setup();
+    const ip = { "cf-connecting-ip": "9.9.9.9" };
+    for (let i = 0; i < 100; i++) expect((await handle(api("/v1/rates", key, { headers: ip }), env, deps)).status).toBe(200);
+    for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps)).status).toBe(401);
+    const blocked = await handle(api("/v1/rates", key, { headers: ip }), env, deps);
+    expect([blocked.status, await blocked.json()]).toEqual([429, { error: "too_many_requests" }]);
+    const other = await handle(api("/v1/rates", "gdk_bad", { headers: { "cf-connecting-ip": "9.9.9.8" } }), env, deps);
+    expect(other.status).toBe(401);
+  });
+  it("counts disabled keys as failures too", async () => {
+    const { env, deps, key } = await setup("pro", "disabled");
+    const ip = { "cf-connecting-ip": "9.9.9.7" };
+    for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", key, { headers: ip }), env, deps)).status).toBe(403);
+    expect((await handle(api("/v1/rates", key, { headers: ip }), env, deps)).status).toBe(429);
+  });
+});
+
+describe("feed fetch bounds", () => {
+  it("passes a timeout signal and refuses an oversized body", async () => {
+    const env = makeEnv();
+    const { key } = await provision(env, "pro");
+    const calls = stubFetch([feed()]);
+    await handle(api("/v1/rates", key), env, makeDeps());
+    expect(calls.find((c) => c.url.startsWith("https://feed.test/"))!.init!.signal).toBeInstanceOf(AbortSignal);
+    stubFetch([(url) => (url.startsWith("https://feed.test/") ? new Response("x".repeat(2 * 1024 * 1024 + 10)) : null)]);
+    const res = await handle(api("/v1/rates", key), env, makeDeps());
+    expect([res.status, await res.json()]).toEqual([503, { error: "data_unavailable" }]);
+  });
+  it("refuses a body that grows past the cap without a declared length", async () => {
+    const env = makeEnv();
+    const { key } = await provision(env, "pro");
+    const chunk = new Uint8Array(512 * 1024).fill(120);
+    const stream = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(chunk);
+      },
+    });
+    stubFetch([(url) => (url.startsWith("https://feed.test/") ? new Response(stream) : null)]);
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(503);
+  });
+});
+
+describe("browser CORS on data endpoints", () => {
+  const SITE = "https://gheymatapp.com";
+  const PATHS = ["/v1/rates", "/v1/rates/usd", "/v1/history/usd", "/v1/forecast/usd"];
+
+  it("answers the preflight for an allowed origin with 204 and no credentials", async () => {
+    const { env, deps } = await setup();
+    for (const path of PATHS) {
+      const res = await handle(
+        api(path, undefined, { method: "OPTIONS", headers: { origin: SITE, "access-control-request-headers": "authorization" } }),
+        env,
+        deps,
+      );
+      expect(res.status).toBe(204);
+      expect(res.headers.get("access-control-allow-origin")).toBe(SITE);
+      expect(res.headers.get("access-control-allow-headers")).toBe("authorization");
+      expect(res.headers.get("access-control-allow-methods")).toBe("GET, OPTIONS");
+      expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+      expect(res.headers.get("vary")).toBe("origin");
+    }
+  });
+
+  it("refuses the preflight for other origins and for unknown routes", async () => {
+    const { env, deps } = await setup();
+    const evil = await handle(api("/v1/rates", undefined, { method: "OPTIONS", headers: { origin: "https://evil.example" } }), env, deps);
+    expect([evil.status, evil.headers.get("access-control-allow-origin")]).toEqual([403, null]);
+    const none = await handle(api("/v1/rates", undefined, { method: "OPTIONS" }), env, deps);
+    expect(none.status).toBe(403);
+    const unknown = await handle(api("/v1/nope", undefined, { method: "OPTIONS", headers: { origin: SITE } }), env, deps);
+    expect([unknown.status, unknown.headers.get("access-control-allow-origin")]).toEqual([404, null]);
+  });
+
+  it("adds CORS and exposes the quota headers on served data", async () => {
+    const { env, deps, key } = await setup();
+    for (const origin of [SITE, "https://www.gheymatapp.com"]) {
+      const res = await handle(api("/v1/rates/usd", key, { headers: { origin } }), env, deps);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(res.headers.get("access-control-expose-headers")).toBe("x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset, retry-after");
+      expect(res.headers.get("vary")).toBe("origin");
+      expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+    }
+  });
+
+  it("adds CORS to error responses so the page can read them", async () => {
+    const { env, deps } = await setup();
+    const res = await handle(api("/v1/rates", undefined, { headers: { origin: SITE } }), env, deps);
+    expect([res.status, res.headers.get("access-control-allow-origin")]).toEqual([401, SITE]);
+  });
+
+  it("sends no CORS headers for other origins or server callers", async () => {
+    const { env, deps, key } = await setup();
+    const variants: Record<string, string>[] = [{ origin: "https://evil.example" }, {}];
+    for (const headers of variants) {
+      const res = await handle(api("/v1/rates/usd", key, { headers }), env, deps);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    }
+  });
+});

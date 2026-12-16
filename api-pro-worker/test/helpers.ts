@@ -58,16 +58,34 @@ export class FakeKV {
   }
 }
 
-export function fakeNamespace(make: (state: DurableObjectState) => { fetch(r: Request): Promise<Response> }) {
-  const objs = new Map<string, { fetch(r: Request): Promise<Response> }>();
+export interface FakeObject {
+  fetch(r: Request): Promise<Response>;
+  alarm?(): Promise<void>;
+}
+
+export function fakeNamespace(make: (state: DurableObjectState) => FakeObject) {
+  const objs = new Map<string, FakeObject>();
+  const alarms = new Map<string, number>();
+  const stores = new Map<string, Map<string, unknown>>();
   return {
+    objs,
+    alarms,
+    stores,
     idFromName: (n: string) => n,
     get: (id: string) => {
       let o = objs.get(id);
       if (!o) {
         const m = new Map<string, unknown>();
+        stores.set(id, m);
         const state = {
-          storage: { get: async (k: string) => m.get(k), put: async (k: string, v: unknown) => void m.set(k, v), delete: async (k: string) => void m.delete(k) },
+          storage: {
+            get: async (k: string) => m.get(k),
+            put: async (k: string, v: unknown) => void m.set(k, v),
+            delete: async (k: string) => void m.delete(k),
+            deleteAll: async () => void m.clear(),
+            setAlarm: async (t: number) => void alarms.set(id, t),
+            getAlarm: async () => alarms.get(id) ?? null,
+          },
         } as unknown as DurableObjectState;
         o = make(state);
         objs.set(id, o);
@@ -75,7 +93,11 @@ export function fakeNamespace(make: (state: DurableObjectState) => { fetch(r: Re
       const obj = o;
       return { fetch: (url: string, init: RequestInit) => obj.fetch(new Request(url, init)) };
     },
-  } as unknown as DurableObjectNamespace;
+  } as unknown as DurableObjectNamespace & {
+    objs: Map<string, FakeObject>;
+    alarms: Map<string, number>;
+    stores: Map<string, Map<string, unknown>>;
+  };
 }
 
 export function makeCache(): CacheLike {
@@ -97,7 +119,6 @@ export function makeEnv(overrides: Partial<Env> = {}): Env & { KEYS: FakeKV } {
     SIGNING_PUBLIC_KEYS: JSON.stringify(vectors.signingPublicKeys),
     PRICE_STARTER: "price_starter",
     PRICE_PRO: "price_pro",
-    PRICE_BUSINESS: "price_business",
     LIMIT_STARTER: "3",
     LIMIT_PRO: "10000",
     LIMIT_BUSINESS: "100000",

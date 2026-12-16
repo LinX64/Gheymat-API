@@ -7,13 +7,11 @@ export interface Env {
   SIGNING_PUBLIC_KEYS: string;
   PRICE_STARTER: string;
   PRICE_PRO: string;
-  PRICE_BUSINESS: string;
   LIMIT_STARTER: string;
   LIMIT_PRO: string;
   LIMIT_BUSINESS: string;
   ALLOWED_ORIGINS: string;
   SITE_URL: string;
-  STRIPE_API_BASE?: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
   GHEYMAT_PAYLOAD_KEY: string;

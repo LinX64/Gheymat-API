@@ -1,9 +1,11 @@
 import { decodeBase64 } from "./b64";
 import type { CacheLike, Env } from "./env";
+import { readCapped } from "./http";
 import { deriveKeys, EnvelopeError, MAX_ENVELOPE_BYTES, openEnvelope, opaquePath, type FeedKeys } from "./seal";
 
 export const STALE_SECONDS = 2 * 60 * 60;
 const CACHE_TTL_SECONDS = 60;
+const FEED_TIMEOUT_MS = 5000;
 
 export class FeedUnavailable extends Error {}
 export class FeedNotFound extends Error {}
@@ -33,8 +35,8 @@ function publicKeys(env: Env): Record<string, Uint8Array> {
 async function readEnvelope(response: Response): Promise<unknown> {
   const declared = Number(response.headers.get("content-length") ?? 0);
   if (declared > MAX_ENVELOPE_BYTES) throw new EnvelopeError("envelope too large");
-  const body = await response.text();
-  if (new TextEncoder().encode(body).length > MAX_ENVELOPE_BYTES) throw new EnvelopeError("envelope too large");
+  const body = await readCapped(response, MAX_ENVELOPE_BYTES);
+  if (body === null) throw new EnvelopeError("envelope too large");
   return JSON.parse(body);
 }
 
@@ -45,7 +47,9 @@ export async function loadFeed(env: Env, logical: string, cache: CacheLike, now:
   let result: FeedDocument;
   try {
     const keys = feedKeys(env);
-    const upstream = await fetch(`${env.FEED_BASE}/${opaquePath(keys.pathKey, logical)}`);
+    const upstream = await fetch(`${env.FEED_BASE}/${opaquePath(keys.pathKey, logical)}`, {
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+    });
     if (upstream.status === 404) throw new FeedNotFound(logical);
     if (!upstream.ok) throw new FeedUnavailable(`feed status ${upstream.status}`);
     const envelope = await readEnvelope(upstream);

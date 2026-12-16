@@ -42,11 +42,11 @@ for _ in $(seq 1 20); do [ -s "$TMP/feed.json" ] && break; sleep 0.5; done
 PAYLOAD_KEY="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).payloadKey)' "$TMP/feed.json")"
 PUBKEYS="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1])).signingPublicKeys))' "$TMP/feed.json")"
 
-start npx wrangler dev --local --ip 127.0.0.1 --port "$W_PORT" --persist-to "$TMP/state" \
+start npx wrangler dev test/e2e/entry.ts --local --ip 127.0.0.1 --port "$W_PORT" --persist-to "$TMP/state" \
   --var "FEED_BASE:http://127.0.0.1:$FEED_PORT" \
   --var "SIGNING_PUBLIC_KEYS:$PUBKEYS" \
   --var "GHEYMAT_PAYLOAD_KEY:$PAYLOAD_KEY" \
-  --var "STRIPE_API_BASE:$STRIPE" \
+  --define "E2E_STRIPE_BASE:\"$STRIPE\"" \
   --var "STRIPE_SECRET_KEY:$SK" \
   --var "STRIPE_WEBHOOK_SECRET:$WEBHOOK_SECRET" \
   --var "SITE_URL:$SITE" \
@@ -77,30 +77,44 @@ field() { node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]
 
 buy() {
   local tier="$1"
-  curl -s -H "$ORIGIN_H" -H 'content-type: application/json' -d "{\"email\":\"e2e@example.test\",\"tier\":\"$tier\"}" "$WORKER/v1/checkout" >"$TMP/body"
+  NONCE="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))')"
+  curl -s -H "$ORIGIN_H" -H 'content-type: application/json' -d "{\"email\":\"e2e@example.test\",\"tier\":\"$tier\",\"nonce\":\"$NONCE\"}" "$WORKER/v1/checkout" >"$TMP/body"
   local url; url="$(field url)"
   SESSION="${url##*/pay/}"
   curl -s -o /dev/null "$url/complete"
 }
 
 SESSION=""
+NONCE=""
 check "checkout origin rejected" 403 "$(code -X POST -H 'content-type: application/json' -d '{"email":"e2e@example.test","tier":"pro"}' "$WORKER/v1/checkout")"
+check "checkout needs a nonce" 400 "$(code -X POST -H "$ORIGIN_H" -H 'content-type: application/json' -d '{"email":"e2e@example.test","tier":"pro"}' "$WORKER/v1/checkout")"
+claim() { code -X POST -H "$ORIGIN_H" -H 'content-type: application/json' -d "{\"session_id\":\"$1\",\"nonce\":\"${2:-$NONCE}\"}" "$WORKER/v1/checkout/claim"; }
 buy pro
 PRO_SESSION="$SESSION"
+PRO_NONCE="$NONCE"
 check "mock session paid" paid "$(curl -s "$STRIPE/__session/$PRO_SESSION" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).payment_status)')"
-check "claim pro" 200 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=$PRO_SESSION")"
+check "claim wrong nonce" 403 "$(claim "$PRO_SESSION" "$(printf 'W%.0s' $(seq 1 43))")"
+check "claim pro" 200 "$(claim "$PRO_SESSION")"
 PRO_KEY="$(field key)"
 check "claim returns plan" pro "$(field plan)"
-check "claim again" 410 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=$PRO_SESSION")"
-check "claim already_claimed code" already_claimed "$(field error)"
-check "claim bad session id" 400 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=nope")"
-check "claim unknown session" 404 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=cs_test_doesnotexist00")"
+check "claim retry returns the same key" "$PRO_KEY" "$(claim "$PRO_SESSION" >/dev/null; field key)"
+check "claim wrong nonce after issue" 403 "$(claim "$PRO_SESSION" "$(printf 'W%.0s' $(seq 1 43))")"
+check "claim GET not allowed" 405 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=$PRO_SESSION")"
+check "claim bad session id" 400 "$(claim nope)"
+check "claim unknown session" 403 "$(claim cs_test_doesnotexist00)"
 
-curl -s -H "$ORIGIN_H" -H 'content-type: application/json' -d '{"email":"e2e@example.test","tier":"pro"}' "$WORKER/v1/checkout" >"$TMP/body"
+NONCE="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))')"
+curl -s -H "$ORIGIN_H" -H 'content-type: application/json' -d "{\"email\":\"e2e@example.test\",\"tier\":\"pro\",\"nonce\":\"$NONCE\"}" "$WORKER/v1/checkout" >"$TMP/body"
 UNPAID="$(field url)"; UNPAID="${UNPAID##*/pay/}"
-check "claim before payment" 402 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=$UNPAID")"
+check "claim before payment" 402 "$(claim "$UNPAID" "$NONCE")"
 
 AUTH=(-H "Authorization: Bearer $PRO_KEY")
+check "openapi without key" 200 "$(code -D "$TMP/hdr" "$WORKER/v1/openapi.json")"
+check "openapi version" 3.1.0 "$(field openapi)"
+check "openapi CORS *" yes "$(grep -qi '^access-control-allow-origin: \*' "$TMP/hdr" && echo yes || echo no)"
+check "rates preflight" 204 "$(code -X OPTIONS -D "$TMP/hdr" -H "$ORIGIN_H" -H 'Access-Control-Request-Method: GET' "$WORKER/v1/rates")"
+check "rates preflight allow-origin" yes "$(grep -qi "^access-control-allow-origin: $SITE" "$TMP/hdr" && echo yes || echo no)"
+check "rates preflight other origin" 403 "$(code -X OPTIONS -H 'Origin: https://evil.example' "$WORKER/v1/rates")"
 check "rates without key" 401 "$(code "$WORKER/v1/rates")"
 check "rates missing_key code" missing_key "$(field error)"
 check "rates bad key" 401 "$(code -H 'Authorization: Bearer gdk_bad' "$WORKER/v1/rates")"
@@ -120,7 +134,7 @@ check "forecast likely" 110 "$(field likely)"
 
 buy starter
 STARTER_SESSION="$SESSION"
-check "claim starter" 200 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=$STARTER_SESSION")"
+check "claim starter" 200 "$(claim "$STARTER_SESSION")"
 STARTER_KEY="$(field key)"
 SA=(-H "Authorization: Bearer $STARTER_KEY")
 check "starter request 1/3" 200 "$(code "${SA[@]}" "$WORKER/v1/rates/usd")"
@@ -132,6 +146,7 @@ check "429 Retry-After present" yes "$(grep -qi '^retry-after: [0-9]' "$TMP/hdr"
 check "429 X-RateLimit-Remaining" 0 "$(grep -i '^x-ratelimit-remaining:' "$TMP/hdr" | tr -d '\r' | awk '{print $2}')"
 
 SUB="$(curl -s "$STRIPE/__session/$STARTER_SESSION" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).subscription_id)')"
+curl -s -o /dev/null "$STRIPE/__cancel/$SUB"
 EVENT="{\"id\":\"evt_e2e_1\",\"type\":\"customer.subscription.deleted\",\"data\":{\"object\":{\"id\":\"$SUB\"}}}"
 TS="$(date +%s)"
 SIG="$(printf '%s' "$TS.$EVENT" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $NF}')"
