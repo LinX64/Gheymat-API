@@ -53,6 +53,16 @@ def test_post_shows_only_rates_and_time(tmp_path):
     assert len(text) <= tr.telegram_channel.MESSAGE_LIMIT
 
 
+def test_prices_are_bold(tmp_path):
+    send = Send()
+    assert go(tmp_path, send)
+    lines = send.texts[0].split("\n")
+    assert lines[0] == "💵 دلار: <b>۸۵٬۲۰۰ تومن</b>"
+    assert lines[1] == "🔸 طلای ۱۸ عیار (گرم): <b>۶٬۸۰۰٬۰۰۰ تومن</b>"
+    assert lines[2] == "🌖 سکه امامی: <b>۷۲٬۵۰۰٬۰۰۰ تومن</b>"
+    assert send.texts[0].count("<b>") == 3
+
+
 def test_default_send_posts_html_quietly_with_short_timeout(monkeypatch):
     calls = []
     monkeypatch.setattr(tr.telegram_channel, "call", lambda method, fields=None, files=None, timeout=30: calls.append((method, fields, timeout)))
