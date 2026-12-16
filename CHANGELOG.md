@@ -11,6 +11,9 @@
 - Crypto prices now combine three free sources, so one failing source no longer drops rows.
 - The rates fingerprint, the push hint and Telegram posts are unaffected: the new rows and fields are added after the fingerprint is taken.
 
+### Changed
+- Telegram price posts show each price in bold.
+
 ## 1.9.5 (2026-12-12)
 
 Telegram and domain patch. Clients unchanged (iOS 2.0.2, Android 2.0.2 on api.gheymatapp.com); no document shape changes; feed unchanged.
