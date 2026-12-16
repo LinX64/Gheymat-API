@@ -8,6 +8,7 @@ class FakeStorage {
   }
 
   async get(key) {
+    if (Array.isArray(key)) return new Map(key.filter((name) => this.map.has(name)).map((name) => [name, this.map.get(name)]));
     return this.map.has(key) ? structuredClone(this.map.get(key)) : undefined;
   }
 
@@ -314,9 +315,9 @@ test("prize pops from the chosen pool and is recorded", async () => {
   const { deps, calls, storage, code } = await readyToClaim();
   await hook(deps, press(7, `prize:ios:${code}`));
   const reply = lastSent(calls);
-  assert.equal(reply.parse_mode, "Markdown");
-  assert.ok(reply.text.includes("`FAKE-IOS-1`"));
-  assert.ok(reply.text.includes("https://apps.apple.com/redeem?ctx=offercodes&id=123456789&code=FAKE-IOS-1"));
+  assert.equal(reply.parse_mode, "HTML");
+  assert.ok(reply.text.includes("<code>FAKE-IOS-1</code>"));
+  assert.ok(reply.text.includes("https://apps.apple.com/redeem?ctx=offercodes&amp;id=123456789&amp;code=FAKE-IOS-1"));
   assert.deepEqual(await storage.get("pool:ios"), ["FAKE-IOS-2"]);
   assert.deepEqual(await storage.get("pool:android"), ["FAKE-AND-1"]);
   assert.equal((await storage.get("tg:7")), code);
@@ -332,7 +333,7 @@ test("android prize uses the Play redeem link", async () => {
   const { deps, calls, storage, code } = await readyToClaim();
   await hook(deps, press(7, `prize:android:${code}`));
   const reply = lastSent(calls);
-  assert.ok(reply.text.includes("`FAKE-AND-1`"));
+  assert.ok(reply.text.includes("<code>FAKE-AND-1</code>"));
   assert.ok(reply.text.includes("https://play.google.com/redeem?code=FAKE-AND-1"));
   assert.deepEqual(await storage.get("pool:android"), []);
 });
@@ -354,11 +355,11 @@ test("the same user asking again gets the same prize and the pool holds", async 
   await hook(deps, press(7, `prize:ios:${code}`));
   await hook(deps, message(7, `/start ${code}`));
   const resent = lastSent(calls);
-  assert.equal(resent.parse_mode, "Markdown");
-  assert.ok(resent.text.includes("`FAKE-IOS-1`"));
+  assert.equal(resent.parse_mode, "HTML");
+  assert.ok(resent.text.includes("<code>FAKE-IOS-1</code>"));
   assert.ok(resent.text.startsWith(TEXTS.alreadyClaimed("FAKE-IOS-1", "").split("\n")[0]));
   await hook(deps, press(7, `prize:android:${code}`));
-  assert.ok(lastSent(calls).text.includes("`FAKE-IOS-1`"));
+  assert.ok(lastSent(calls).text.includes("<code>FAKE-IOS-1</code>"));
   assert.deepEqual(await storage.get("pool:ios"), ["FAKE-IOS-2"]);
   assert.deepEqual(await storage.get("pool:android"), ["FAKE-AND-1"]);
 });
@@ -368,9 +369,9 @@ test("a user who has a prize cannot claim with a second code", async () => {
   await hook(deps, press(7, `prize:ios:${code}`));
   const secondCode = await mintFor(deps, "ig-2");
   await hook(deps, message(7, `/start ${secondCode}`));
-  assert.ok(lastSent(calls).text.includes("`FAKE-IOS-1`"));
+  assert.ok(lastSent(calls).text.includes("<code>FAKE-IOS-1</code>"));
   await hook(deps, press(7, `prize:ios:${secondCode}`));
-  assert.ok(lastSent(calls).text.includes("`FAKE-IOS-1`"));
+  assert.ok(lastSent(calls).text.includes("<code>FAKE-IOS-1</code>"));
   assert.equal((await storage.get(`code:${secondCode}`)).telegramId, null);
   assert.deepEqual(await storage.get("pool:ios"), ["FAKE-IOS-2"]);
 });
@@ -385,7 +386,7 @@ test("empty pool records nothing", async () => {
   assert.equal(record.telegramId, null);
   assert.equal(record.prize, null);
   await hook(deps, press(7, `prize:ios:${code}`));
-  assert.ok(lastSent(calls).text.includes("`FAKE-IOS-1`"));
+  assert.ok(lastSent(calls).text.includes("<code>FAKE-IOS-1</code>"));
 });
 
 test("leaving the channel before choosing a platform is refused", async () => {
@@ -473,10 +474,25 @@ test("worker authenticates then forwards to the single object", async () => {
   assert.deepEqual(names, ["main"]);
 });
 
-test("texts are persian and prize texts carry the code in backticks", () => {
-  assert.ok(TEXTS.prize("CODE-1", "https://x.test").includes("`CODE-1`"));
-  assert.ok(TEXTS.alreadyClaimed("CODE-1", "https://x.test").includes("`CODE-1`"));
+test("texts are persian and prize texts carry the code as tap-to-copy", () => {
+  assert.ok(TEXTS.prize("CODE-1", "https://x.test").includes("<code>CODE-1</code>"));
+  assert.ok(TEXTS.alreadyClaimed("CODE-1", "https://x.test").includes("<code>CODE-1</code>"));
   for (const key of ["unknownCode", "needCode", "codeUsed", "joinFirst", "choosePlatform", "poolEmpty"]) {
     assert.match(TEXTS[key], /[؀-ۿ]/);
   }
+});
+
+test("a prize already given is not reloaded into the pool", async () => {
+  const { deps, code } = await readyToClaim();
+  await hook(deps, press(7, `prize:ios:${code}`));
+  const reloaded = await loadPool(deps, { ios: ["FAKE-IOS-1", "FAKE-IOS-2"], android: ["FAKE-AND-1"] });
+  assert.deepEqual(await reloaded.json(), { ios: 1, android: 1 });
+});
+
+test("start accepts the bot-name form and rejects oversized payloads", async () => {
+  const { deps, calls, code } = await readyToClaim();
+  await hook(deps, message(7, `/start@SomeBot ${code}`));
+  assert.equal(lastSent(calls).text, TEXTS.choosePlatform);
+  await hook(deps, message(7, `/start ${"A".repeat(3000)}`));
+  assert.equal(lastSent(calls).text, TEXTS.needCode);
 });

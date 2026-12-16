@@ -13,8 +13,8 @@ export const TEXTS = {
   joinFirst: "اول باید عضو کانال Gheymat AI بشی. بعدش دکمه «عضو شدم» رو بزن.",
   choosePlatform: "عضویتت تایید شد. گوشیت چیه؟ یکی رو انتخاب کن تا کد جایزه رو بگیری.",
   poolEmpty: "متأسفانه کدهای جایزه این گوشی تموم شده. ممنون که همراه Gheymat AI هستی.",
-  prize: (prize, link) => `کد جایزه‌ت اینه:\n\`${prize}\`\nاز این لینک فعالش کن:\n${link}`,
-  alreadyClaimed: (prize, link) => `جایزه‌ت رو قبلاً گرفتی. کدت اینه:\n\`${prize}\`\n${link}`,
+  prize: (prize, link) => `کد جایزه‌ت اینه:\n<code>${prize}</code>\nاز این لینک فعالش کن:\n${link}`,
+  alreadyClaimed: (prize, link) => `جایزه‌ت رو قبلاً گرفتی. کدت اینه:\n<code>${prize}</code>\n${link}`,
   joinButton: "عضویت در کانال",
   checkButton: "عضو شدم",
   iosButton: "آیفون",
@@ -72,7 +72,9 @@ export function makeTelegram(token, fetchFn) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return res.json();
+    const body = await res.json();
+    if (body.ok !== true) console.error(`${method} failed: ${body.description}`);
+    return body;
   };
 }
 
@@ -104,7 +106,9 @@ export async function addPrizes(storage, additions) {
   for (const platform of PLATFORMS) {
     const current = (await storage.get(`pool:${platform}`)) ?? [];
     const added = (additions[platform] ?? []).map((prize) => prize.trim());
-    entries[`pool:${platform}`] = [...new Set([...current, ...added])];
+    const given = await storage.get(added.map((prize) => `given:${prize}`));
+    const fresh = added.filter((prize) => !given.has(`given:${prize}`));
+    entries[`pool:${platform}`] = [...new Set([...current, ...fresh])];
   }
   await storage.put(entries);
   return poolCounts(storage);
@@ -126,7 +130,12 @@ export async function claimPrize(storage, telegramId, code, platform) {
   const [prize, ...rest] = (await storage.get(poolKey)) ?? [];
   if (prize === undefined) return { status: "empty" };
   const record = { ...inspected.record, telegramId, prize, platform };
-  await storage.put({ [poolKey]: rest, [`code:${code}`]: record, [`tg:${telegramId}`]: code });
+  await storage.put({
+    [poolKey]: rest,
+    [`code:${code}`]: record,
+    [`tg:${telegramId}`]: code,
+    [`given:${prize}`]: code,
+  });
   return { status: "ok", record };
 }
 
@@ -149,15 +158,20 @@ const send = ({ telegram }, chatId, text, extra = {}) =>
 
 function redeemLink(env, platform, prize) {
   if (platform === "ios") {
-    return `https://apps.apple.com/redeem?ctx=offercodes&id=${env.APP_STORE_ID}&code=${prize}`;
+    return `https://apps.apple.com/redeem?ctx=offercodes&id=${env.APP_STORE_ID}&code=${encodeURIComponent(prize)}`;
   }
-  return `https://play.google.com/redeem?code=${prize}`;
+  return `https://play.google.com/redeem?code=${encodeURIComponent(prize)}`;
 }
 
+const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 const sendPrize = (deps, chatId, textKey, record) =>
-  send(deps, chatId, TEXTS[textKey](record.prize, redeemLink(deps.env, record.platform, record.prize)), {
-    parse_mode: "Markdown",
-  });
+  send(
+    deps,
+    chatId,
+    TEXTS[textKey](escapeHtml(record.prize), escapeHtml(redeemLink(deps.env, record.platform, record.prize))),
+    { parse_mode: "HTML" },
+  );
 
 const sendJoinFirst = (deps, chatId, code) =>
   send(deps, chatId, TEXTS.joinFirst, {
@@ -205,8 +219,8 @@ async function prizeFlow(deps, chatId, userId, platform, code) {
 
 function startPayload(text) {
   const [command, ...rest] = text.trim().split(/\s+/);
-  if (command === "/start") return rest[0] ?? "";
-  return rest.length === 0 && BARE_CODE.test(command) ? command : "";
+  const candidate = command.split("@")[0] === "/start" ? rest[0] ?? "" : rest.length === 0 ? command : "";
+  return BARE_CODE.test(candidate) ? candidate : "";
 }
 
 async function handleMessage(deps, message) {
