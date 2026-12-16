@@ -1,4 +1,4 @@
-import { callClaim, ClaimSession } from "./claim";
+import { callClaim, callRegister, ClaimSession } from "./claim";
 import { callDaily, DailyCounter } from "./daily";
 import type { Deps, Env } from "./env";
 import { FeedNotFound, FeedUnavailable, isStale, loadFeed } from "./feed";
@@ -21,7 +21,6 @@ const MAX_CLAIM_BODY = 1024;
 const IP_WINDOW_MS = 10 * 60 * 1000;
 const CHECKOUT_IP_LIMIT = 10;
 const CLAIM_IP_LIMIT = 60;
-const CHECKOUT_GLOBAL_LIMIT = 60;
 const MINUTE_MS = 60 * 1000;
 const FAILURE_LIMIT = 60;
 const DEFAULT_DAYS = 30;
@@ -81,10 +80,11 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
   if (typeof nonce !== "string" || !NONCE.test(nonce)) return fail(400, "bad_request", cors);
   const price = tier === "starter" ? env.PRICE_STARTER : env.PRICE_PRO;
   if (!price) return fail(503, "data_unavailable", cors);
-  const globalHit = await callLimiter(env.LIMITER, "checkout:global", "hit", CHECKOUT_GLOBAL_LIMIT, MINUTE_MS);
-  if (!globalHit.ok) return fail(429, "too_many_requests", cors);
   try {
-    const url = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined, claimHash: await sha256Hex(nonce) }, price);
+    const claimHash = await sha256Hex(nonce);
+    const { id, url } = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined, claimHash }, price);
+    const registered = await callRegister(env.CLAIM, id, claimHash);
+    if (!registered.ok) return fail(503, "data_unavailable", cors);
     return json(200, { url }, cors);
   } catch (error) {
     const detail = (error as { code?: unknown }).code;

@@ -21,7 +21,9 @@ describe("check-config", () => {
     const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
     expect(pkg.scripts["check-config"]).toBeDefined();
     expect(pkg.scripts.deploy.startsWith("npm run check-config")).toBe(true);
-    expect(readFileSync(join(__dirname, "..", "wrangler.toml"), "utf8")).not.toContain("STRIPE_API_BASE");
+    for (const file of ["wrangler.toml", "src/env.ts", "src/stripe.ts", "README.md"]) {
+      expect(readFileSync(join(__dirname, "..", file), "utf8")).not.toContain("STRIPE_API_BASE");
+    }
   });
 });
 

@@ -42,11 +42,11 @@ for _ in $(seq 1 20); do [ -s "$TMP/feed.json" ] && break; sleep 0.5; done
 PAYLOAD_KEY="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).payloadKey)' "$TMP/feed.json")"
 PUBKEYS="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1])).signingPublicKeys))' "$TMP/feed.json")"
 
-start npx wrangler dev --local --ip 127.0.0.1 --port "$W_PORT" --persist-to "$TMP/state" \
+start npx wrangler dev test/e2e/entry.ts --local --ip 127.0.0.1 --port "$W_PORT" --persist-to "$TMP/state" \
   --var "FEED_BASE:http://127.0.0.1:$FEED_PORT" \
   --var "SIGNING_PUBLIC_KEYS:$PUBKEYS" \
   --var "GHEYMAT_PAYLOAD_KEY:$PAYLOAD_KEY" \
-  --var "STRIPE_API_BASE:$STRIPE" \
+  --define "E2E_STRIPE_BASE:\"$STRIPE\"" \
   --var "STRIPE_SECRET_KEY:$SK" \
   --var "STRIPE_WEBHOOK_SECRET:$WEBHOOK_SECRET" \
   --var "SITE_URL:$SITE" \
@@ -101,7 +101,7 @@ check "claim retry returns the same key" "$PRO_KEY" "$(claim "$PRO_SESSION" >/de
 check "claim wrong nonce after issue" 403 "$(claim "$PRO_SESSION" "$(printf 'W%.0s' $(seq 1 43))")"
 check "claim GET not allowed" 405 "$(code -H "$ORIGIN_H" "$WORKER/v1/checkout/claim?session_id=$PRO_SESSION")"
 check "claim bad session id" 400 "$(claim nope)"
-check "claim unknown session" 404 "$(claim cs_test_doesnotexist00)"
+check "claim unknown session" 403 "$(claim cs_test_doesnotexist00)"
 
 NONCE="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))')"
 curl -s -H "$ORIGIN_H" -H 'content-type: application/json' -d "{\"email\":\"e2e@example.test\",\"tier\":\"pro\",\"nonce\":\"$NONCE\"}" "$WORKER/v1/checkout" >"$TMP/body"

@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../src/index";
+import { callRegister } from "../src/claim";
 import { sha256Hex } from "../src/keys";
 import { NOW, api, makeDeps, makeEnv, provision, stripeSignature, stubFetch } from "./helpers";
 
@@ -12,6 +13,12 @@ const T = Math.floor(NOW / 1000);
 const NONCE = "N".repeat(43);
 const hexOf = (value: string) => bytesToHex(sha256(new TextEncoder().encode(value)));
 const OTHER_NONCE = "M".repeat(43);
+
+async function claimEnv(nonce = NONCE) {
+  const env = makeEnv();
+  await callRegister(env.CLAIM, "cs_test_abc12345", hexOf(nonce));
+  return env;
+}
 
 function subscriptionFetch(sub: { status?: string; price?: string; httpStatus?: number }) {
   return stubFetch([
@@ -193,7 +200,7 @@ describe("checkout", () => {
   const req = (b: unknown, headers: Record<string, string> = { origin: ORIGIN }) =>
     post("/v1/checkout", typeof b === "string" ? b : JSON.stringify(b), { "content-type": "application/json", ...headers });
   const stripe = () =>
-    stubFetch([(url) => (url.startsWith("https://api.stripe.com/v1/checkout/sessions") ? Response.json({ url: "https://checkout.stripe.test/c/1" }) : null)]);
+    stubFetch([(url) => (url.startsWith("https://api.stripe.com/v1/checkout/sessions") ? Response.json({ id: "cs_test_abc12345", url: "https://checkout.stripe.test/c/1" }) : null)]);
 
   it("creates a subscription session with the tier price", async () => {
     const calls = stripe();
@@ -263,24 +270,25 @@ describe("checkout", () => {
     const other = await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": "2001:db8:1:3::1" }), env, makeDeps());
     expect(other.status).toBe(200);
   });
-  it("applies one global per-minute cap across all IPs", async () => {
+  it("has no global cap: many different clients all get through", async () => {
     stripe();
     const env = makeEnv();
-    const statuses: number[] = [];
-    for (let i = 0; i < 61; i++) {
-      statuses.push((await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": `10.0.${Math.floor(i / 200)}.${i}` }), env, makeDeps())).status);
+    for (let i = 0; i < 70; i++) {
+      const res = await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": `10.0.${Math.floor(i / 200)}.${i}` }), env, makeDeps());
+      expect(res.status).toBe(200);
     }
-    expect(statuses.slice(0, 60).every((x) => x === 200)).toBe(true);
-    expect(statuses[60]).toBe(429);
   });
-  it("does not spend the global cap on invalid bodies", async () => {
+  it("registers the claim hash under the Stripe session id", async () => {
     stripe();
     const env = makeEnv();
-    for (let i = 0; i < 61; i++) {
-      const junk = await handle(req("{", { origin: ORIGIN, "cf-connecting-ip": `10.1.${Math.floor(i / 200)}.${i}` }), env, makeDeps());
-      expect(junk.status).toBe(400);
-    }
-    expect((await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": "10.9.9.9" }), env, makeDeps())).status).toBe(200);
+    await handle(req(body), env, makeDeps());
+    const ns = env.CLAIM as unknown as { stores: Map<string, Map<string, unknown>>; alarms: Map<string, number> };
+    expect(ns.stores.get("cs_test_abc12345")!.get("registered")).toBe(await sha256Hex(NONCE));
+    expect(ns.alarms.get("cs_test_abc12345")).toBeGreaterThan(Date.now() + 23 * 3600 * 1000);
+  });
+  it("503 when Stripe returns no session id", async () => {
+    stubFetch([() => Response.json({ url: "https://checkout.stripe.test/c/1" })]);
+    expect((await handle(req(body), makeEnv(), makeDeps())).status).toBe(503);
   });
   it("503 when the price is not configured or Stripe fails", async () => {
     stripe();
@@ -323,7 +331,7 @@ describe("claim", () => {
 
   it("mints one key, stores only its hash, and the key works", async () => {
     stripeSession(paid());
-    const env = makeEnv();
+    const env = await claimEnv();
     const res = await handle(claimReq(), env, makeDeps());
     const { key, plan } = (await res.json()) as { key: string; plan: string };
     expect(res.status).toBe(200);
@@ -337,7 +345,7 @@ describe("claim", () => {
   });
   it("answers a retry with the same nonce with the same key and issues one key record", async () => {
     stripeSession(paid());
-    const env = makeEnv();
+    const env = await claimEnv();
     const first = (await (await handle(claimReq(), env, makeDeps())).json()) as { key: string };
     const second = await handle(claimReq(), env, makeDeps());
     expect([second.status, ((await second.json()) as { key: string }).key]).toEqual([200, first.key]);
@@ -345,7 +353,7 @@ describe("claim", () => {
   });
   it("refuses a wrong nonce with 403 forbidden, before and after the key is issued", async () => {
     stripeSession(paid());
-    const env = makeEnv();
+    const env = await claimEnv();
     const before = await handle(claimReq({ session_id: SESSION, nonce: OTHER_NONCE }), env, makeDeps());
     expect([before.status, await before.json()]).toEqual([403, { error: "forbidden" }]);
     expect((await handle(claimReq(), env, makeDeps())).status).toBe(200);
@@ -354,12 +362,40 @@ describe("claim", () => {
   });
   it("refuses a session created without a matching claim hash", async () => {
     stripeSession(paid({ metadata: { tier: "pro" } }));
-    const res = await handle(claimReq(), makeEnv(), makeDeps());
+    const res = await handle(claimReq(), await claimEnv(), makeDeps());
     expect([res.status, await res.json()]).toEqual([403, { error: "forbidden" }]);
+  });
+  it("rejects an unregistered session id and a wrong nonce locally, with no Stripe call", async () => {
+    const calls = stripeSession(paid());
+    const unknown = await handle(claimReq(), makeEnv(), makeDeps());
+    expect([unknown.status, await unknown.json()]).toEqual([403, { error: "forbidden" }]);
+    const wrong = await handle(claimReq({ session_id: SESSION, nonce: OTHER_NONCE }), await claimEnv(), makeDeps());
+    expect([wrong.status, await wrong.json()]).toEqual([403, { error: "forbidden" }]);
+    expect(calls.length).toBe(0);
+  });
+  it("keeps the issued key encrypted at rest and returns it on retry", async () => {
+    stripeSession(paid());
+    const env = await claimEnv();
+    const first = (await (await handle(claimReq(), env, makeDeps())).json()) as { key: string };
+    const ns = env.CLAIM as unknown as { stores: Map<string, Map<string, unknown>> };
+    const stored = ns.stores.get(SESSION)!;
+    expect(JSON.stringify([...stored.entries()])).not.toContain(first.key);
+    expect(JSON.stringify([...stored.entries()])).not.toContain(NONCE);
+    const retry = (await (await handle(claimReq(), env, makeDeps())).json()) as { key: string };
+    expect(retry.key).toBe(first.key);
+  });
+  it("drops the registration with the alarm", async () => {
+    const env = await claimEnv();
+    const ns = env.CLAIM as unknown as { objs: Map<string, { alarm(): Promise<void> }>; stores: Map<string, Map<string, unknown>> };
+    await ns.objs.get(SESSION)!.alarm();
+    expect(ns.stores.get(SESSION)!.has("registered")).toBe(false);
+    const calls = stripeSession(paid());
+    expect((await handle(claimReq(), env, makeDeps())).status).toBe(403);
+    expect(calls.length).toBe(0);
   });
   it("validates the body: session id, nonce and method", async () => {
     stripeSession(paid());
-    const env = makeEnv();
+    const env = await claimEnv();
     for (const payload of ["{", "[]", {}, { session_id: "bad id", nonce: NONCE }]) {
       expect((await handle(claimReq(payload), env, makeDeps())).status).toBe(400);
     }
@@ -373,7 +409,7 @@ describe("claim", () => {
   });
   it("two parallel claims with the same nonce get the same key", async () => {
     const calls = stripeSession(paid(), 10);
-    const env = makeEnv();
+    const env = await claimEnv();
     const results = await Promise.all([handle(claimReq(), env, makeDeps()), handle(claimReq(), env, makeDeps())]);
     const keys = await Promise.all(results.map(async (r) => ((await r.json()) as { key: string }).key));
     expect(results.map((r) => r.status)).toEqual([200, 200]);
@@ -383,7 +419,7 @@ describe("claim", () => {
   });
   it("forgets the pending key after 24 hours and then answers 410", async () => {
     stripeSession(paid());
-    const env = makeEnv();
+    const env = await claimEnv();
     const before = Date.now();
     expect((await handle(claimReq(), env, makeDeps())).status).toBe(200);
     const ns = env.CLAIM as unknown as { alarms: Map<string, number>; objs: Map<string, { alarm(): Promise<void> }>; stores: Map<string, Map<string, unknown>> };
@@ -397,7 +433,7 @@ describe("claim", () => {
   });
   it("stores the key disabled when the subscription is canceled between payment and claim", async () => {
     stripeSession(paid(), 0, { status: "canceled" });
-    const env = makeEnv();
+    const env = await claimEnv();
     const res = await handle(claimReq(), env, makeDeps());
     const { key } = (await res.json()) as { key: string };
     expect(res.status).toBe(200);
@@ -409,7 +445,7 @@ describe("claim", () => {
       (url) => (url.startsWith("https://api.stripe.com/v1/subscriptions/") ? new Response("{}", { status: 500 }) : null),
       (url) => (url.startsWith("https://api.stripe.com/v1/checkout/sessions/") ? Response.json(paid()) : null),
     ]);
-    const env = makeEnv();
+    const env = await claimEnv();
     expect((await handle(claimReq(), env, makeDeps())).status).toBe(503);
     stripeSession(paid(), 0, { status: "canceled" });
     const retry = await handle(claimReq(), env, makeDeps());
@@ -418,7 +454,7 @@ describe("claim", () => {
     expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(403);
   });
   it("revokes the key a subscription had before, so only the new key works", async () => {
-    const env = makeEnv();
+    const env = await claimEnv();
     const old = await provision(env, "pro");
     stripeSession(paid({}, { id: "sub_1" }));
     const res = await handle(claimReq(), env, makeDeps());
@@ -428,7 +464,7 @@ describe("claim", () => {
   });
   it("refuses before payment and does not burn the session", async () => {
     stripeSession(paid({ payment_status: "unpaid" }));
-    const env = makeEnv();
+    const env = await claimEnv();
     const res = await handle(claimReq(), env, makeDeps());
     expect([res.status, await res.json()]).toEqual([402, { error: "payment_required" }]);
     stripeSession(paid({ status: "open" }));
@@ -438,26 +474,26 @@ describe("claim", () => {
   });
   it("refuses a canceled subscription and an unknown tier", async () => {
     stripeSession(paid({}, { status: "canceled" }));
-    const res = await handle(claimReq(), makeEnv(), makeDeps());
+    const res = await handle(claimReq(), await claimEnv(), makeDeps());
     expect([res.status, await res.json()]).toEqual([409, { error: "not_active" }]);
     stripeSession(paid({ metadata: { tier: "gold", claim_hash: hashOf(NONCE) } }));
-    expect((await handle(claimReq(), makeEnv(), makeDeps())).status).toBe(503);
+    expect((await handle(claimReq(), await claimEnv(), makeDeps())).status).toBe(503);
   });
   it("maps Stripe 404 and failures", async () => {
     stubFetch([() => new Response("{}", { status: 404 })]);
-    expect((await handle(claimReq(), makeEnv(), makeDeps())).status).toBe(404);
+    expect((await handle(claimReq(), await claimEnv(), makeDeps())).status).toBe(404);
     stubFetch([() => new Response("{}", { status: 500 })]);
-    expect((await handle(claimReq(), makeEnv(), makeDeps())).status).toBe(503);
+    expect((await handle(claimReq(), await claimEnv(), makeDeps())).status).toBe(503);
   });
   it("checks the origin", async () => {
     stripeSession(paid());
-    const env = makeEnv();
+    const env = await claimEnv();
     expect((await handle(claimReq(undefined, {}), env, makeDeps())).status).toBe(403);
     expect((await handle(claimReq(undefined, { origin: "https://evil.example" }), env, makeDeps())).status).toBe(403);
   });
   it("has its own per-IP bucket of 60 per 10 minutes, apart from checkout", async () => {
     stripeSession(paid({ payment_status: "unpaid" }));
-    const env = makeEnv();
+    const env = await claimEnv();
     const statuses: number[] = [];
     for (let i = 0; i < 61; i++) statuses.push((await handle(claimReq(undefined, { origin: ORIGIN, "cf-connecting-ip": "5.6.7.8" }), env, makeDeps())).status);
     expect(statuses.slice(0, 60).every((x) => x === 402)).toBe(true);
@@ -501,26 +537,26 @@ describe("error contract for the checkout page", () => {
       status: 429,
       error: "too_many_requests",
       run: async () => {
-        const env = makeEnv();
+        const env = await claimEnv();
         let last = new Response();
         for (let i = 0; i < 11; i++) last = await handle(checkout(), env, makeDeps());
         return last;
       },
     },
     { route: "checkout", status: 503, error: "data_unavailable", run: async () => (stripeDown(), handle(checkout(), makeEnv(), makeDeps())) },
-    { route: "claim", status: 400, error: "bad_request", run: () => handle(claim({ origin: ORIGIN }, "bad id"), makeEnv(), makeDeps()) },
-    { route: "claim", status: 402, error: "payment_required", run: async () => (session({ payment_status: "unpaid" })(), handle(claim(), makeEnv(), makeDeps())) },
-    { route: "claim", status: 403, error: "forbidden_origin", run: () => handle(claim({}), makeEnv(), makeDeps()) },
-    { route: "claim", status: 404, error: "unknown_session", run: async () => (stubFetch([() => new Response("{}", { status: 404 })]), handle(claim(), makeEnv(), makeDeps())) },
-    { route: "claim", status: 405, error: "method_not_allowed", run: () => handle(new Request("https://data.test/v1/checkout/claim", { method: "GET", headers: { origin: ORIGIN } }), makeEnv(), makeDeps()) },
-    { route: "claim", status: 403, error: "forbidden", run: async () => (session()(), handle(claim({ origin: ORIGIN }, SESSION, OTHER_NONCE), makeEnv(), makeDeps())) },
-    { route: "claim", status: 409, error: "not_active", run: async () => (session({}, { status: "canceled" })(), handle(claim(), makeEnv(), makeDeps())) },
+    { route: "claim", status: 400, error: "bad_request", run: async () => handle(claim({ origin: ORIGIN }, "bad id"), await claimEnv(), makeDeps()) },
+    { route: "claim", status: 402, error: "payment_required", run: async () => (session({ payment_status: "unpaid" })(), handle(claim(), await claimEnv(), makeDeps())) },
+    { route: "claim", status: 403, error: "forbidden_origin", run: async () => handle(claim({}), await claimEnv(), makeDeps()) },
+    { route: "claim", status: 404, error: "unknown_session", run: async () => (stubFetch([() => new Response("{}", { status: 404 })]), handle(claim(), await claimEnv(), makeDeps())) },
+    { route: "claim", status: 405, error: "method_not_allowed", run: async () => handle(new Request("https://data.test/v1/checkout/claim", { method: "GET", headers: { origin: ORIGIN } }), await claimEnv(), makeDeps()) },
+    { route: "claim", status: 403, error: "forbidden", run: async () => (session()(), handle(claim({ origin: ORIGIN }, SESSION, OTHER_NONCE), await claimEnv(), makeDeps())) },
+    { route: "claim", status: 409, error: "not_active", run: async () => (session({}, { status: "canceled" })(), handle(claim(), await claimEnv(), makeDeps())) },
     {
       route: "claim",
       status: 410,
       error: "already_claimed",
       run: async () => {
-        const env = makeEnv();
+        const env = await claimEnv();
         session()();
         await handle(claim(), env, makeDeps());
         const ns = env.CLAIM as unknown as { objs: Map<string, { alarm(): Promise<void> }> };
@@ -533,13 +569,13 @@ describe("error contract for the checkout page", () => {
       status: 429,
       error: "too_many_requests",
       run: async () => {
-        const env = makeEnv();
+        const env = await claimEnv();
         let last = new Response();
         for (let i = 0; i < 61; i++) last = await handle(claim(), env, makeDeps());
         return last;
       },
     },
-    { route: "claim", status: 503, error: "data_unavailable", run: async () => (stripeDown(), handle(claim(), makeEnv(), makeDeps())) },
+    { route: "claim", status: 503, error: "data_unavailable", run: async () => (stripeDown(), handle(claim(), await claimEnv(), makeDeps())) },
   ];
 
   it.each(table.map((row) => [`${row.route} ${row.status} ${row.error}`, row] as const))("%s", async (_name, row) => {
@@ -565,24 +601,18 @@ describe("error contract for the checkout page", () => {
 });
 
 describe("stripe api base", () => {
-  const checkout = (env: ReturnType<typeof makeEnv>) =>
-    handle(
+  it("always uses the production host", async () => {
+    const calls = stubFetch([() => Response.json({ id: "cs_test_abc12345", url: "https://checkout.stripe.test/c/1" })]);
+    const res = await handle(
       new Request("https://data.test/v1/checkout", {
         method: "POST",
         body: JSON.stringify({ email: "a@b.co", tier: "starter", nonce: NONCE }),
         headers: { origin: ORIGIN },
       }),
-      env,
+      makeEnv({ STRIPE_API_BASE: "http://127.0.0.1:1" } as never),
       makeDeps(),
     );
-  it("defaults to the production host when STRIPE_API_BASE is unset", async () => {
-    const calls = stubFetch([() => Response.json({ url: "https://checkout.stripe.test/c/1" })]);
-    expect((await checkout(makeEnv())).status).toBe(200);
+    expect(res.status).toBe(200);
     expect(calls[0].url).toBe("https://api.stripe.com/v1/checkout/sessions");
-  });
-  it("uses STRIPE_API_BASE when set", async () => {
-    const calls = stubFetch([() => Response.json({ url: "https://checkout.stripe.test/c/1" })]);
-    expect((await checkout(makeEnv({ STRIPE_API_BASE: "http://127.0.0.1:1" }))).status).toBe(200);
-    expect(calls[0].url).toBe("http://127.0.0.1:1/v1/checkout/sessions");
   });
 });
