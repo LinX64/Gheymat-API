@@ -13,6 +13,7 @@ export interface Env {
   LIMIT_BUSINESS: string;
   ALLOWED_ORIGINS: string;
   SITE_URL: string;
+  STRIPE_API_BASE?: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
   GHEYMAT_PAYLOAD_KEY: string;

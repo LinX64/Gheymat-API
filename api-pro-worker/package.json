@@ -6,7 +6,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "e2e": "bash test/e2e/run.sh"
   },
   "dependencies": {
     "@noble/ciphers": "2.5.0",

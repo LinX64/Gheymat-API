@@ -5,7 +5,7 @@ import type { Env } from "./env";
 import type { Tier } from "./keys";
 
 export const WEBHOOK_TOLERANCE_SECONDS = 300;
-const API = "https://api.stripe.com/v1";
+const DEFAULT_API_BASE = "https://api.stripe.com";
 const text = new TextEncoder();
 
 export class StripeError extends Error {
@@ -46,7 +46,7 @@ export function verifyWebhook(rawBody: string, header: string | null, secret: st
 }
 
 async function call(env: Env, path: string, init: RequestInit = {}): Promise<unknown> {
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetch(`${env.STRIPE_API_BASE || DEFAULT_API_BASE}/v1${path}`, {
     ...init,
     signal: AbortSignal.timeout(10_000),
     headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(init.headers as Record<string, string> | undefined) },

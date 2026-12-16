@@ -322,3 +322,26 @@ describe("error contract for the checkout page", () => {
     ]);
   });
 });
+
+describe("stripe api base", () => {
+  const checkout = (env: ReturnType<typeof makeEnv>) =>
+    handle(
+      new Request("https://data.test/v1/checkout", {
+        method: "POST",
+        body: JSON.stringify({ email: "a@b.co", tier: "starter" }),
+        headers: { origin: ORIGIN },
+      }),
+      env,
+      makeDeps(),
+    );
+  it("defaults to the production host when STRIPE_API_BASE is unset", async () => {
+    const calls = stubFetch([() => Response.json({ url: "https://checkout.stripe.test/c/1" })]);
+    expect((await checkout(makeEnv())).status).toBe(200);
+    expect(calls[0].url).toBe("https://api.stripe.com/v1/checkout/sessions");
+  });
+  it("uses STRIPE_API_BASE when set", async () => {
+    const calls = stubFetch([() => Response.json({ url: "https://checkout.stripe.test/c/1" })]);
+    expect((await checkout(makeEnv({ STRIPE_API_BASE: "http://127.0.0.1:1" }))).status).toBe(200);
+    expect(calls[0].url).toBe("http://127.0.0.1:1/v1/checkout/sessions");
+  });
+});
