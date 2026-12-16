@@ -3,7 +3,7 @@ import { callDaily, DailyCounter } from "./daily";
 import type { Deps, Env } from "./env";
 import { FeedNotFound, FeedUnavailable, isStale, loadFeed } from "./feed";
 import { fail, json, readCapped } from "./http";
-import { isTier, limitFor, lookupKey, nextUtcMidnight, utcDay } from "./keys";
+import { limitFor, lookupKey, nextUtcMidnight, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
 import { createCheckoutSession, verifyWebhook } from "./stripe";
@@ -63,11 +63,11 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
   if (typeof body !== "object" || body === null) return fail(400, "bad_request", cors);
   const { email, tier, useCase } = body as Record<string, unknown>;
   if (typeof email !== "string" || email.length > MAX_EMAIL || !EMAIL.test(email)) return fail(400, "bad_request", cors);
-  if (!isTier(tier)) return fail(400, "bad_request", cors);
+  if (tier !== "starter" && tier !== "pro") return fail(400, "bad_request", cors);
   if (useCase !== undefined && (typeof useCase !== "string" || useCase.length > MAX_USE_CASE)) {
     return fail(400, "bad_request", cors);
   }
-  const price = { starter: env.PRICE_STARTER, pro: env.PRICE_PRO, business: env.PRICE_BUSINESS }[tier];
+  const price = tier === "starter" ? env.PRICE_STARTER : env.PRICE_PRO;
   if (!price) return fail(503, "data_unavailable", cors);
   try {
     const url = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined }, price);

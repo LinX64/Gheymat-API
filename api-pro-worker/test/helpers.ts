@@ -97,7 +97,6 @@ export function makeEnv(overrides: Partial<Env> = {}): Env & { KEYS: FakeKV } {
     SIGNING_PUBLIC_KEYS: JSON.stringify(vectors.signingPublicKeys),
     PRICE_STARTER: "price_starter",
     PRICE_PRO: "price_pro",
-    PRICE_BUSINESS: "price_business",
     LIMIT_STARTER: "3",
     LIMIT_PRO: "10000",
     LIMIT_BUSINESS: "100000",

@@ -140,6 +140,12 @@ describe("checkout", () => {
     expect(form.get("metadata[tier]")).toBe("pro");
     expect((calls[0].init!.headers as Record<string, string>).authorization).toBe("Bearer sk_test_fake");
   });
+  it("does not sell the business tier online", async () => {
+    const calls = stripe();
+    const res = await handle(req({ ...body, tier: "business" }), makeEnv(), makeDeps());
+    expect([res.status, await res.json()]).toEqual([400, { error: "bad_request" }]);
+    expect(calls).toHaveLength(0);
+  });
   it("checks the origin", async () => {
     stripe();
     for (const headers of [{} as Record<string, string>, { origin: "https://evil.example" }, { origin: "https://gheymatapp.com.evil.example" }]) {

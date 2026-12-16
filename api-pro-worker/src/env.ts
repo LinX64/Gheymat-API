@@ -7,7 +7,6 @@ export interface Env {
   SIGNING_PUBLIC_KEYS: string;
   PRICE_STARTER: string;
   PRICE_PRO: string;
-  PRICE_BUSINESS: string;
   LIMIT_STARTER: string;
   LIMIT_PRO: string;
   LIMIT_BUSINESS: string;
