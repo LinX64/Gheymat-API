@@ -67,7 +67,7 @@ export function fakeNamespace(make: (state: DurableObjectState) => { fetch(r: Re
       if (!o) {
         const m = new Map<string, unknown>();
         const state = {
-          storage: { get: async (k: string) => m.get(k), put: async (k: string, v: unknown) => void m.set(k, v) },
+          storage: { get: async (k: string) => m.get(k), put: async (k: string, v: unknown) => void m.set(k, v), delete: async (k: string) => void m.delete(k) },
         } as unknown as DurableObjectState;
         o = make(state);
         objs.set(id, o);

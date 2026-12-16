@@ -48,6 +48,7 @@ export function verifyWebhook(rawBody: string, header: string | null, secret: st
 async function call(env: Env, path: string, init: RequestInit = {}): Promise<unknown> {
   const response = await fetch(`${API}${path}`, {
     ...init,
+    signal: AbortSignal.timeout(10_000),
     headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(init.headers as Record<string, string> | undefined) },
   });
   if (!response.ok) throw new StripeError(response.status);

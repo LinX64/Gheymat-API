@@ -67,11 +67,11 @@ describe("webhook", () => {
     await webhook(env2, event("evt_b", "customer.subscription.updated", { id: "sub_1", status: "active" }));
     expect(JSON.parse(env2.KEYS.data.get(`key:${p.hash}`)!).status).toBe("active");
   });
-  it("records a completed session as pending and logs payment failures without key action", async () => {
+  it("ignores a completed session event and logs payment failures without key action", async () => {
     const env = makeEnv();
     const { hash } = await provision(env, "pro");
     await webhook(env, event("evt_s", "checkout.session.completed", { id: "cs_test_1", subscription: "sub_9", customer: "cus_9", metadata: { tier: "pro" } }));
-    expect(JSON.parse(env.KEYS.data.get("session:cs_test_1")!)).toEqual({ subscription: "sub_9", customer: "cus_9", tier: "pro", status: "pending" });
+    expect(env.KEYS.data.get("session:cs_test_1")).toBeUndefined();
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     await webhook(env, event("evt_f", "invoice.payment_failed", { id: "in_1" }));
     expect(log).toHaveBeenCalledTimes(1);

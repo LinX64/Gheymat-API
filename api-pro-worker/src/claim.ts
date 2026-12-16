@@ -36,7 +36,7 @@ export class ClaimSession {
       if (error instanceof StripeError && error.status === 404) return { status: 404, body: { error: "unknown_session" } };
       return { status: 503, body: { error: "data_unavailable" } };
     }
-    if (session.status !== "complete" || session.payment_status !== "paid") {
+    if (session.status !== "complete" || !["paid", "no_payment_required"].includes(session.payment_status ?? "")) {
       return { status: 402, body: { error: "payment_required" } };
     }
     const subscription = typeof session.subscription === "object" && session.subscription !== null ? session.subscription : null;
@@ -47,7 +47,8 @@ export class ClaimSession {
     if (!subscription.status || !ACTIVE.includes(subscription.status)) {
       return { status: 409, body: { error: "not_active" } };
     }
-    const key = newKey();
+    const key = (await this.state.storage.get<string>("pending")) ?? newKey();
+    await this.state.storage.put("pending", key);
     const hash = await sha256Hex(key);
     const record: KeyRecord = {
       plan: tier,
@@ -59,6 +60,7 @@ export class ClaimSession {
     await this.env.KEYS.put(`key:${hash}`, JSON.stringify(record));
     await this.env.KEYS.put(`sub:${subscription.id}`, hash);
     await this.state.storage.put("claimed", true);
+    await this.state.storage.delete("pending");
     return { status: 200, body: { key, plan: tier } };
   }
 }
