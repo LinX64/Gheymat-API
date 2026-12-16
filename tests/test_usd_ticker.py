@@ -54,6 +54,11 @@ def test_new_crypto_and_fiat_rows_are_in_the_instrument_table():
     assert len({i["code"] for i in INSTRUMENTS}) == len(INSTRUMENTS)
 
 
+def test_every_usd_crypto_row_without_bonbast_key_has_a_pair():
+    rows = {i["code"] for i in INSTRUMENTS if i["kind"] == "crypto" and i["quote"] == "usd" and i["bonbast_key"] is None}
+    assert rows == set(ut.PAIRS)
+
+
 def test_every_priced_code_is_a_crypto_row():
     kinds = {i["code"]: i["kind"] for i in INSTRUMENTS}
     assert all(kinds[c] == "crypto" for c in ut.PAIRS)
