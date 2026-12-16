@@ -6,6 +6,7 @@ import { fail, json, readCapped } from "./http";
 import { ipBucket } from "./ip";
 import { limitFor, lookupKey, nextUtcMidnight, sha256Hex, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
+import spec from "../openapi.json";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
 import { createCheckoutSession, verifyWebhook } from "./stripe";
 import { handleEvent } from "./webhook";
@@ -208,11 +209,21 @@ async function serve(
   return { body: { ...shaped, updatedAt: isoFromIssued(feed.issued), stale: isStale(feed.issued, now) } };
 }
 
+const SPEC_CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS", "access-control-max-age": "86400" };
+const SPEC_HEADERS = { ...SPEC_CORS, "cache-control": "public, max-age=3600" };
+
+function handleSpec(request: Request): Response {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: SPEC_CORS });
+  if (request.method !== "GET") return fail(405, "method_not_allowed", SPEC_CORS);
+  return json(200, spec, SPEC_HEADERS);
+}
+
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
   const segments = new URL(request.url).pathname.split("/").filter(Boolean);
   if (segments[0] !== "v1") return fail(404, "not_found");
   const rest = segments.slice(1);
   const path = rest.join("/");
+  if (path === "openapi.json") return handleSpec(request);
   if (path === "checkout") return handleCheckout(request, env);
   if (path === "checkout/claim") return handleClaim(request, env);
   if (path === "stripe/webhook") return handleWebhook(request, env, deps);

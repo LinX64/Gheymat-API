@@ -109,6 +109,9 @@ UNPAID="$(field url)"; UNPAID="${UNPAID##*/pay/}"
 check "claim before payment" 402 "$(claim "$UNPAID" "$NONCE")"
 
 AUTH=(-H "Authorization: Bearer $PRO_KEY")
+check "openapi without key" 200 "$(code -D "$TMP/hdr" "$WORKER/v1/openapi.json")"
+check "openapi version" 3.1.0 "$(field openapi)"
+check "openapi CORS *" yes "$(grep -qi '^access-control-allow-origin: \*' "$TMP/hdr" && echo yes || echo no)"
 check "rates without key" 401 "$(code "$WORKER/v1/rates")"
 check "rates missing_key code" missing_key "$(field error)"
 check "rates bad key" 401 "$(code -H 'Authorization: Bearer gdk_bad' "$WORKER/v1/rates")"

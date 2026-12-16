@@ -14,6 +14,8 @@ Setup
 - Limits: checkout 10 per 10 minutes per IP (IPv6 by /64) plus 60 per minute across all callers; claim 60 per 10 minutes per IP; data endpoints check the key format before any store read and answer 429 after 60 failed (401/403) requests per minute from one IP. The daily quota is debited only after the feed loaded and the response is ready, so upstream failures cost nothing. The feed fetch times out after 5 seconds and the body is capped at 2 MiB.
 - Not done here (owner decision): Turnstile on checkout, a Cloudflare WAF rate-limit rule, serving a stale feed when the upstream is down.
 
+API reference: `openapi.json` (OpenAPI 3.1) is served without a key at `GET /v1/openapi.json` (cacheable, CORS `*`). `test/openapi.test.ts` fails when routes, fields or error codes drift from `src`. The website keeps a copy at `public/openapi.json` (gheymat-website); copy this file there after every change.
+
 Tests: `npm test`, `npm run typecheck`. `test/fixtures/sealed-vectors.json` must equal the generator output (checked by `pytest tests/test_sealed_vectors.py`).
 
 Lost key or leaked key: `node scripts/reissue.mjs <plan> <cus_...> <sub_...>` prints a new key and the two `wrangler kv key put` commands; run them, the script also prints the steps that revoke the key the subscription had before.
