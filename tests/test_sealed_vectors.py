@@ -13,6 +13,7 @@ import make_sealed_vectors as mk
 
 FIXTURE = mk.DEFAULT_OUT
 LOCAL = HERE / "fixtures" / "sealed-vectors.json"
+WORKER_COPY = HERE.parent / "api-pro-worker" / "test" / "fixtures" / "sealed-vectors.json"
 
 
 @pytest.fixture(scope="module")
@@ -45,6 +46,11 @@ def test_fixture_on_disk_matches_the_generator(generated, fixture):
     if FIXTURE.exists():
         assert FIXTURE.read_text(encoding="utf-8") == mk.render(generated), \
             "regenerate with: python tests/make_sealed_vectors.py"
+
+
+def test_worker_copy_matches_the_generator(generated):
+    assert WORKER_COPY.read_text(encoding="utf-8") == mk.render(generated), \
+        "api-pro-worker/test/fixtures/sealed-vectors.json is stale: copy tests/fixtures/sealed-vectors.json over it"
 
 
 def test_every_vector_opens_or_fails_as_labelled(fixture):
