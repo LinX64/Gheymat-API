@@ -177,9 +177,8 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
   const failures = `authfail:${clientBucket(request)}`;
   const auth = await lookupKey(request, env);
   if (!auth.ok) {
-    const blocked = await callLimiter(env.LIMITER, failures, "peek", FAILURE_LIMIT, MINUTE_MS);
-    if (!blocked.ok) return fail(429, "too_many_requests");
-    await callLimiter(env.LIMITER, failures, "hit", FAILURE_LIMIT, MINUTE_MS);
+    const allowed = await callLimiter(env.LIMITER, failures, "hit", FAILURE_LIMIT, MINUTE_MS);
+    if (!allowed.ok) return fail(429, "too_many_requests");
     return fail(auth.status, auth.error);
   }
   const now = deps.now();
@@ -244,7 +243,8 @@ function handleSpec(request: Request): Response {
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
   try {
     return await route(request, env, deps);
-  } catch {
+  } catch (error) {
+    console.log(`request_failed ${error instanceof Error ? error.name : "unknown"}`);
     const origin = allowedOrigin(request, env);
     const cors = origin ? (new URL(request.url).pathname.startsWith("/v1/checkout") ? corsHeaders(origin) : dataCorsHeaders(origin)) : {};
     return fail(503, "data_unavailable", cors);
