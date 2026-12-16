@@ -52,6 +52,7 @@ def test_crossed():
              {"code": "e", "buy": 12, "sell": None}, {"code": "f", "buy": True, "sell": 0.5},
              {"code": "g", "buy": "12", "sell": 10}, {"code": "h", "buy": 5, "sell": 0}]
     assert rc.crossed(rates) == 1
+    assert rc.crossed(rates + [None, "x", 3]) == 1
 
 
 def test_line():

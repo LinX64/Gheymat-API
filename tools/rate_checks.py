@@ -19,7 +19,8 @@ def _sells(rates) -> dict:
 
 
 def crossed(rates) -> int:
-    return sum(1 for r in rates if _positive(r.get("buy")) and _positive(r.get("sell")) and r["buy"] > r["sell"])
+    return sum(1 for r in rates if isinstance(r, dict) and _positive(r.get("buy")) and _positive(r.get("sell"))
+               and r["buy"] > r["sell"])
 
 
 def apart(previous_rates, rates) -> int | None:

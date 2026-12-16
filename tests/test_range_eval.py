@@ -124,6 +124,21 @@ def test_tally_counts():
     assert out["r0"]["score"] == pytest.approx(width + 10 * misses / 8)
 
 
+def test_shock_days_are_per_variant_but_calm_days_come_from_r0():
+    d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
+
+    def wide(day, r):
+        out = row(day, r)
+        out["bands"] = {**out["bands"], "r2": (-5.0, 5.0)}
+        return out
+
+    out = re_.tally({"a": [wide(d1, 0.0), wide(d2, 2.0)], "b": [wide(d1, 0.5), wide(d2, -3.0)]}, d1)
+    assert (out["r0"]["shockDays"], out["r2"]["shockDays"]) == (1, 0)
+    assert (out["r0"]["nExShock"], out["r0"]["insideExShock"]) == (2, 2)
+    assert (out["r2"]["nExShock"], out["r2"]["insideExShock"]) == (2, 2)
+    assert out["r2"]["inside"] == 4
+
+
 def test_tally_empty():
     t = re_.tally({"a": [row(date(2026, 1, 1), 0.0)]}, date(2026, 6, 1))["r0"]
     assert t["n"] == 0 and t["score"] is None and t["width"] is None and t["days"] == 0
@@ -159,7 +174,16 @@ def test_since_lines_only_when_scored(monkeypatch):
     assert 0 < result["since"]["r0"]["n"] < result["recent"]["r0"]["n"]
     lines = re_.lines(result)
     assert sum(line.startswith("report: range-since r") for line in lines) == len(re_.VARIANTS)
-    assert "days=" not in next(line for line in lines if line.startswith("report: range-since"))
+    since = next(line for line in lines if line.startswith("report: range-since"))
+    assert f" days={result['since']['r0']['days']} shock_days={result['since']['r0']['shockDays']}" in since
+    assert 0 < result["since"]["r0"]["days"] < result["recent"]["r0"]["days"]
+
+
+def test_one_bad_series_is_skipped_not_fatal():
+    codes = {"alpha": daily(closes(days=1500)), "bad": {"not-a-date": [1, 1]}, "worse": {"2026-01-01": 5}}
+    result = re_.evaluate(codes, END, lambda: 0.0, 1.0)
+    assert set(result["codes"]) == {"alpha"} and result["skipped"] >= 1
+    assert f"report: range skipped={result['skipped']}" in re_.lines(result)
 
 
 def test_clock_past_deadline_gives_partial():

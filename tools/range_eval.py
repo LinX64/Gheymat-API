@@ -68,6 +68,7 @@ def replay(series, start, end):
 
 def tally(rows_by_code, start):
     out = {}
+    calm = None
     for variant in VARIANTS:
         n = inside = above = below = 0
         score = width = 0.0
@@ -87,11 +88,14 @@ def tally(rows_by_code, start):
                 day = by_day.setdefault(row["date"], [0, 0])
                 day[0] += 1
                 day[1] += hit
-        calm = [d for d in by_day.values() if d[1] / d[0] >= SHOCK_SHARE]
+        shock = {day for day, (scored, hits) in by_day.items() if hits / scored < SHOCK_SHARE}
+        if calm is None:
+            calm = by_day.keys() - shock
         out[variant] = {"n": n, "inside": inside, "above": above, "below": below,
                         "score": score / n if n else None, "width": width / n if n else None,
-                        "days": len(by_day), "shockDays": len(by_day) - len(calm),
-                        "insideExShock": sum(d[1] for d in calm), "nExShock": sum(d[0] for d in calm)}
+                        "days": len(by_day), "shockDays": len(shock),
+                        "insideExShock": sum(by_day[day][1] for day in calm),
+                        "nExShock": sum(by_day[day][0] for day in calm)}
     return out
 
 
@@ -100,32 +104,38 @@ def evaluate(daily_codes, today, clock, deadline):
     start = today - timedelta(days=EVAL_DAYS)
     rows_by_code = {}
     partial = False
+    skipped = 0
     for code in sorted(daily_codes):
         if clock() >= deadline:
             partial = True
             break
         series = daily_codes[code]
-        closes = fc.clean_series(forecast_report.points_from_daily(series)) if isinstance(series, dict) else []
-        if closes:
-            rows_by_code[code] = replay(fc.Series(closes), start, today)
+        try:
+            closes = fc.clean_series(forecast_report.points_from_daily(series)) if isinstance(series, dict) else []
+            if closes:
+                rows_by_code[code] = replay(fc.Series(closes), start, today)
+        except Exception:
+            skipped += 1
     flat = [row for rows in rows_by_code.values() for row in rows if row["flat"] and row["date"] >= start]
     return {"recent": tally(rows_by_code, start), "since": tally(rows_by_code, RANGE_SINCE),
             "afterFlat": {"n": len(flat),
                           "inside": sum(1 for row in flat if row["bands"]["r0"][0] <= row["r"] <= row["bands"]["r0"][1])},
             "codes": {code: tally({code: rows}, start)["r0"] for code, rows in rows_by_code.items()},
-            "partial": partial}
+            "partial": partial, "skipped": skipped}
 
 
 def _counts(t):
     mean = "score=n/a width=n/a" if not t["n"] else f"score={t['score']:.4f} width={t['width']:.4f}"
-    return f"n={t['n']} inside={t['inside']} above={t['above']} below={t['below']} {mean}"
+    return (f"n={t['n']} inside={t['inside']} above={t['above']} below={t['below']} {mean} "
+            f"days={t['days']} shock_days={t['shockDays']}")
 
 
 def lines(result):
-    out = [f"report: range {v} {_counts(result['recent'][v])} days={result['recent'][v]['days']} "
-           f"shock_days={result['recent'][v]['shockDays']}" for v in VARIANTS]
+    out = [f"report: range {v} {_counts(result['recent'][v])}" for v in VARIANTS]
     out += [f"report: range-since {v} {_counts(result['since'][v])}" for v in VARIANTS if result["since"][v]["n"]]
     out.append(f"report: range after-flat n={result['afterFlat']['n']} inside={result['afterFlat']['inside']}")
+    if result["skipped"]:
+        out.append(f"report: range skipped={result['skipped']}")
     if result["partial"]:
         out.append("report: range partial")
     return out

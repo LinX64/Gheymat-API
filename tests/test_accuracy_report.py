@@ -317,13 +317,13 @@ SWITCH_LINE = re.compile(r"report: switch=(PASS reason=all-conditions-met|PARTIA
                          r"(no-data|coverage-band|score-gain|low-bin|holdout|code-share))")
 
 
-COUNTS = r"n=\d+ inside=\d+ above=\d+ below=\d+ score=(n/a|\d+\.\d+) width=(n/a|\d+\.\d+)"
+COUNTS = r"n=\d+ inside=\d+ above=\d+ below=\d+ score=(n/a|\d+\.\d+) width=(n/a|\d+\.\d+) days=\d+ shock_days=\d+"
 ALLOWED = re.compile(
     r"report: codes=\d+ passing=\d+ quality_issues=\d+ live_scored=\d+ "
     r"live_inside=\d+ live_above=\d+ live_below=\d+ seconds=\d+ partial=(yes|no)|report: skipped \([a-z ]+\)|report not exported \(no key\)|"
     r"report: [a-z ]+ failed \(\w+\)|" + SWITCH_LINE.pattern
-    + r"|report: range r\d " + COUNTS + r" days=\d+ shock_days=\d+|report: range-since r\d " + COUNTS
-    + r"|report: range after-flat n=\d+ inside=\d+|report: range partial"
+    + r"|report: range r\d " + COUNTS + r"|report: range-since r\d " + COUNTS
+    + r"|report: range after-flat n=\d+ inside=\d+|report: range skipped=\d+|report: range partial"
     r"|report: checks quality_recent=\d+ archive_compared=\d+ archive_over1=\d+ archive_over3=\d+ "
     r"live_days=\d+ live_low_days=\d+|report: withheld( [a-z-]+=\d+)+")
 
@@ -367,9 +367,9 @@ def test_report_round_trip_and_clean_logs(monkeypatch, tmp_path):
     text = "\n".join(logs)
     assert "alpha" not in text and "beta" not in text
     assert "http" not in text and "github.com" not in text
-    assert not re.search(r"\d{4,}", text)
+    assert not re.search(r"\d{4,}", "\n".join(line for line in logs if not line.startswith("report: range")))
     assert all(ALLOWED.fullmatch(line) for line in logs), logs
-    assert set(body["range"]) == {"recent", "since", "afterFlat", "codes", "partial"}
+    assert set(body["range"]) == {"recent", "since", "afterFlat", "codes", "partial", "skipped"}
     assert sum(line.startswith("report: range r") for line in logs) == 4
     assert "report: checks quality_recent=0 archive_compared=1 archive_over1=1 archive_over3=1 live_days=0 live_low_days=0" in logs
     assert not any(line.startswith("report: withheld") for line in logs)
@@ -394,6 +394,7 @@ def test_withheld_reasons_and_range_lines_stay_public_safe(monkeypatch, tmp_path
     assert all(ALLOWED.fullmatch(line) for line in logs), logs
     first = next(line for line in logs if line.startswith("report: range r0 "))
     assert int(re.search(r"n=(\d+)", first)[1]) > 400
+    assert not re.search(r"\d{4,}", "\n".join(line for line in logs if not line.startswith("report: range")))
     assert logs.index("report: withheld calibration-recent=2 history=1") == len(logs) - 1
 
 
