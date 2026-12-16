@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- 11 optional crypto rows quoted in dollars (sol, doge, ton, trx, ada, link, dot, avax, atom, xlm, sui), priced from one USD ticker call per iteration. They are absent when the call fails and never count toward the publish floor.
+- Optional `usdPrice` on crypto rows with a USD ticker price, and `tomanPrice` on dollar-quoted crypto rows (dollar price times the feed's own Tether toman price). Existing fields are unchanged.
+- 13 computed currencies from the converter table: GEL, UZS, TJS, KZT, PHP, VND, PKR, BDT, RON, BGN, ISK, BRL, ARS.
+- Daily and long history for the new crypto codes.
+- The rates fingerprint, the push hint and Telegram posts are unaffected: the new rows and fields are added after the fingerprint is taken.
+
 ## 1.9.5 (2026-12-12)
 
 Telegram and domain patch. Clients unchanged (iOS 2.0.2, Android 2.0.2 on api.gheymatapp.com); no document shape changes; feed unchanged.

@@ -262,13 +262,14 @@ SNAPSHOT_KEYS = {"seq", "fetchedAt", "sourceModified", "source", "flags", "rates
 RATE_KEYS = {"code", "kind", "unit", "quote", "buy", "sell", "price", "en", "fa", "flag", "computed", "buyRaw", "sellRaw"}
 
 
-def test_published_latest_keeps_exactly_the_old_keys(tmp_path, monkeypatch):
+def _run_main(tmp_path, monkeypatch, prices):
     rows = hansha_rows()
     usd_ts, eur_ts = rows[0]["ps"][0]["ts"], iso(9)
     rows[1]["ps"][0]["ts"] = eur_ts
     sources = [mod.build_hansha_snapshot(rows, INSTRUMENTS), bonbast_snapshot()]
     monkeypatch.setattr(mod, "collect_sources", lambda session, instruments, order: sources)
     monkeypatch.setattr(mod, "fetch_computed_rates", lambda session, rates, instruments: [])
+    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session: prices)
     monkeypatch.setattr(mod, "MIN_DIRECT", 1)
     for name in ("SEALER", "PLAIN_ALSO", "_DIST_ROOT"):
         monkeypatch.setattr(mod, name, getattr(mod, name))
@@ -276,10 +277,34 @@ def test_published_latest_keeps_exactly_the_old_keys(tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(mod.sys, "argv", ["gheymat_snapshot.py", "--out", str(tmp_path)])
     assert mod.main() == 0
-    latest = json.loads((tmp_path / "v1" / "latest").read_text(encoding="utf-8"))
+    return usd_ts, eur_ts
+
+
+def _read(tmp_path, name):
+    return json.loads((tmp_path / name).read_text(encoding="utf-8"))
+
+
+def test_published_latest_keeps_exactly_the_old_keys(tmp_path, monkeypatch):
+    usd_ts, eur_ts = _run_main(tmp_path, monkeypatch, {})
+    latest = _read(tmp_path, "v1/latest")
     assert set(latest) == SNAPSHOT_KEYS and latest["fetchedAt"] == eur_ts
     assert len(latest["rates"]) == 11 and all(set(r) == RATE_KEYS for r in latest["rates"])
     assert _stamps(tmp_path, "usd") == [usd_ts]
+
+
+def test_usd_ticker_adds_rows_and_fields_without_moving_the_fingerprint(tmp_path, monkeypatch):
+    prices = {"btc": 80000.0, "eth": 3000.0, "usdt": 1.0, "sol": 150.0, "doge": 0.2}
+    first, second = tmp_path / "with", tmp_path / "without"
+    _run_main(first, monkeypatch, prices)
+    _run_main(second, monkeypatch, {})
+    with_rows = {r["code"]: r for r in _read(first, "v1/latest")["rates"]}
+    without_rows = {r["code"]: r for r in _read(second, "v1/latest")["rates"]}
+    assert {"sol", "doge"} <= set(with_rows) and not {"sol", "doge"} & set(without_rows)
+    usdt = with_rows["usdt"]["price"]
+    assert with_rows["sol"]["price"] == 150.0 and with_rows["sol"]["tomanPrice"] == float(round(150.0 * usdt))
+    assert with_rows["eth"]["usdPrice"] == 3000.0 and "tomanPrice" not in with_rows["eth"]
+    assert all("usdPrice" not in r and "tomanPrice" not in r for r in without_rows.values())
+    assert _read(first, "health")["fingerprint"] == _read(second, "health")["fingerprint"]
 
 
 def test_hansha_per_one_quotes_are_scaled_to_our_unit():
