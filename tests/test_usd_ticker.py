@@ -129,3 +129,16 @@ def test_new_fiat_codes_compute_through_the_converter_table_with_readable_units(
     assert all(rows[c]["computed"] and rows[c]["buy"] >= 100 for c in NEW_FIAT)
     assert rows["uzs"]["unit"] == 100 and rows["uzs"]["sell"] == round(100 * 297500 / 13085.0)
     assert snap.compute_cross_rates({"EUR": 1.0}, 297000, 297500, INSTRUMENTS) == []
+
+
+def test_one_unknown_pair_drops_only_its_own_row():
+    class Picky:
+        def get(self, url, params=None, timeout=None):
+            pairs = params["pair"].split(",")
+            if len(pairs) > 1 or pairs[0] == "SUIUSD":
+                return Resp({"error": ["EQuery:Unknown asset pair"]})
+            code = next(c for c, (p, _) in ut.PAIRS.items() if p == pairs[0])
+            return Resp(payload({code: 2.0}))
+
+    prices = ut.fetch(Picky())
+    assert "sui" not in prices and prices["sol"] == 2.0 and len(prices) == len(ut.PAIRS) - 1

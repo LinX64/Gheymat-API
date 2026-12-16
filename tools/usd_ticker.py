@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 
 import requests
 
@@ -47,14 +48,24 @@ def parse(payload) -> dict[str, float]:
     return prices
 
 
-def fetch(session) -> dict[str, float]:
-    pairs = ",".join(pair for pair, _ in PAIRS.values())
+def get_prices(session, pairs: str, timeout: float) -> dict[str, float]:
     try:
-        r = session.get(URL, params={"pair": pairs}, timeout=TIMEOUT)
+        r = session.get(URL, params={"pair": pairs}, timeout=timeout)
         r.raise_for_status()
-        prices = parse(r.json())
+        return parse(r.json())
     except (requests.RequestException, ValueError):
-        prices = {}
+        return {}
+
+
+def fetch(session) -> dict[str, float]:
+    deadline = time.monotonic() + TIMEOUT
+    prices = get_prices(session, ",".join(pair for pair, _ in PAIRS.values()), TIMEOUT)
+    if not prices:
+        for pair, _ in PAIRS.values():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            prices.update(get_prices(session, pair, remaining))
     if not prices:
         print("usd-ticker: unavailable", file=sys.stderr)
     return prices
