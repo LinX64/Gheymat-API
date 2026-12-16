@@ -54,6 +54,7 @@ const GUARDS = {
   "POST /mint": bearer("MINT_SECRET"),
   "POST /pool": bearer("ADMIN_SECRET"),
   "GET /pool": bearer("ADMIN_SECRET"),
+  "POST /webhook": bearer("ADMIN_SECRET"),
   "POST /telegram": webhookSecret,
 };
 
@@ -299,10 +300,20 @@ async function telegramRoute(deps, request) {
   return new Response(null, { status: 200 });
 }
 
+async function webhookRoute({ telegram, env }, request) {
+  const result = await telegram("setWebhook", {
+    url: `${new URL(request.url).origin}/telegram`,
+    secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+    allowed_updates: ["message", "callback_query"],
+  });
+  return json({ ok: result.ok === true }, result.ok === true ? 200 : 502);
+}
+
 const ROUTES = {
   "POST /mint": mintRoute,
   "POST /pool": addPoolRoute,
   "GET /pool": poolRoute,
+  "POST /webhook": webhookRoute,
   "POST /telegram": telegramRoute,
 };
 
