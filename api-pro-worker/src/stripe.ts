@@ -59,6 +59,7 @@ export interface CheckoutInput {
   email: string;
   tier: Tier;
   useCase?: string;
+  claimHash: string;
 }
 
 export async function createCheckoutSession(env: Env, input: CheckoutInput, price: string): Promise<string> {
@@ -70,6 +71,7 @@ export async function createCheckoutSession(env: Env, input: CheckoutInput, pric
   form.set("success_url", `${env.SITE_URL}/api/success?session_id={CHECKOUT_SESSION_ID}`);
   form.set("cancel_url", `${env.SITE_URL}/api`);
   form.set("metadata[tier]", input.tier);
+  form.set("metadata[claim_hash]", input.claimHash);
   form.set("subscription_data[metadata][tier]", input.tier);
   if (input.useCase) form.set("metadata[useCase]", input.useCase);
   const session = (await call(env, "/checkout/sessions", {
@@ -91,4 +93,14 @@ export interface StripeSession {
 
 export async function retrieveSession(env: Env, id: string): Promise<StripeSession> {
   return (await call(env, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=subscription`)) as StripeSession;
+}
+
+export interface StripeSubscription {
+  id?: string;
+  status?: string;
+  items?: { data?: { price?: { id?: string } }[] };
+}
+
+export async function retrieveSubscription(env: Env, id: string): Promise<StripeSubscription> {
+  return (await call(env, `/subscriptions/${encodeURIComponent(id)}`)) as StripeSubscription;
 }

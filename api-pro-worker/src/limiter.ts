@@ -24,13 +24,18 @@ export function applyHit(
   return { next, result: { ok: true, remaining: limit - next.count, limit, resetAt: next.resetAt } };
 }
 
+export function applyPeek(prev: Counter | undefined, now: number, limit: number): HitResult {
+  const cur = prev && now < prev.resetAt ? prev : { count: 0, resetAt: now };
+  return { ok: cur.count < limit, remaining: Math.max(0, limit - cur.count), limit, resetAt: cur.resetAt };
+}
+
 export function applyRelease(prev: Counter | undefined, now: number): Counter | undefined {
   if (!prev || now >= prev.resetAt || prev.count <= 0) return prev;
   return { count: prev.count - 1, resetAt: prev.resetAt };
 }
 
 interface LimiterRequest {
-  op: "hit" | "release";
+  op: "hit" | "peek" | "release";
   limit: number;
   windowMs: number;
 }
@@ -53,16 +58,23 @@ export class RateLimiter {
       if (next && next !== prev) await this.state.storage.put("c", next);
       return Response.json({ ok: true });
     }
+    if (body.op === "peek") return Response.json(applyPeek(prev, now, body.limit));
     const { next, result } = applyHit(prev, now, body.limit, body.windowMs);
     await this.state.storage.put("c", next);
+    await this.state.storage.setAlarm(next.resetAt);
     return Response.json(result);
+  }
+
+  async alarm(): Promise<void> {
+    const prev = await this.state.storage.get<Counter>("c");
+    if (!prev || this.clock() >= prev.resetAt) await this.state.storage.deleteAll();
   }
 }
 
 export async function callLimiter(
   ns: DurableObjectNamespace,
   name: string,
-  op: "hit" | "release",
+  op: "hit" | "peek" | "release",
   limit: number,
   windowMs: number,
 ): Promise<HitResult> {

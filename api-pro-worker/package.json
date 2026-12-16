@@ -6,7 +6,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "deploy": "wrangler deploy",
+    "check-config": "node scripts/check-config.mjs",
+    "deploy": "npm run check-config && wrangler deploy",
     "e2e": "bash test/e2e/run.sh"
   },
   "dependencies": {

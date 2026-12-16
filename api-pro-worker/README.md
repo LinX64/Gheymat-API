@@ -4,12 +4,15 @@ Key-protected JSON API over derived rates, history and forecasts. Deploy is manu
 
 Setup
 - `npx wrangler kv namespace create KEYS`, then put the id in `wrangler.toml`.
-- Fill the `REPLACE_WITH_*` vars in `wrangler.toml` (signing public keys, Stripe Price IDs).
+- Fill the `REPLACE_WITH_*` placeholders in `wrangler.toml` (KV namespace id, signing public keys). `npm run deploy` runs `npm run check-config` first and stops while any remain. `STRIPE_API_BASE` is not a deploy var; the Worker uses the production host unless a local run overrides it.
 - Secrets, names only: `npx wrangler secret put STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `GHEYMAT_PAYLOAD_KEY`.
 - Stripe webhook endpoint: `https://data.gheymatapp.com/v1/stripe/webhook`, events `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`.
 - Revoke a key by setting `status` to `"revoked"` in its `key:<sha256>` KV record. Reads are cached up to 60 seconds.
-- Residual risk: the webhook order guard is a plain KV read then write (not atomic, and reads can be stale up to 60 seconds), so two near-simultaneous events for one subscription can apply out of order; a terminal cancel is sticky, other races self-heal on the next event.
+- Stripe is the source of truth. On `customer.subscription.updated`, `customer.subscription.deleted` and `invoice.payment_failed` the Worker re-fetches the subscription and sets the key from its current status: `active`/`trialing` is active, `canceled`/`incomplete_expired` is revoked for good, anything else is disabled. The plan follows the first item's price when it matches `PRICE_STARTER` or `PRICE_PRO`; an unknown price (Business, issued by hand) keeps the stored plan. A Stripe outage answers 500 so the event is retried. Events are deduplicated by `evt:<id>`.
+- Claiming a key: the site creates a random nonce before checkout and sends it in the checkout body; the Worker stores only its SHA-256 in the Checkout Session metadata (`claim_hash`). `POST /v1/checkout/claim` takes JSON `{"session_id", "nonce"}` and returns `{key, plan}`. The key is issued once; a retry with the same nonce inside 24 hours returns the same key, after that `410 already_claimed`. A wrong or missing nonce is `403 forbidden`. After issuing, the subscription is re-checked, so a cancel during the claim leaves the key disabled.
+- Limits: checkout 10 per 10 minutes per IP (IPv6 by /64) plus 60 per minute across all callers; claim 60 per 10 minutes per IP; data endpoints check the key format before any store read and answer 429 after 60 failed (401/403) requests per minute from one IP. The daily quota is debited only after the feed loaded and the response is ready, so upstream failures cost nothing. The feed fetch times out after 5 seconds and the body is capped at 2 MiB.
+- Not done here (owner decision): Turnstile on checkout, a Cloudflare WAF rate-limit rule, serving a stale feed when the upstream is down.
 
 Tests: `npm test`, `npm run typecheck`. `test/fixtures/sealed-vectors.json` must equal the generator output (checked by `pytest tests/test_sealed_vectors.py`).
 
-Lost key or leaked key: `node scripts/reissue.mjs <plan> <cus_...> <sub_...>` prints a new key and the two `wrangler kv key put` commands; run them, then set the old key record to `revoked`.
+Lost key or leaked key: `node scripts/reissue.mjs <plan> <cus_...> <sub_...>` prints a new key and the two `wrangler kv key put` commands; run them, the script also prints the steps that revoke the key the subscription had before.

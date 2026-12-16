@@ -1,11 +1,27 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../src/index";
+import { sha256Hex } from "../src/keys";
 import { NOW, api, makeDeps, makeEnv, provision, stripeSignature, stubFetch } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const ORIGIN = "https://gheymatapp.com";
 const T = Math.floor(NOW / 1000);
+const NONCE = "N".repeat(43);
+const hexOf = (value: string) => bytesToHex(sha256(new TextEncoder().encode(value)));
+const OTHER_NONCE = "M".repeat(43);
+
+function subscriptionFetch(sub: { status?: string; price?: string; httpStatus?: number }) {
+  return stubFetch([
+    (url) => {
+      if (!url.startsWith("https://api.stripe.com/v1/subscriptions/")) return null;
+      if (sub.httpStatus) return new Response("{}", { status: sub.httpStatus });
+      return Response.json({ id: "sub_1", status: sub.status, items: { data: [{ price: { id: sub.price ?? "price_pro" } }] } });
+    },
+  ]);
+}
 
 const post = (path: string, body: string, headers: Record<string, string> = {}) =>
   new Request(`https://data.test${path}`, { method: "POST", body, headers });
@@ -42,65 +58,108 @@ describe("webhook", () => {
     const header = `t=${T},v1=${"0".repeat(64)},${good.split(",")[1]}`;
     expect((await handle(post("/v1/stripe/webhook", body, { "stripe-signature": header }), env, makeDeps())).status).toBe(200);
   });
-  it("disables the key on canceled, unpaid and past_due and ignores a replay", async () => {
-    for (const status of ["canceled", "unpaid", "past_due"]) {
+  it("sets the key status from the subscription fetched from Stripe", async () => {
+    const expected: Record<string, string> = { canceled: "revoked", incomplete_expired: "revoked", unpaid: "disabled", past_due: "disabled", incomplete: "disabled", paused: "disabled" };
+    for (const [status, stored] of Object.entries(expected)) {
       const env = makeEnv();
-      const { key } = await provision(env, "pro");
-      const res = await webhook(env, event(`evt_${status}`, "customer.subscription.updated", { id: "sub_1", status }));
+      const { key, hash } = await provision(env, "pro");
+      subscriptionFetch({ status });
+      const res = await webhook(env, event(`evt_${status}`, "customer.subscription.updated", { id: "sub_1", status: "active" }));
       expect(res.status).toBe(200);
+      expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe(stored);
       const denied = await handle(api("/v1/rates", key), env, makeDeps());
       expect([denied.status, await denied.json()]).toEqual([403, { error: "disabled_key" }]);
     }
+  });
+  it("ignores the status in the event body and the event order", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    const status = () => JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status;
+    subscriptionFetch({ status: "past_due" });
+    await webhook(env, event("evt_1", "customer.subscription.updated", { id: "sub_1", status: "active" }));
+    expect(status()).toBe("disabled");
+    subscriptionFetch({ status: "active" });
+    await webhook(env, event("evt_2", "customer.subscription.updated", { id: "sub_1", status: "past_due" }));
+    expect(status()).toBe("active");
+    await webhook(env, event("evt_3", "customer.subscription.updated", { id: "sub_1", status: "canceled" }));
+    expect(status()).toBe("active");
+  });
+  it("restores trialing and active, and keeps a canceled subscription permanently revoked with no expiry", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro", "disabled");
+    const status = () => JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status;
+    subscriptionFetch({ status: "trialing" });
+    await webhook(env, event("evt_t", "customer.subscription.updated", { id: "sub_1" }));
+    expect(status()).toBe("active");
+    subscriptionFetch({ status: "canceled" });
+    await webhook(env, event("evt_c", "customer.subscription.deleted", { id: "sub_1" }));
+    expect(status()).toBe("revoked");
+    subscriptionFetch({ status: "active" });
+    await webhook(env, event("evt_a", "customer.subscription.updated", { id: "sub_1" }));
+    expect(status()).toBe("revoked");
+    expect([...env.KEYS.data.keys()].filter((k) => k.startsWith("subts:"))).toEqual([]);
+    expect(env.KEYS.ttl.get("evt:evt_c")).toBeDefined();
+    expect(env.KEYS.ttl.get(`key:${hash}`)).toBeUndefined();
+  });
+  it("treats a subscription Stripe no longer knows as canceled", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    subscriptionFetch({ httpStatus: 404 });
+    expect((await webhook(env, event("evt_n", "customer.subscription.deleted", { id: "sub_1" }))).status).toBe(200);
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("revoked");
+  });
+  it("answers 500 and records nothing when Stripe cannot be reached, so the event is retried", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    subscriptionFetch({ httpStatus: 500 });
+    const e = event("evt_x", "customer.subscription.updated", { id: "sub_1" });
+    expect((await webhook(env, e)).status).toBe(500);
+    expect(env.KEYS.data.has("evt:evt_x")).toBe(false);
+    subscriptionFetch({ status: "past_due" });
+    expect((await webhook(env, e)).status).toBe(200);
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
+  });
+  it("reconciles the plan from the subscription price and keeps the plan for an unknown price", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "starter");
+    const plan = () => JSON.parse(env.KEYS.data.get(`key:${hash}`)!).plan;
+    subscriptionFetch({ status: "active", price: "price_pro" });
+    await webhook(env, event("evt_p1", "customer.subscription.updated", { id: "sub_1" }));
+    expect(plan()).toBe("pro");
+    subscriptionFetch({ status: "active", price: "price_starter" });
+    await webhook(env, event("evt_p2", "customer.subscription.updated", { id: "sub_1" }));
+    expect(plan()).toBe("starter");
+    subscriptionFetch({ status: "active", price: "price_hand_issued" });
+    await webhook(env, event("evt_p3", "customer.subscription.updated", { id: "sub_1" }));
+    expect(plan()).toBe("starter");
+  });
+  it("re-fetches on a payment failure and disables a key whose subscription is past due", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    subscriptionFetch({ status: "past_due" });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await webhook(env, event("evt_pf", "invoice.payment_failed", { id: "in_1", subscription: "sub_1" }));
+    log.mockRestore();
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
+  });
+  it("keeps a revoked key revoked when the subscription is active", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro", "revoked");
+    subscriptionFetch({ status: "active" });
+    await webhook(env, event("evt_rv", "customer.subscription.updated", { id: "sub_1" }));
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("revoked");
+  });
+  it("ignores subscriptions it has no key for", async () => {
+    const env = makeEnv();
+    subscriptionFetch({ status: "canceled" });
+    expect((await webhook(env, event("evt_z", "customer.subscription.deleted", { id: "sub_unknown" }))).status).toBe(200);
+  });
+  it("sends the Stripe secret only to the configured API base", async () => {
     const env = makeEnv();
     await provision(env, "pro");
-    const del = event("evt_del", "customer.subscription.deleted", { id: "sub_1" });
-    expect(((await (await webhook(env, del)).json()) as { result: string }).result).toBe("handled");
-    expect(((await (await webhook(env, del)).json()) as { result: string }).result).toBe("duplicate");
-  });
-  it("keeps a revoked key revoked and active subscriptions active", async () => {
-    const env = makeEnv();
-    const { hash } = await provision(env, "pro", "revoked");
-    await webhook(env, event("evt_a", "customer.subscription.updated", { id: "sub_1", status: "canceled" }));
-    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("revoked");
-    const env2 = makeEnv();
-    const p = await provision(env2, "pro");
-    await webhook(env2, event("evt_b", "customer.subscription.updated", { id: "sub_1", status: "active" }));
-    expect(JSON.parse(env2.KEYS.data.get(`key:${p.hash}`)!).status).toBe("active");
-  });
-  it("restores a key disabled for past_due when the subscription turns active again, ignoring older events", async () => {
-    const env = makeEnv();
-    const { hash } = await provision(env, "pro");
-    const at = (id: string, status: string, created: number) => ({ ...event(id, "customer.subscription.updated", { id: "sub_1", status }), created });
-    const status = () => JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status;
-    await webhook(env, at("evt_p1", "past_due", 100));
-    expect(status()).toBe("disabled");
-    await webhook(env, at("evt_p2", "active", 200));
-    expect(status()).toBe("active");
-    await webhook(env, at("evt_p3", "past_due", 150));
-    expect(status()).toBe("active");
-  });
-  it("keeps a deleted subscription disabled when a same-second active event arrives late", async () => {
-    const env = makeEnv();
-    const { hash } = await provision(env, "pro");
-    const at = (id: string, type: string, status: string, created: number) => ({ ...event(id, type, { id: "sub_1", status }), created });
-    await webhook(env, at("evt_d", "customer.subscription.deleted", "canceled", 500));
-    await webhook(env, at("evt_u", "customer.subscription.updated", "active", 500));
-    await webhook(env, at("evt_u2", "customer.subscription.updated", "active", 900));
-    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
-  });
-  it("does not restore on a same-second active event after past_due", async () => {
-    const env = makeEnv();
-    const { hash } = await provision(env, "pro");
-    const at = (id: string, status: string, created: number) => ({ ...event(id, "customer.subscription.updated", { id: "sub_1", status }), created });
-    await webhook(env, at("evt_a", "past_due", 100));
-    await webhook(env, at("evt_b", "active", 100));
-    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
-  });
-  it("keeps a revoked key revoked when the subscription is active again", async () => {
-    const env = makeEnv();
-    const { hash } = await provision(env, "pro", "revoked");
-    await webhook(env, { ...event("evt_r", "customer.subscription.updated", { id: "sub_1", status: "active" }), created: 10 });
-    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("revoked");
+    const calls = subscriptionFetch({ status: "active" });
+    await webhook(env, event("evt_h", "customer.subscription.updated", { id: "sub_1" }));
+    expect(calls[0].url).toBe("https://api.stripe.com/v1/subscriptions/sub_1");
   });
   it("rejects every event when the webhook secret is empty", async () => {
     const env = makeEnv({ STRIPE_WEBHOOK_SECRET: "" });
@@ -121,7 +180,7 @@ describe("webhook", () => {
 });
 
 describe("checkout", () => {
-  const body = { email: "a@b.co", tier: "pro", useCase: "dashboards" };
+  const body = { email: "a@b.co", tier: "pro", useCase: "dashboards", nonce: NONCE };
   const req = (b: unknown, headers: Record<string, string> = { origin: ORIGIN }) =>
     post("/v1/checkout", typeof b === "string" ? b : JSON.stringify(b), { "content-type": "application/json", ...headers });
   const stripe = () =>
@@ -138,6 +197,8 @@ describe("checkout", () => {
     expect(form.get("customer_email")).toBe("a@b.co");
     expect(form.get("success_url")).toBe("https://gheymatapp.com/api/success?session_id={CHECKOUT_SESSION_ID}");
     expect(form.get("metadata[tier]")).toBe("pro");
+    expect(form.get("metadata[claim_hash]")).toBe(await sha256Hex(NONCE));
+    expect(form.toString()).not.toContain(NONCE);
     expect((calls[0].init!.headers as Record<string, string>).authorization).toBe("Bearer sk_test_fake");
   });
   it("does not sell the business tier online", async () => {
@@ -162,6 +223,7 @@ describe("checkout", () => {
     const bad = [
       "{", "[]", { ...body, tier: "gold" }, { ...body, email: "nope" }, { ...body, email: "a".repeat(250) + "@b.co" },
       { ...body, useCase: "x".repeat(501) }, { ...body, useCase: 5 },
+      { ...body, nonce: undefined }, { ...body, nonce: "short" }, { ...body, nonce: "!".repeat(43) }, { ...body, nonce: 5 },
     ];
     for (const b of bad) expect((await handle(req(b), makeEnv(), makeDeps())).status).toBe(400);
   });
@@ -180,6 +242,28 @@ describe("checkout", () => {
     expect(statuses.at(-1)).toBe(429);
     expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
   });
+  it("limits requests per IPv6 /64, not per address", async () => {
+    stripe();
+    const env = makeEnv();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const ip = `2001:db8:1:2:${i.toString(16)}:aaaa::${i + 1}`;
+      statuses.push((await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": ip }), env, makeDeps())).status);
+    }
+    expect(statuses.at(-1)).toBe(429);
+    const other = await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": "2001:db8:1:3::1" }), env, makeDeps());
+    expect(other.status).toBe(200);
+  });
+  it("applies one global per-minute cap across all IPs", async () => {
+    stripe();
+    const env = makeEnv();
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++) {
+      statuses.push((await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": `10.0.${Math.floor(i / 200)}.${i}` }), env, makeDeps())).status);
+    }
+    expect(statuses.slice(0, 60).every((x) => x === 200)).toBe(true);
+    expect(statuses[60]).toBe(429);
+  });
   it("503 when the price is not configured or Stripe fails", async () => {
     stripe();
     expect((await handle(req(body), makeEnv({ PRICE_PRO: "" }), makeDeps())).status).toBe(503);
@@ -190,19 +274,27 @@ describe("checkout", () => {
 
 describe("claim", () => {
   const SESSION = "cs_test_abc12345";
-  const paid = (over: Record<string, unknown> = {}, sub: Record<string, unknown> = {}) => ({
+  const paid = (over: Record<string, unknown> = {}, sub: Record<string, unknown> = {}, claimHash = hashOf(NONCE)) => ({
     status: "complete",
     payment_status: "paid",
     customer: "cus_1",
-    metadata: { tier: "business" },
+    metadata: { tier: "business", claim_hash: claimHash },
     subscription: { id: "sub_77", status: "active", ...sub },
     ...over,
   });
-  const claimReq = (headers: Record<string, string> = { origin: ORIGIN }, id = SESSION) =>
-    new Request(`https://data.test/v1/checkout/claim?session_id=${id}`, { headers });
-  const stripeSession = (session: unknown, delay = 0) => {
+  function hashOf(value: string): string {
+    return hexOf(value);
+  }
+  const claimReq = (payload: unknown = { session_id: SESSION, nonce: NONCE }, headers: Record<string, string> = { origin: ORIGIN }) =>
+    new Request("https://data.test/v1/checkout/claim", {
+      method: "POST",
+      body: typeof payload === "string" ? payload : JSON.stringify(payload),
+      headers: { "content-type": "application/json", ...headers },
+    });
+  const stripeSession = (session: unknown, delay = 0, subscription: { status?: string } = { status: "active" }) => {
     const calls = stubFetch([
       async (url) => {
+        if (url.startsWith("https://api.stripe.com/v1/subscriptions/")) return Response.json({ id: "sub_77", ...subscription });
         if (!url.startsWith("https://api.stripe.com/v1/checkout/sessions/")) return null;
         if (delay) await new Promise((r) => setTimeout(r, delay));
         return Response.json(session);
@@ -225,21 +317,92 @@ describe("claim", () => {
     expect(data.status).toBe(503);
     expect(data.headers.get("x-ratelimit-limit")).toBe("100000");
   });
-  it("two parallel claims give one key and one 410", async () => {
+  it("answers a retry with the same nonce with the same key and issues one key record", async () => {
+    stripeSession(paid());
+    const env = makeEnv();
+    const first = (await (await handle(claimReq(), env, makeDeps())).json()) as { key: string };
+    const second = await handle(claimReq(), env, makeDeps());
+    expect([second.status, ((await second.json()) as { key: string }).key]).toEqual([200, first.key]);
+    expect([...env.KEYS.data.keys()].filter((k) => k.startsWith("key:")).length).toBe(1);
+  });
+  it("refuses a wrong nonce with 403 forbidden, before and after the key is issued", async () => {
+    stripeSession(paid());
+    const env = makeEnv();
+    const before = await handle(claimReq({ session_id: SESSION, nonce: OTHER_NONCE }), env, makeDeps());
+    expect([before.status, await before.json()]).toEqual([403, { error: "forbidden" }]);
+    expect((await handle(claimReq(), env, makeDeps())).status).toBe(200);
+    const after = await handle(claimReq({ session_id: SESSION, nonce: OTHER_NONCE }), env, makeDeps());
+    expect([after.status, await after.json()]).toEqual([403, { error: "forbidden" }]);
+  });
+  it("refuses a session created without a matching claim hash", async () => {
+    stripeSession(paid({ metadata: { tier: "pro" } }));
+    const res = await handle(claimReq(), makeEnv(), makeDeps());
+    expect([res.status, await res.json()]).toEqual([403, { error: "forbidden" }]);
+  });
+  it("validates the body: session id, nonce and method", async () => {
+    stripeSession(paid());
+    const env = makeEnv();
+    for (const payload of ["{", "[]", {}, { session_id: "bad id", nonce: NONCE }, { session_id: SESSION }, { session_id: SESSION, nonce: "short" }, { session_id: SESSION, nonce: 5 }]) {
+      expect((await handle(claimReq(payload), env, makeDeps())).status).toBe(400);
+    }
+    const get = await handle(new Request(`https://data.test/v1/checkout/claim?session_id=${SESSION}`, { headers: { origin: ORIGIN } }), env, makeDeps());
+    expect([get.status, await get.json()]).toEqual([405, { error: "method_not_allowed" }]);
+    expect((await handle(claimReq("x".repeat(3000)), env, makeDeps())).status).toBe(413);
+  });
+  it("two parallel claims with the same nonce get the same key", async () => {
     const calls = stripeSession(paid(), 10);
     const env = makeEnv();
     const results = await Promise.all([handle(claimReq(), env, makeDeps()), handle(claimReq(), env, makeDeps())]);
-    expect(results.map((r) => r.status).sort()).toEqual([200, 410]);
-    const loser = results.find((r) => r.status === 410)!;
-    expect(await loser.json()).toEqual({ error: "already_claimed" });
+    const keys = await Promise.all(results.map(async (r) => ((await r.json()) as { key: string }).key));
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(keys[0]).toBe(keys[1]);
     expect([...env.KEYS.data.keys()].filter((k) => k.startsWith("key:")).length).toBe(1);
-    expect(calls.length).toBe(1);
+    expect(calls.filter((c) => c.url.includes("/checkout/sessions/")).length).toBe(1);
   });
-  it("a second claim after success is 410", async () => {
+  it("forgets the pending key after 24 hours and then answers 410", async () => {
     stripeSession(paid());
     const env = makeEnv();
+    const before = Date.now();
     expect((await handle(claimReq(), env, makeDeps())).status).toBe(200);
-    expect((await handle(claimReq(), env, makeDeps())).status).toBe(410);
+    const ns = env.CLAIM as unknown as { alarms: Map<string, number>; objs: Map<string, { alarm(): Promise<void> }>; stores: Map<string, Map<string, unknown>> };
+    const [id, at] = [...ns.alarms.entries()][0];
+    expect(at - before).toBeGreaterThanOrEqual(24 * 3600 * 1000 - 1000);
+    expect(at - before).toBeLessThanOrEqual(24 * 3600 * 1000 + 5000);
+    await ns.objs.get(id)!.alarm();
+    expect([...ns.stores.get(id)!.keys()]).not.toContain("pending");
+    const res = await handle(claimReq(), env, makeDeps());
+    expect([res.status, await res.json()]).toEqual([410, { error: "already_claimed" }]);
+  });
+  it("stores the key disabled when the subscription is canceled between payment and claim", async () => {
+    stripeSession(paid(), 0, { status: "canceled" });
+    const env = makeEnv();
+    const res = await handle(claimReq(), env, makeDeps());
+    const { key } = (await res.json()) as { key: string };
+    expect(res.status).toBe(200);
+    const denied = await handle(api("/v1/rates", key), env, makeDeps());
+    expect([denied.status, await denied.json()]).toEqual([403, { error: "disabled_key" }]);
+  });
+  it("answers 503 when the subscription cannot be re-checked and re-checks on the retry", async () => {
+    stubFetch([
+      (url) => (url.startsWith("https://api.stripe.com/v1/subscriptions/") ? new Response("{}", { status: 500 }) : null),
+      (url) => (url.startsWith("https://api.stripe.com/v1/checkout/sessions/") ? Response.json(paid()) : null),
+    ]);
+    const env = makeEnv();
+    expect((await handle(claimReq(), env, makeDeps())).status).toBe(503);
+    stripeSession(paid(), 0, { status: "canceled" });
+    const retry = await handle(claimReq(), env, makeDeps());
+    const { key } = (await retry.json()) as { key: string };
+    expect(retry.status).toBe(200);
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(403);
+  });
+  it("revokes the key a subscription had before, so only the new key works", async () => {
+    const env = makeEnv();
+    const old = await provision(env, "pro");
+    stripeSession(paid({}, { id: "sub_1" }));
+    const res = await handle(claimReq(), env, makeDeps());
+    expect(res.status).toBe(200);
+    expect(JSON.parse(env.KEYS.data.get(`key:${old.hash}`)!).status).toBe("revoked");
+    expect(env.KEYS.data.get("sub:sub_1")).not.toBe(old.hash);
   });
   it("refuses before payment and does not burn the session", async () => {
     stripeSession(paid({ payment_status: "unpaid" }));
@@ -255,7 +418,7 @@ describe("claim", () => {
     stripeSession(paid({}, { status: "canceled" }));
     const res = await handle(claimReq(), makeEnv(), makeDeps());
     expect([res.status, await res.json()]).toEqual([409, { error: "not_active" }]);
-    stripeSession(paid({ metadata: { tier: "gold" } }));
+    stripeSession(paid({ metadata: { tier: "gold", claim_hash: hashOf(NONCE) } }));
     expect((await handle(claimReq(), makeEnv(), makeDeps())).status).toBe(503);
   });
   it("maps Stripe 404 and failures", async () => {
@@ -264,17 +427,24 @@ describe("claim", () => {
     stubFetch([() => new Response("{}", { status: 500 })]);
     expect((await handle(claimReq(), makeEnv(), makeDeps())).status).toBe(503);
   });
-  it("checks the origin and the session id", async () => {
+  it("checks the origin", async () => {
     stripeSession(paid());
     const env = makeEnv();
-    expect((await handle(claimReq({}), env, makeDeps())).status).toBe(403);
-    expect((await handle(claimReq({ origin: "https://evil.example" }), env, makeDeps())).status).toBe(403);
-    expect((await handle(claimReq({ origin: ORIGIN }, "bad id"), env, makeDeps())).status).toBe(400);
+    expect((await handle(claimReq(undefined, {}), env, makeDeps())).status).toBe(403);
+    expect((await handle(claimReq(undefined, { origin: "https://evil.example" }), env, makeDeps())).status).toBe(403);
+  });
+  it("has its own per-IP bucket of 60 per 10 minutes, apart from checkout", async () => {
+    stripeSession(paid({ payment_status: "unpaid" }));
+    const env = makeEnv();
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++) statuses.push((await handle(claimReq(undefined, { origin: ORIGIN, "cf-connecting-ip": "5.6.7.8" }), env, makeDeps())).status);
+    expect(statuses.slice(0, 60).every((x) => x === 402)).toBe(true);
+    expect(statuses[60]).toBe(429);
   });
 });
 
 describe("error contract for the checkout page", () => {
-  const body = JSON.stringify({ email: "a@b.co", tier: "pro" });
+  const body = JSON.stringify({ email: "a@b.co", tier: "pro", nonce: NONCE });
   const SESSION = "cs_test_abc12345";
   const checkout = (init: { method?: string; body?: string; headers?: Record<string, string> } = {}) =>
     new Request("https://data.test/v1/checkout", {
@@ -282,8 +452,8 @@ describe("error contract for the checkout page", () => {
       body: init.method === "GET" ? undefined : (init.body ?? body),
       headers: { origin: ORIGIN, ...init.headers },
     });
-  const claim = (headers: Record<string, string> = { origin: ORIGIN }, id = SESSION) =>
-    new Request(`https://data.test/v1/checkout/claim?session_id=${id}`, { headers });
+  const claim = (headers: Record<string, string> = { origin: ORIGIN }, id = SESSION, nonce = NONCE) =>
+    new Request("https://data.test/v1/checkout/claim", { method: "POST", body: JSON.stringify({ session_id: id, nonce }), headers });
   const session = (over: Record<string, unknown> = {}, sub: Record<string, unknown> = {}) => () =>
     stubFetch([
       () =>
@@ -291,7 +461,7 @@ describe("error contract for the checkout page", () => {
           status: "complete",
           payment_status: "paid",
           customer: "cus_1",
-          metadata: { tier: "pro" },
+          metadata: { tier: "pro", claim_hash: hexOf(NONCE) },
           subscription: { id: "sub_1", status: "active", ...sub },
           ...over,
         }),
@@ -300,7 +470,7 @@ describe("error contract for the checkout page", () => {
 
   const table: { route: string; status: number; error: string; run: () => Promise<Response> }[] = [
     { route: "checkout", status: 400, error: "bad_request", run: () => handle(checkout({ body: "{" }), makeEnv(), makeDeps()) },
-    { route: "checkout", status: 400, error: "bad_request", run: () => handle(checkout({ body: JSON.stringify({ email: "nope", tier: "pro" }) }), makeEnv(), makeDeps()) },
+    { route: "checkout", status: 400, error: "bad_request", run: () => handle(checkout({ body: JSON.stringify({ email: "nope", tier: "pro", nonce: NONCE }) }), makeEnv(), makeDeps()) },
     { route: "checkout", status: 403, error: "forbidden_origin", run: () => handle(checkout({ headers: { origin: "https://evil.example" } }), makeEnv(), makeDeps()) },
     { route: "checkout", status: 405, error: "method_not_allowed", run: () => handle(checkout({ method: "GET" }), makeEnv(), makeDeps()) },
     { route: "checkout", status: 413, error: "payload_too_large", run: () => handle(checkout({ body: "x".repeat(5000) }), makeEnv(), makeDeps()) },
@@ -320,7 +490,8 @@ describe("error contract for the checkout page", () => {
     { route: "claim", status: 402, error: "payment_required", run: async () => (session({ payment_status: "unpaid" })(), handle(claim(), makeEnv(), makeDeps())) },
     { route: "claim", status: 403, error: "forbidden_origin", run: () => handle(claim({}), makeEnv(), makeDeps()) },
     { route: "claim", status: 404, error: "unknown_session", run: async () => (stubFetch([() => new Response("{}", { status: 404 })]), handle(claim(), makeEnv(), makeDeps())) },
-    { route: "claim", status: 405, error: "method_not_allowed", run: () => handle(new Request("https://data.test/v1/checkout/claim", { method: "POST", headers: { origin: ORIGIN } }), makeEnv(), makeDeps()) },
+    { route: "claim", status: 405, error: "method_not_allowed", run: () => handle(new Request("https://data.test/v1/checkout/claim", { method: "GET", headers: { origin: ORIGIN } }), makeEnv(), makeDeps()) },
+    { route: "claim", status: 403, error: "forbidden", run: async () => (session()(), handle(claim({ origin: ORIGIN }, SESSION, OTHER_NONCE), makeEnv(), makeDeps())) },
     { route: "claim", status: 409, error: "not_active", run: async () => (session({}, { status: "canceled" })(), handle(claim(), makeEnv(), makeDeps())) },
     {
       route: "claim",
@@ -330,6 +501,8 @@ describe("error contract for the checkout page", () => {
         const env = makeEnv();
         session()();
         await handle(claim(), env, makeDeps());
+        const ns = env.CLAIM as unknown as { objs: Map<string, { alarm(): Promise<void> }> };
+        for (const o of ns.objs.values()) await o.alarm();
         return handle(claim(), env, makeDeps());
       },
     },
@@ -340,7 +513,7 @@ describe("error contract for the checkout page", () => {
       run: async () => {
         const env = makeEnv();
         let last = new Response();
-        for (let i = 0; i < 11; i++) last = await handle(claim(), env, makeDeps());
+        for (let i = 0; i < 61; i++) last = await handle(claim(), env, makeDeps());
         return last;
       },
     },
@@ -357,6 +530,7 @@ describe("error contract for the checkout page", () => {
       "already_claimed",
       "bad_request",
       "data_unavailable",
+      "forbidden",
       "forbidden_origin",
       "method_not_allowed",
       "not_active",
@@ -373,7 +547,7 @@ describe("stripe api base", () => {
     handle(
       new Request("https://data.test/v1/checkout", {
         method: "POST",
-        body: JSON.stringify({ email: "a@b.co", tier: "starter" }),
+        body: JSON.stringify({ email: "a@b.co", tier: "starter", nonce: NONCE }),
         headers: { origin: ORIGIN },
       }),
       env,

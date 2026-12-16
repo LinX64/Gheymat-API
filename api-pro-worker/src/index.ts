@@ -3,7 +3,8 @@ import { callDaily, DailyCounter } from "./daily";
 import type { Deps, Env } from "./env";
 import { FeedNotFound, FeedUnavailable, isStale, loadFeed } from "./feed";
 import { fail, json, readCapped } from "./http";
-import { limitFor, lookupKey, nextUtcMidnight, utcDay } from "./keys";
+import { ipBucket } from "./ip";
+import { limitFor, lookupKey, nextUtcMidnight, sha256Hex, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
 import { createCheckoutSession, verifyWebhook } from "./stripe";
@@ -15,11 +16,17 @@ const MAX_CHECKOUT_BODY = 4096;
 const MAX_WEBHOOK_BODY = 512 * 1024;
 const MAX_EMAIL = 254;
 const MAX_USE_CASE = 500;
-const IP_LIMIT = 10;
+const MAX_CLAIM_BODY = 1024;
 const IP_WINDOW_MS = 10 * 60 * 1000;
+const CHECKOUT_IP_LIMIT = 10;
+const CLAIM_IP_LIMIT = 60;
+const CHECKOUT_GLOBAL_LIMIT = 60;
+const MINUTE_MS = 60 * 1000;
+const FAILURE_LIMIT = 60;
 const DEFAULT_DAYS = 30;
 const MAX_DAYS = 365;
 const CODE = /^[a-z0-9_-]{1,32}$/;
+const NONCE = /^[A-Za-z0-9_-]{43}$/;
 const SESSION_ID = /^cs_[A-Za-z0-9_]{8,200}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -39,9 +46,12 @@ function corsHeaders(origin: string): Record<string, string> {
   };
 }
 
-async function ipAllowed(request: Request, env: Env, scope: string): Promise<boolean> {
-  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-  const hit = await callLimiter(env.LIMITER, `${scope}:${ip}`, "hit", IP_LIMIT, IP_WINDOW_MS);
+function clientBucket(request: Request): string {
+  return ipBucket(request.headers.get("cf-connecting-ip") ?? "unknown");
+}
+
+async function ipAllowed(request: Request, env: Env, scope: string, limit: number): Promise<boolean> {
+  const hit = await callLimiter(env.LIMITER, `${scope}:${clientBucket(request)}`, "hit", limit, IP_WINDOW_MS);
   return hit.ok;
 }
 
@@ -51,7 +61,9 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
   const cors = corsHeaders(origin);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "POST") return fail(405, "method_not_allowed", cors);
-  if (!(await ipAllowed(request, env, "checkout"))) return fail(429, "too_many_requests", cors);
+  if (!(await ipAllowed(request, env, "checkout", CHECKOUT_IP_LIMIT))) return fail(429, "too_many_requests", cors);
+  const globalHit = await callLimiter(env.LIMITER, "checkout:global", "hit", CHECKOUT_GLOBAL_LIMIT, MINUTE_MS);
+  if (!globalHit.ok) return fail(429, "too_many_requests", cors);
   const raw = await readCapped(request, MAX_CHECKOUT_BODY);
   if (raw === null) return fail(413, "payload_too_large", cors);
   let body: unknown;
@@ -61,16 +73,17 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
     return fail(400, "bad_request", cors);
   }
   if (typeof body !== "object" || body === null) return fail(400, "bad_request", cors);
-  const { email, tier, useCase } = body as Record<string, unknown>;
+  const { email, tier, useCase, nonce } = body as Record<string, unknown>;
   if (typeof email !== "string" || email.length > MAX_EMAIL || !EMAIL.test(email)) return fail(400, "bad_request", cors);
   if (tier !== "starter" && tier !== "pro") return fail(400, "bad_request", cors);
   if (useCase !== undefined && (typeof useCase !== "string" || useCase.length > MAX_USE_CASE)) {
     return fail(400, "bad_request", cors);
   }
+  if (typeof nonce !== "string" || !NONCE.test(nonce)) return fail(400, "bad_request", cors);
   const price = tier === "starter" ? env.PRICE_STARTER : env.PRICE_PRO;
   if (!price) return fail(503, "data_unavailable", cors);
   try {
-    const url = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined }, price);
+    const url = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined, claimHash: await sha256Hex(nonce) }, price);
     return json(200, { url }, cors);
   } catch (error) {
     const detail = (error as { code?: unknown }).code;
@@ -84,11 +97,21 @@ async function handleClaim(request: Request, env: Env): Promise<Response> {
   if (!origin) return fail(403, "forbidden_origin");
   const cors = corsHeaders(origin);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  if (request.method !== "GET") return fail(405, "method_not_allowed", cors);
-  const sessionId = new URL(request.url).searchParams.get("session_id") ?? "";
-  if (!SESSION_ID.test(sessionId)) return fail(400, "bad_request", cors);
-  if (!(await ipAllowed(request, env, "claim"))) return fail(429, "too_many_requests", cors);
-  const res = await callClaim(env.CLAIM, sessionId);
+  if (request.method !== "POST") return fail(405, "method_not_allowed", cors);
+  if (!(await ipAllowed(request, env, "claim", CLAIM_IP_LIMIT))) return fail(429, "too_many_requests", cors);
+  const raw = await readCapped(request, MAX_CLAIM_BODY);
+  if (raw === null) return fail(413, "payload_too_large", cors);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return fail(400, "bad_request", cors);
+  }
+  if (typeof body !== "object" || body === null) return fail(400, "bad_request", cors);
+  const { session_id: sessionId, nonce } = body as Record<string, unknown>;
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return fail(400, "bad_request", cors);
+  if (typeof nonce !== "string" || !NONCE.test(nonce)) return fail(400, "bad_request", cors);
+  const res = await callClaim(env.CLAIM, sessionId, nonce);
   return json(res.status, await res.json(), cors);
 }
 
@@ -127,44 +150,62 @@ async function handleData(request: Request, env: Env, deps: Deps, segments: stri
   if (!known) return fail(404, "not_found");
   if (code !== undefined && !CODE.test(code)) return fail(404, "unknown_code");
 
+  const failures = `authfail:${clientBucket(request)}`;
+  const blocked = await callLimiter(env.LIMITER, failures, "peek", FAILURE_LIMIT, MINUTE_MS);
+  if (!blocked.ok) return fail(429, "too_many_requests");
   const auth = await lookupKey(request, env);
-  if (!auth.ok) return fail(auth.status, auth.error);
+  if (!auth.ok) {
+    await callLimiter(env.LIMITER, failures, "hit", FAILURE_LIMIT, MINUTE_MS);
+    return fail(auth.status, auth.error);
+  }
   const now = deps.now();
   const limit = limitFor(env, auth.record.plan);
   const reset = String(nextUtcMidnight(now));
-  const counter = await callDaily(env.DAILY, auth.hash, utcDay(now), limit);
-  const quota = {
-    "x-ratelimit-limit": String(limit),
-    "x-ratelimit-remaining": String(counter.remaining),
-    "x-ratelimit-reset": reset,
-  };
-  if (!counter.ok) {
-    return fail(429, "daily_limit", { ...quota, "retry-after": String(Math.max(1, Number(reset) - Math.floor(now / 1000))) });
-  }
+  const quota = { "x-ratelimit-limit": String(limit), "x-ratelimit-reset": reset };
 
+  let served: { body: unknown } | { error: string; status: number };
   try {
-    const latest = await loadFeed(env, "v1/latest", deps.cache, now);
-    const updatedAt = isoFromIssued(latest.issued);
-    const stale = isStale(latest.issued, now);
-    const rates = shapeRates(latest.doc, updatedAt);
-    if (rates === null) return fail(503, "data_unavailable", quota);
-    if (resource === "rates" && code === undefined) return json(200, { updatedAt, stale, rates }, quota);
-    const rate = rates.find((r) => r.code === code);
-    if (!rate) return fail(404, "unknown_code", quota);
-    if (resource === "rates") return json(200, { updatedAt, stale, rate }, quota);
-    const logical = resource === "history" ? `v1/history/${code}` : `v1/ai/forecast/${code}`;
-    const feed = await loadFeed(env, logical, deps.cache, now);
-    const shaped =
-      resource === "history"
-        ? shapeHistory(code, feed.doc, parseDays(new URL(request.url).searchParams.get("days")))
-        : shapeForecast(code, feed.doc);
-    if (shaped === null) return fail(503, "data_unavailable", quota);
-    return json(200, { ...shaped, updatedAt: isoFromIssued(feed.issued), stale: isStale(feed.issued, now) }, quota);
+    served = await serve(env, deps, resource, code, new URL(request.url).searchParams.get("days"));
   } catch (error) {
     if (error instanceof FeedNotFound) return fail(404, "unknown_code", quota);
     if (error instanceof FeedUnavailable) return fail(503, "data_unavailable", quota);
     throw error;
   }
+  if ("error" in served) return fail(served.status, served.error, quota);
+
+  const counter = await callDaily(env.DAILY, auth.hash, utcDay(now), limit);
+  if (!counter.ok) {
+    return fail(429, "daily_limit", {
+      ...quota,
+      "x-ratelimit-remaining": String(counter.remaining),
+      "retry-after": String(Math.max(1, Number(reset) - Math.floor(now / 1000))),
+    });
+  }
+  return json(200, served.body, { ...quota, "x-ratelimit-remaining": String(counter.remaining) });
+}
+
+async function serve(
+  env: Env,
+  deps: Deps,
+  resource: string,
+  code: string | undefined,
+  days: string | null,
+): Promise<{ body: unknown } | { error: string; status: number }> {
+  const now = deps.now();
+  const latest = await loadFeed(env, "v1/latest", deps.cache, now);
+  const updatedAt = isoFromIssued(latest.issued);
+  const stale = isStale(latest.issued, now);
+  const rates = shapeRates(latest.doc, updatedAt);
+  if (rates === null) return { status: 503, error: "data_unavailable" };
+  if (resource === "rates" && code === undefined) return { body: { updatedAt, stale, rates } };
+  const rate = rates.find((r) => r.code === code);
+  if (!rate) return { status: 404, error: "unknown_code" };
+  if (resource === "rates") return { body: { updatedAt, stale, rate } };
+  const logical = resource === "history" ? `v1/history/${code}` : `v1/ai/forecast/${code}`;
+  const feed = await loadFeed(env, logical, deps.cache, now);
+  const shaped = resource === "history" ? shapeHistory(code as string, feed.doc, parseDays(days)) : shapeForecast(code as string, feed.doc);
+  if (shaped === null) return { status: 503, error: "data_unavailable" };
+  return { body: { ...shaped, updatedAt: isoFromIssued(feed.issued), stale: isStale(feed.issued, now) } };
 }
 
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {

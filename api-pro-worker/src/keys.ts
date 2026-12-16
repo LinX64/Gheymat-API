@@ -17,7 +17,9 @@ export interface KeyRecord {
 
 const DEFAULT_LIMITS: Record<Tier, number> = { starter: 1000, pro: 10000, business: 100000 };
 const KEY_PREFIX = "gdk_";
-const MAX_KEY_LENGTH = 64;
+const KEY_FORMAT = /^gdk_[A-Za-z0-9_-]{43}$/;
+const ACTIVE_STATUSES = ["active", "trialing"];
+const TERMINAL_STATUSES = ["canceled", "incomplete_expired"];
 
 export function isTier(value: unknown): value is Tier {
   return typeof value === "string" && (TIERS as readonly string[]).includes(value);
@@ -60,7 +62,7 @@ export type KeyLookup =
 export async function lookupKey(request: Request, env: Env): Promise<KeyLookup> {
   const presented = bearer(request);
   if (presented === null) return { ok: false, status: 401, error: "missing_key" };
-  if (!presented.startsWith(KEY_PREFIX) || presented.length > MAX_KEY_LENGTH) {
+  if (!KEY_FORMAT.test(presented)) {
     return { ok: false, status: 401, error: "invalid_key" };
   }
   const hash = await sha256Hex(presented);
@@ -70,11 +72,26 @@ export async function lookupKey(request: Request, env: Env): Promise<KeyLookup> 
   return { ok: true, hash, record };
 }
 
-export async function setKeyStatusBySubscription(env: Env, subscription: string, from: KeyStatus[], to: KeyStatus) {
+export function keyStatusFor(stripeStatus: string): KeyStatus {
+  if (TERMINAL_STATUSES.includes(stripeStatus)) return "revoked";
+  return ACTIVE_STATUSES.includes(stripeStatus) ? "active" : "disabled";
+}
+
+export function nextStatus(current: KeyStatus, wanted: KeyStatus): KeyStatus {
+  return current === "revoked" ? "revoked" : wanted;
+}
+
+export async function getRecord(env: Env, hash: string): Promise<KeyRecord | null> {
+  return env.KEYS.get<KeyRecord>(`key:${hash}`, { type: "json" });
+}
+
+export async function putRecord(env: Env, hash: string, record: KeyRecord): Promise<void> {
+  await env.KEYS.put(`key:${hash}`, JSON.stringify(record));
+}
+
+export async function recordBySubscription(env: Env, subscription: string) {
   const hash = await env.KEYS.get(`sub:${subscription}`);
-  if (hash === null) return false;
-  const record = await env.KEYS.get<KeyRecord>(`key:${hash}`, { type: "json" });
-  if (!record || !from.includes(record.status)) return false;
-  await env.KEYS.put(`key:${hash}`, JSON.stringify({ ...record, status: to }));
-  return true;
+  if (hash === null) return null;
+  const record = await getRecord(env, hash);
+  return record ? { hash, record } : null;
 }
