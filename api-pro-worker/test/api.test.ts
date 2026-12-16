@@ -1,0 +1,186 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { handle } from "../src/index";
+import { FORECAST, HISTORY, ISSUED, LATEST, NOW, api, feedFetch, makeDeps, makeEnv, provision, seal, stubFetch } from "./helpers";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const FORBIDDEN = ["source", "sourceModified", "signals", "reason", "url", "title", "headline", "track", "method", "error", "flag", "fetchedAt"];
+
+function keysOf(value: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) value.forEach((v) => keysOf(v, out));
+  else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      out.add(k);
+      keysOf(v, out);
+    }
+  }
+  return out;
+}
+
+const feed = () =>
+  feedFetch({
+    "v1/latest": { doc: LATEST },
+    "v1/history/usd": { doc: HISTORY },
+    "v1/ai/forecast/usd": { doc: FORECAST },
+  });
+
+async function setup(plan = "pro", status = "active") {
+  const env = makeEnv();
+  const deps = makeDeps();
+  const calls = stubFetch([feed()]);
+  const { key, hash } = await provision(env, plan, status);
+  return { env, deps, calls, key, hash };
+}
+
+describe("authentication", () => {
+  it("401 missing_key", async () => {
+    const { env, deps } = await setup();
+    const res = await handle(api("/v1/rates"), env, deps);
+    expect([res.status, await res.json()]).toEqual([401, { error: "missing_key" }]);
+  });
+  it("401 invalid_key for unknown and malformed keys", async () => {
+    const { env, deps } = await setup();
+    for (const k of ["gdk_unknown", "nope", "gdk_" + "a".repeat(80)]) {
+      const res = await handle(api("/v1/rates", k), env, deps);
+      expect([res.status, await res.json()]).toEqual([401, { error: "invalid_key" }]);
+    }
+  });
+  it("403 disabled_key for revoked and disabled keys", async () => {
+    for (const status of ["revoked", "disabled"]) {
+      const { env, deps, key } = await setup("pro", status);
+      const res = await handle(api("/v1/rates", key), env, deps);
+      expect([res.status, await res.json()]).toEqual([403, { error: "disabled_key" }]);
+    }
+  });
+  it("stores only the hash of the key", async () => {
+    const { env, key } = await setup();
+    expect([...env.KEYS.data.keys()].some((k) => k.includes(key))).toBe(false);
+    expect([...env.KEYS.data.values()].some((v) => v.includes(key))).toBe(false);
+  });
+});
+
+describe("data endpoints", () => {
+  it("rates list is allowlisted", async () => {
+    const { env, deps, key } = await setup();
+    const res = await handle(api("/v1/rates", key), env, deps);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    const body = (await res.json()) as { updatedAt: string; stale: boolean; rates: Record<string, unknown>[] };
+    expect(body.updatedAt).toBe(new Date(ISSUED * 1000).toISOString().replace(".000Z", "Z"));
+    expect(body.stale).toBe(false);
+    expect(Object.keys(body.rates[0])).toEqual([
+      "code", "kind", "unit", "quote", "buy", "sell", "price", "usdPrice", "tomanPrice", "computed", "en", "fa", "updatedAt",
+    ]);
+    expect(body.rates[1].computed).toBe(true);
+    for (const f of FORBIDDEN) expect(keysOf(body).has(f)).toBe(false);
+    expect(JSON.stringify(body)).not.toContain("hidden-source");
+  });
+  it("single rate and unknown code", async () => {
+    const { env, deps, key } = await setup();
+    const ok = await handle(api("/v1/rates/btc", key), env, deps);
+    expect(((await ok.json()) as { rate: { code: string } }).rate.code).toBe("btc");
+    const missing = await handle(api("/v1/rates/zzz", key), env, deps);
+    expect([missing.status, await missing.json()]).toEqual([404, { error: "unknown_code" }]);
+    const bad = await handle(api("/v1/rates/..%2Fx", key), env, deps);
+    expect(bad.status).toBe(404);
+  });
+  it("history is allowlisted and honours days", async () => {
+    const { env, deps, key } = await setup();
+    const res = await handle(api("/v1/history/usd?days=2", key), env, deps);
+    const body = (await res.json()) as { code: string; days: number; points: Record<string, unknown>[] };
+    expect(body.days).toBe(2);
+    expect(body.points).toEqual([{ date: "2026-10-14", price: 2 }, { date: "2026-10-15", price: 3 }]);
+    const all = (await (await handle(api("/v1/history/usd?days=zzz", key), env, deps)).json()) as { points: Record<string, unknown>[] };
+    expect(all.points[0]).toEqual({ date: "2026-10-13", price: 1, buy: 1, sell: 2 });
+    for (const f of FORBIDDEN) expect(keysOf(body).has(f)).toBe(false);
+  });
+  it("forecast is allowlisted", async () => {
+    const { env, deps, key } = await setup();
+    const body = await (await handle(api("/v1/forecast/usd", key), env, deps)).json();
+    expect(Object.keys(body as object)).toEqual([
+      "code", "generatedAt", "basis", "horizonDays", "target", "likely", "low", "high", "coverage", "updatedAt", "stale",
+    ]);
+    for (const f of FORBIDDEN) expect(keysOf(body).has(f)).toBe(false);
+  });
+  it("code missing from the feed is unknown_code, document missing is too", async () => {
+    const { env, deps, key } = await setup();
+    const res = await handle(api("/v1/forecast/btc", key), env, deps);
+    expect([res.status, await res.json()]).toEqual([404, { error: "unknown_code" }]);
+  });
+  it("unknown routes and methods", async () => {
+    const { env, deps, key } = await setup();
+    for (const [path, method] of [["/v1/brief", "GET"], ["/v1/news", "GET"], ["/v1/rates", "POST"], ["/other", "GET"]]) {
+      const res = await handle(api(path, key, { method }), env, deps);
+      expect(res.status).toBe(404);
+    }
+  });
+  it("marks old documents stale instead of rejecting them", async () => {
+    const env = makeEnv();
+    const deps = makeDeps(NOW + 3 * 3600 * 1000);
+    stubFetch([feed()]);
+    const { key } = await provision(env, "pro");
+    const body = (await (await handle(api("/v1/rates", key), env, deps)).json()) as { stale: boolean };
+    expect(body.stale).toBe(true);
+  });
+  it("503 when the feed fails verification or is unreachable", async () => {
+    const env = makeEnv();
+    const deps = makeDeps();
+    const { key } = await provision(env, "pro");
+    stubFetch([feedFetch({ "v1/latest": { doc: LATEST, envelope: { ...seal("v1/latest", LATEST), kid: 5 } } })]);
+    const res = await handle(api("/v1/rates", key), env, deps);
+    expect([res.status, await res.json()]).toEqual([503, { error: "data_unavailable" }]);
+    stubFetch([feedFetch({ "v1/latest": { status: 500 } })]);
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(503);
+  });
+  it("serves a verified document when the rollback marker write fails", async () => {
+    const env = makeEnv();
+    const { key } = await provision(env, "pro");
+    const put = env.KEYS.put.bind(env.KEYS);
+    env.KEYS.put = (name: string, value: string) =>
+      name.startsWith("seen:") ? Promise.reject(new Error("429")) : put(name, value);
+    stubFetch([feedFetch({ "v1/latest": { doc: LATEST } })]);
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(200);
+  });
+  it("rejects a rolled-back envelope using the stored issued", async () => {
+    const env = makeEnv();
+    const { key } = await provision(env, "pro");
+    stubFetch([feedFetch({ "v1/latest": { doc: LATEST } })]);
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(200);
+    expect(env.KEYS.data.get("seen:v1/latest")).toBe(String(ISSUED));
+    stubFetch([feedFetch({ "v1/latest": { envelope: seal("v1/latest", LATEST, ISSUED - 10) } })]);
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(503);
+  });
+  it("caches parsed documents for the TTL", async () => {
+    const { env, deps, calls, key } = await setup();
+    await handle(api("/v1/rates", key), env, deps);
+    await handle(api("/v1/rates", key), env, deps);
+    expect(calls.filter((c) => c.url.startsWith("https://feed.test/")).length).toBe(1);
+  });
+});
+
+describe("daily limits", () => {
+  it("allows exactly the limit, then 429 with headers", async () => {
+    const { env, deps, key } = await setup("starter");
+    for (let i = 1; i <= 3; i++) {
+      const res = await handle(api("/v1/rates", key), env, deps);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-ratelimit-limit")).toBe("3");
+      expect(res.headers.get("x-ratelimit-remaining")).toBe(String(3 - i));
+    }
+    const res = await handle(api("/v1/rates", key), env, deps);
+    expect([res.status, await res.json()]).toEqual([429, { error: "daily_limit" }]);
+    const reset = Math.floor(Date.UTC(2026, 9, 16) / 1000);
+    expect(res.headers.get("x-ratelimit-reset")).toBe(String(reset));
+    expect(res.headers.get("retry-after")).toBe(String(reset - Math.floor(NOW / 1000)));
+  });
+  it("resets at the UTC midnight, not at the first hit", async () => {
+    const { env, deps, key } = await setup("starter");
+    deps.clock.t = Date.UTC(2026, 9, 15, 23, 59, 0);
+    for (let i = 0; i < 3; i++) await handle(api("/v1/rates", key), env, deps);
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(429);
+    deps.clock.t = Date.UTC(2026, 9, 16, 0, 0, 1);
+    const res = await handle(api("/v1/rates", key), env, deps);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-ratelimit-remaining")).toBe("2");
+  });
+});
