@@ -21,6 +21,7 @@ import crypto_history
 import gheymat_ai
 import gheymat_news
 import live_guard
+import rate_checks
 import usd_ticker
 
 BASE = "https://bonbast.com"
@@ -1126,12 +1127,19 @@ def _publish(args) -> int:
         print(f"converter: unexpected error computing cross-rates: {e}", file=sys.stderr)
         computed_rates = []
     usd_prices = usd_ticker.fetch(session)
+    direct_rates = snapshot["rates"]
     snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments), instruments)
     usd_ticker.annotate(snapshot["rates"], usd_prices)
+    previous = None
     try:
-        print(changed_rows_line(load_published(out, "v1/latest", SEALER), snapshot["rates"], instruments))
+        previous = load_published(out, "v1/latest", SEALER)
+        print(changed_rows_line(previous, snapshot["rates"], instruments))
     except Exception:
         print("Changed rows: n/a")
+    try:
+        print(rate_checks.line(previous, direct_rates, age_seconds(previous["fetchedAt"]) if previous else None))
+    except Exception:
+        print("rates check: n/a")
     write(out / "v1" / "latest", snapshot)
     write(out / "v1" / "instruments", instruments)
     (out / "privacy.html").write_text(PRIVACY_HTML, encoding="utf-8")
