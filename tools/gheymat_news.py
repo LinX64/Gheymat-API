@@ -17,11 +17,12 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 
+import endpoints
 import headline_log
 
 LOGICAL = "v1/ai/news"
 MODEL = "claude-haiku-5-5"
-API_URL = "https://api.anthropic.com/v1/messages"
+API_URL = endpoints.AI_MESSAGES
 API_VERSION = "2026-10-21"
 WINDOW = timedelta(hours=48)
 MAX_ITEMS = 40

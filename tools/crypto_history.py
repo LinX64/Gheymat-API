@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import requests
+import endpoints
 
 PAIRS = {"btc": "XBTUSD", "eth": "ETHUSD", "xrp": "XRPUSD", "bch": "BCHUSD", "ltc": "LTCUSD", "usdt": "USDTUSD",
          "sol": "SOLUSD", "doge": "DOGEUSD", "ton": "TONUSD", "trx": "TRXUSD", "ada": "ADAUSD", "link": "LINKUSD",
@@ -117,7 +118,7 @@ def _get(session, url, params):
 
 def fetch_kraken(session, pair: str, interval: int, pace: float):
     time.sleep(pace)
-    return parse_kraken(_get(session, "https://api.kraken.com/0/public/OHLC", {"pair": pair, "interval": interval}))
+    return parse_kraken(_get(session, endpoints.CANDLES_FIRST, {"pair": pair, "interval": interval}))
 
 
 def fetch_okx(session, inst: str, pace: float):
@@ -127,7 +128,7 @@ def fetch_okx(session, inst: str, pace: float):
         params = {"instId": inst, "bar": "1Dutc", "limit": 100}
         if after:
             params["after"] = after
-        payload = _get(session, "https://www.okx.com/api/v5/market/history-candles", params)
+        payload = _get(session, endpoints.CANDLES_SECOND, params)
         try:
             data = payload["data"]
             after = data[-1][0]
