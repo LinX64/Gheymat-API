@@ -8,8 +8,8 @@ from concurrent.futures import ThreadPoolExecutor, wait
 
 import requests
 
-URL = "https://api.primary.com/0/public/Ticker"
-SECOND_URL = "https://api.second.com/api/v1/market/allTickers"
+URL = "https://api.kraken.com/0/public/Ticker"
+SECOND_URL = "https://api.kucoin.com/api/v1/market/allTickers"
 THIRD_URL = "https://api.gateio.ws/api/v4/spot/tickers"
 TIMEOUT = 5
 SPREAD = 0.03
@@ -121,17 +121,21 @@ def usdt_quoted(last_by_symbol: dict, separator: str) -> dict[str, float]:
     return prices
 
 
+def last_by_key(items, key: str) -> dict:
+    return {t[key]: t["last"] for t in items if isinstance(t, dict) and key in t and "last" in t}
+
+
 def parse_second(payload) -> dict[str, float]:
     try:
-        return usdt_quoted({t["symbol"]: t["last"] for t in payload["data"]["ticker"]}, "-")
+        return usdt_quoted(last_by_key(payload["data"]["ticker"], "symbol"), "-")
     except (KeyError, TypeError):
         return {}
 
 
 def parse_third(payload) -> dict[str, float]:
     try:
-        return usdt_quoted({t["currency_pair"]: t["last"] for t in payload}, "_")
-    except (KeyError, TypeError):
+        return usdt_quoted(last_by_key(payload, "currency_pair"), "_")
+    except TypeError:
         return {}
 
 

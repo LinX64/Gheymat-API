@@ -271,3 +271,9 @@ def test_per_pair_calls_stop_at_the_deadline(monkeypatch):
 
     assert ut.primary_prices(Picky(), 5.0) == {}
     assert len(calls) == 2
+
+
+def test_parse_skips_malformed_entries():
+    payload = {"data": {"ticker": [{"symbol": "BTC-USDT"}, {"last": "1"}, "x", {"symbol": "ETH-USDT", "last": "2"}]}}
+    assert ut.parse_second(payload) == {"eth": 2.0}
+    assert ut.parse_third([{"currency_pair": "BTC_USDT"}, {"currency_pair": "ETH_USDT", "last": "3"}]) == {"eth": 3.0}
