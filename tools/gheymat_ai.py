@@ -249,4 +249,7 @@ def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=
     shadow_signals(daily, signals_http, archive_root, now, log, env)
     log(f"ai: {len(summary['published'])} forecasts ({summary['rebuilt']} rebuilt, {summary['resealed']} re-sealed), "
         f"{len(summary['withheld'])} withheld")
+    if summary["withheld"]:
+        reasons = sorted(summary["withheld"].values())
+        log("ai: withheld " + " ".join(f"{r}={reasons.count(r)}" for r in dict.fromkeys(reasons)))
     return summary
