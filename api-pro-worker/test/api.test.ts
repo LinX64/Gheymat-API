@@ -218,10 +218,24 @@ describe("key format and failure limiter", () => {
     const ip = { "cf-connecting-ip": "9.9.9.9" };
     for (let i = 0; i < 100; i++) expect((await handle(api("/v1/rates", key, { headers: ip }), env, deps)).status).toBe(200);
     for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps)).status).toBe(401);
-    const blocked = await handle(api("/v1/rates", key, { headers: ip }), env, deps);
+    const blocked = await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps);
     expect([blocked.status, await blocked.json()]).toEqual([429, { error: "too_many_requests" }]);
     const other = await handle(api("/v1/rates", "gdk_bad", { headers: { "cf-connecting-ip": "9.9.9.8" } }), env, deps);
     expect(other.status).toBe(401);
+  });
+  it("serves a valid key from an IP whose failure bucket is full", async () => {
+    const { env, deps, key } = await setup();
+    const ip = { "cf-connecting-ip": "9.9.9.6" };
+    for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps)).status).toBe(401);
+    expect((await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps)).status).toBe(429);
+    expect((await handle(api("/v1/rates", key, { headers: ip }), env, deps)).status).toBe(200);
+  });
+  it("still answers 429 for a well-formed unknown key from a blocked IP", async () => {
+    const { env, deps } = await setup();
+    const ip = { "cf-connecting-ip": "9.9.9.5" };
+    const unknown = "gdk_" + "a".repeat(43);
+    for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", unknown, { headers: ip }), env, deps)).status).toBe(401);
+    expect((await handle(api("/v1/rates", unknown, { headers: ip }), env, deps)).status).toBe(429);
   });
   it("counts disabled keys as failures too", async () => {
     const { env, deps, key } = await setup("pro", "disabled");
@@ -313,5 +327,21 @@ describe("browser CORS on data endpoints", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("access-control-allow-origin")).toBeNull();
     }
+  });
+});
+
+describe("unexpected errors", () => {
+  it("answers 503 data_unavailable with CORS when the key store throws", async () => {
+    const { env, deps, key } = await setup();
+    env.KEYS.get = () => Promise.reject(new Error("kv down"));
+    const res = await handle(api("/v1/rates", key, { headers: { origin: "https://gheymatapp.com" } }), env, deps);
+    expect([res.status, await res.json()]).toEqual([503, { error: "data_unavailable" }]);
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://gheymatapp.com");
+  });
+  it("keeps a 5xx on the webhook route when reading the body throws", async () => {
+    const body = new ReadableStream({ pull: () => Promise.reject(new Error("stream")) });
+    const request = new Request("https://data.test/v1/stripe/webhook", { method: "POST", body, duplex: "half" } as RequestInit);
+    const res = await handle(request, makeEnv(), makeDeps());
+    expect([res.status, await res.json()]).toEqual([503, { error: "data_unavailable" }]);
   });
 });
