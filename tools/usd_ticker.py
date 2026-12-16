@@ -48,24 +48,32 @@ def parse(payload) -> dict[str, float]:
     return prices
 
 
-def get_prices(session, pairs: str, timeout: float) -> dict[str, float]:
+def unknown_pair(payload) -> bool:
     try:
-        r = session.get(URL, params={"pair": pairs}, timeout=timeout)
+        return any("Unknown asset pair" in e for e in payload.get("error") or [])
+    except (AttributeError, TypeError):
+        return False
+
+
+def get_payload(session, pairs: str, timeout: float):
+    try:
+        r = session.get(URL, params={"pair": pairs}, timeout=timeout / 2)
         r.raise_for_status()
-        return parse(r.json())
+        return r.json()
     except (requests.RequestException, ValueError):
-        return {}
+        return None
 
 
 def fetch(session) -> dict[str, float]:
     deadline = time.monotonic() + TIMEOUT
-    prices = get_prices(session, ",".join(pair for pair, _ in PAIRS.values()), TIMEOUT)
-    if not prices:
+    batch = get_payload(session, ",".join(pair for pair, _ in PAIRS.values()), TIMEOUT)
+    prices = parse(batch)
+    if not prices and unknown_pair(batch):
         for pair, _ in PAIRS.values():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            prices.update(get_prices(session, pair, remaining))
+            prices.update(parse(get_payload(session, pair, remaining)))
     if not prices:
         print("usd-ticker: unavailable", file=sys.stderr)
     return prices

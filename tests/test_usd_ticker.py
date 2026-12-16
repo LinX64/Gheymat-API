@@ -142,3 +142,29 @@ def test_one_unknown_pair_drops_only_its_own_row():
 
     prices = ut.fetch(Picky())
     assert "sui" not in prices and prices["sol"] == 2.0 and len(prices) == len(ut.PAIRS) - 1
+
+
+def test_transport_failure_makes_no_per_pair_calls():
+    calls = []
+
+    class Down:
+        def get(self, url, params=None, timeout=None):
+            calls.append(params["pair"])
+            raise requests.ConnectionError("down")
+
+    assert ut.fetch(Down()) == {}
+    assert len(calls) == 1
+
+
+def test_per_pair_calls_stop_at_the_deadline(monkeypatch):
+    clock = iter([0.0, 1.0, 6.0, 6.0, 6.0])
+    monkeypatch.setattr(ut.time, "monotonic", lambda: next(clock, 6.0))
+    calls = []
+
+    class Picky:
+        def get(self, url, params=None, timeout=None):
+            calls.append(params["pair"])
+            return Resp({"error": ["EQuery:Unknown asset pair"]})
+
+    assert ut.fetch(Picky()) == {}
+    assert len(calls) == 2
