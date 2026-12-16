@@ -1,6 +1,8 @@
 import json
 import pathlib
 import sys
+import threading
+import time
 
 import pytest
 import requests
@@ -73,18 +75,114 @@ def test_parse_maps_renamed_aliases_and_drops_bad_values():
     assert ut.parse({"error": ["x"], "result": {}}) == {} and ut.parse(None) == {} and ut.parse({}) == {}
 
 
-def test_fetch_is_one_bounded_call_and_failures_log_one_neutral_line(capsys):
-    sess = Sess(Resp(payload({"sol": 150})))
-    assert ut.fetch(sess) == {"sol": 150.0}
-    params, timeout = sess.args
-    assert timeout <= 5 and params["pair"].count(",") == len(ut.PAIRS) - 1
-    assert capsys.readouterr().err == ""
-    for resp in (Resp({}, bad=True), Resp(ValueError), Resp({"error": [], "result": {}})):
-        assert ut.fetch(Sess(resp)) == {}
-    assert capsys.readouterr().err == "usd-ticker: unavailable\n" * 3
+def second_body(prices):
+    return {"data": {"ticker": [{"symbol": f"{c.upper()}-USDT", "last": str(p)} for c, p in prices.items()]}}
 
 
-def test_failed_transport_returns_empty():
+def third_body(prices):
+    return [{"currency_pair": f"{c.upper()}_USDT", "last": str(p)} for c, p in prices.items()]
+
+
+class Router:
+    def __init__(self, primary=None, second=None, third=None):
+        self.bodies = {ut.URL: primary, ut.SECOND_URL: second, ut.THIRD_URL: third}
+        self.calls = []
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append((url, params, timeout))
+        body = self.bodies[url]
+        if isinstance(body, Exception):
+            raise body
+        return body if isinstance(body, Resp) else Resp(body)
+
+
+DOWN = requests.ConnectionError("down")
+
+
+def test_second_and_third_parsers_read_usdt_pairs_and_drop_bad_values():
+    rows = {"btc": 80000, "shib": 0.000003, "usdt": 1.0, "eth": "nan", "sol": 0}
+    for parser, body in ((ut.parse_second, second_body(rows)), (ut.parse_third, third_body(rows))):
+        assert parser(body) == {"btc": 80000.0, "shib": 0.000003}
+    for bad in (None, {}, [], {"data": {}}, [{"x": 1}], "x"):
+        assert ut.parse_second(bad) == {} and ut.parse_third(bad) == {}
+
+
+def test_combine_rules():
+    assert ut.combine([1.0, 2.0, 1.5], 1.0) == 1.5
+    assert ut.combine([100.0, 102.0], 100.0) == 101.0
+    assert ut.combine([100.0, 110.0], 100.0) == 100.0
+    assert ut.combine([100.0, 110.0], None) == 105.0
+    assert ut.combine([7.0], 7.0) == 7.0
+    assert ut.combine([], None) is None
+
+
+def test_three_sources_take_the_median_and_log_one_neutral_line(capsys):
+    sess = Router(payload({"btc": 100}), second_body({"btc": 120}), third_body({"btc": 110}))
+    assert ut.fetch(sess) == {"btc": 110.0}
+    assert capsys.readouterr().err == "usd-ticker: 3/3 sources, 1 codes\n"
+    assert len(sess.calls) == 3 and all(t <= ut.TIMEOUT for _, _, t in sess.calls)
+
+
+def test_usdt_quoted_prices_convert_through_the_usd_tether_price():
+    sess = Router(payload({"usdt": 0.99}), second_body({"btc": 100, "usdt": 5}), third_body({"btc": 100}))
+    prices = ut.fetch(sess)
+    assert prices == {"usdt": 0.99, "btc": pytest.approx(99.0)}
+
+
+def test_usdt_quoted_prices_use_one_without_a_tether_price():
+    prices = ut.fetch(Router(payload({}), second_body({"btc": 100}), third_body({"btc": 101})))
+    assert prices == {"btc": 100.5}
+
+
+@pytest.mark.parametrize("down", ["primary", "second", "third"])
+def test_one_source_down_keeps_the_rows(down, capsys):
+    bodies = {"primary": payload({"btc": 100}), "second": second_body({"btc": 101}), "third": third_body({"btc": 100})}
+    bodies[down] = DOWN
+    prices = ut.fetch(Router(**bodies))
+    assert set(prices) == {"btc"} and 99 < prices["btc"] < 102
+    assert capsys.readouterr().err == "usd-ticker: 2/3 sources, 1 codes\n"
+
+
+def test_one_source_alone_is_used():
+    assert ut.fetch(Router(DOWN, second_body({"eth": 9}), DOWN)) == {"eth": 9.0}
+
+
+def test_all_sources_down_or_empty_returns_nothing(capsys):
+    assert ut.fetch(Router(DOWN, DOWN, DOWN)) == {}
+    assert ut.fetch(Router(Resp({}, bad=True), Resp(ValueError), {"error": [], "result": {}})) == {}
+    assert capsys.readouterr().err == "usd-ticker: unavailable\n" * 2
+
+
+def test_far_apart_pair_prefers_the_primary_over_a_venue():
+    assert ut.fetch(Router(payload({"btc": 100}), second_body({"btc": 150}), DOWN)) == {"btc": 100.0}
+
+
+def test_a_slow_source_misses_without_blocking_past_the_budget(monkeypatch):
+    monkeypatch.setattr(ut, "TIMEOUT", 0.3)
+    release = threading.Event()
+
+    class Slow(Router):
+        def get(self, url, params=None, timeout=None):
+            if url == ut.THIRD_URL:
+                release.wait(5)
+            return super().get(url, params, timeout)
+
+    started = time.monotonic()
+    try:
+        prices = ut.fetch(Slow(payload({"btc": 100}), second_body({"btc": 101}), third_body({"btc": 100})))
+    finally:
+        release.set()
+    assert time.monotonic() - started < 2 and prices == {"btc": 100.5}
+
+
+def test_each_call_gets_the_time_left(monkeypatch):
+    sess = Router(payload({"btc": 100}), second_body({"btc": 100}), third_body({"btc": 100}))
+    monkeypatch.setattr(ut, "TIMEOUT", 2)
+    ut.fetch(sess)
+    assert all(0 < t <= 2 for _, _, t in sess.calls)
+
+
+def test_transport_failure_returns_empty():
     class Down:
         def get(self, *a, **k):
             raise requests.ConnectionError("x")
@@ -145,7 +243,7 @@ def test_one_unknown_pair_drops_only_its_own_row():
             code = next(c for c, (p, _) in ut.PAIRS.items() if p == pairs[0])
             return Resp(payload({code: 2.0}))
 
-    prices = ut.fetch(Picky())
+    prices = ut.primary_prices(Picky(), time.monotonic() + 5)
     assert "sui" not in prices and prices["sol"] == 2.0 and len(prices) == len(ut.PAIRS) - 1
 
 
@@ -157,7 +255,7 @@ def test_transport_failure_makes_no_per_pair_calls():
             calls.append(params["pair"])
             raise requests.ConnectionError("down")
 
-    assert ut.fetch(Down()) == {}
+    assert ut.primary_prices(Down(), time.monotonic() + 5) == {}
     assert len(calls) == 1
 
 
@@ -171,5 +269,5 @@ def test_per_pair_calls_stop_at_the_deadline(monkeypatch):
             calls.append(params["pair"])
             return Resp({"error": ["EQuery:Unknown asset pair"]})
 
-    assert ut.fetch(Picky()) == {}
+    assert ut.primary_prices(Picky(), 5.0) == {}
     assert len(calls) == 2
