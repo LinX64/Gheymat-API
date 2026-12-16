@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import math
+import statistics
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import requests
 
 URL = "https://api.kraken.com/0/public/Ticker"
+SECOND_URL = "https://api.kucoin.com/api/v1/market/allTickers"
+THIRD_URL = "https://api.gateio.ws/api/v4/spot/tickers"
 TIMEOUT = 5
+SPREAD = 0.03
+SOURCES = 3
 PAIRS = {
     "btc": ("XBTUSD", "XXBTZUSD"),
     "eth": ("ETHUSD", "XETHZUSD"),
@@ -96,9 +102,54 @@ def get_payload(session, pairs: str, timeout: float):
         return None
 
 
-def fetch(session) -> dict[str, float]:
-    deadline = time.monotonic() + TIMEOUT
-    batch = get_payload(session, ",".join(pair for pair, _ in PAIRS.values()), TIMEOUT)
+def positive(value):
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        return None
+    return price if math.isfinite(price) and price > 0 else None
+
+
+def usdt_quoted(last_by_symbol: dict, separator: str) -> dict[str, float]:
+    prices = {}
+    for code in PAIRS:
+        if code == "usdt":
+            continue
+        price = positive(last_by_symbol.get(f"{code.upper()}{separator}USDT"))
+        if price:
+            prices[code] = price
+    return prices
+
+
+def last_by_key(items, key: str) -> dict:
+    return {t[key]: t["last"] for t in items if isinstance(t, dict) and key in t and "last" in t}
+
+
+def parse_second(payload) -> dict[str, float]:
+    try:
+        return usdt_quoted(last_by_key(payload["data"]["ticker"], "symbol"), "-")
+    except (KeyError, TypeError):
+        return {}
+
+
+def parse_third(payload) -> dict[str, float]:
+    try:
+        return usdt_quoted(last_by_key(payload, "currency_pair"), "_")
+    except TypeError:
+        return {}
+
+
+def get_json(session, url: str, timeout: float):
+    try:
+        r = session.get(url, timeout=timeout)
+        r.raise_for_status()
+        return r.json()
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def primary_prices(session, deadline: float) -> dict[str, float]:
+    batch = get_payload(session, ",".join(pair for pair, _ in PAIRS.values()), max(deadline - time.monotonic(), 0))
     prices = parse(batch)
     if not prices and unknown_pair(batch):
         for pair, _ in PAIRS.values():
@@ -106,8 +157,53 @@ def fetch(session) -> dict[str, float]:
             if remaining <= 0:
                 break
             prices.update(parse(get_payload(session, pair, remaining)))
+    return prices
+
+
+def combine(values: list[float], primary: float | None) -> float | None:
+    if len(values) == 2:
+        if abs(values[0] - values[1]) > SPREAD * min(values) and primary is not None:
+            return primary
+        return statistics.fmean(values)
+    return statistics.median(values) if values else None
+
+
+def merge(primary: dict[str, float], second: dict[str, float], third: dict[str, float]) -> dict[str, float]:
+    rate = primary.get("usdt", 1.0)
+    prices = {}
+    for code in PAIRS:
+        values = [
+            primary.get(code),
+            second.get(code) and second[code] * rate,
+            third.get(code) and third[code] * rate,
+        ]
+        price = combine([v for v in values if v], primary.get(code))
+        if price:
+            prices[code] = price
+    return prices
+
+
+def fetch(session) -> dict[str, float]:
+    deadline = time.monotonic() + TIMEOUT
+
+    def remaining():
+        return max(deadline - time.monotonic(), 0.05)
+
+    jobs = (
+        lambda: primary_prices(session, deadline),
+        lambda: parse_second(get_json(session, SECOND_URL, remaining())),
+        lambda: parse_third(get_json(session, THIRD_URL, remaining())),
+    )
+    pool = ThreadPoolExecutor(max_workers=SOURCES)
+    futures = [pool.submit(job) for job in jobs]
+    wait(futures, timeout=max(deadline - time.monotonic(), 0))
+    pool.shutdown(wait=False, cancel_futures=True)
+    results = [f.result() if f.done() and not f.exception() else {} for f in futures]
+    prices = merge(*results)
     if not prices:
         print("usd-ticker: unavailable", file=sys.stderr)
+    else:
+        print(f"usd-ticker: {sum(1 for r in results if r)}/{SOURCES} sources, {len(prices)} codes", file=sys.stderr)
     return prices
 
 

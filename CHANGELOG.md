@@ -8,6 +8,7 @@
 - 13 computed currencies from the converter table: GEL, UZS, TJS, KZT, PHP, VND, PKR, BDT, RON, BGN, ISK, BRL, ARS.
 - 32 more optional dollar-quoted crypto rows (about 50 coins in total), priced from the same single USD ticker call.
 - Daily and long history for the new crypto codes.
+- Crypto prices now combine three free sources, so one failing source no longer drops rows.
 - The rates fingerprint, the push hint and Telegram posts are unaffected: the new rows and fields are added after the fingerprint is taken.
 
 ## 1.9.5 (2026-12-12)
