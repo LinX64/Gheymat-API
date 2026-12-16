@@ -26,7 +26,7 @@ export function constantTimeEqual(a: string, b: string): boolean {
 }
 
 export function verifyWebhook(rawBody: string, header: string | null, secret: string, nowMs: number): boolean {
-  if (!header) return false;
+  if (!header || !secret) return false;
   let timestamp = "";
   const signatures: string[] = [];
   for (const part of header.split(",")) {

@@ -132,6 +132,15 @@ describe("data endpoints", () => {
     stubFetch([feedFetch({ "v1/latest": { status: 500 } })]);
     expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(503);
   });
+  it("serves a verified document when the rollback marker write fails", async () => {
+    const env = makeEnv();
+    const { key } = await provision(env, "pro");
+    const put = env.KEYS.put.bind(env.KEYS);
+    env.KEYS.put = (name: string, value: string) =>
+      name.startsWith("seen:") ? Promise.reject(new Error("429")) : put(name, value);
+    stubFetch([feedFetch({ "v1/latest": { doc: LATEST } })]);
+    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(200);
+  });
   it("rejects a rolled-back envelope using the stored issued", async () => {
     const env = makeEnv();
     const { key } = await provision(env, "pro");

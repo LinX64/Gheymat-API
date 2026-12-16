@@ -53,7 +53,9 @@ export async function loadFeed(env: Env, logical: string, cache: CacheLike, now:
     const lastRaw = await env.KEYS.get(seenKey);
     const last = lastRaw === null ? null : Number(lastRaw);
     result = openEnvelope(envelope, keys.encKey, publicKeys(env), logical, { now, lastAccepted: last });
-    if (last === null || result.issued > last) await env.KEYS.put(seenKey, String(result.issued));
+    if (last === null || result.issued > last) {
+      await env.KEYS.put(seenKey, String(result.issued)).catch(() => undefined);
+    }
   } catch (error) {
     if (error instanceof FeedNotFound) throw error;
     throw new FeedUnavailable(error instanceof Error ? error.message : "feed error");

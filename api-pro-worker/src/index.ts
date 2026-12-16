@@ -6,7 +6,7 @@ import { fail, json, readCapped } from "./http";
 import { isTier, limitFor, lookupKey, nextUtcMidnight, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
-import { createCheckoutSession, StripeError, verifyWebhook } from "./stripe";
+import { createCheckoutSession, verifyWebhook } from "./stripe";
 import { handleEvent } from "./webhook";
 
 export { ClaimSession, DailyCounter, RateLimiter };
@@ -73,8 +73,7 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
     const url = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined }, price);
     return json(200, { url }, cors);
   } catch (error) {
-    if (error instanceof StripeError) return fail(503, "data_unavailable", cors);
-    throw error;
+    return fail(503, "data_unavailable", cors);
   }
 }
 

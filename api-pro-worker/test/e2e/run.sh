@@ -20,7 +20,6 @@ cleanup() {
   for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null; done
   sleep 1
   for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && kill -9 "$pid" 2>/dev/null; done
-  pkill -f "wrangler.*--port $W_PORT" 2>/dev/null
   rm -rf "$TMP"
 }
 trap cleanup EXIT INT TERM
