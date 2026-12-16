@@ -142,13 +142,36 @@ function parseDays(raw: string | null): number {
   return Math.min(Math.max(parsed, 1), MAX_DAYS);
 }
 
+function dataCorsHeaders(origin: string): Record<string, string> {
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET, OPTIONS",
+    "access-control-allow-headers": "authorization",
+    "access-control-expose-headers": "x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset, retry-after",
+    "access-control-max-age": "600",
+    vary: "origin",
+  };
+}
+
+function isDataRoute(segments: string[]): boolean {
+  const [resource] = segments;
+  return (resource === "rates" && segments.length <= 2) || ((resource === "history" || resource === "forecast") && segments.length === 2);
+}
+
 async function handleData(request: Request, env: Env, deps: Deps, segments: string[]): Promise<Response> {
+  if (!isDataRoute(segments)) return fail(404, "not_found");
+  const origin = allowedOrigin(request, env);
+  if (request.method === "OPTIONS") {
+    return origin ? new Response(null, { status: 204, headers: dataCorsHeaders(origin) }) : fail(403, "forbidden_origin");
+  }
+  const res = await serveData(request, env, deps, segments);
+  if (origin) for (const [name, value] of Object.entries(dataCorsHeaders(origin))) res.headers.set(name, value);
+  return res;
+}
+
+async function serveData(request: Request, env: Env, deps: Deps, segments: string[]): Promise<Response> {
   const [resource, code] = segments;
-  const known =
-    request.method === "GET" &&
-    ((resource === "rates" && segments.length <= 2) ||
-      ((resource === "history" || resource === "forecast") && segments.length === 2));
-  if (!known) return fail(404, "not_found");
+  if (request.method !== "GET") return fail(404, "not_found");
   if (code !== undefined && !CODE.test(code)) return fail(404, "unknown_code");
 
   const failures = `authfail:${clientBucket(request)}`;

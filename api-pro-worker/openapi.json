@@ -3,7 +3,7 @@
   "info": {
     "title": "Gheymat Data API",
     "version": "1.0.0",
-    "description": "Key-protected JSON API with Gheymat's combined rates, cross-rates, daily history and next-week estimates for the Tehran market. Call it from your own servers only: the data endpoints send no CORS headers. This document is also served without a key at https://data.gheymatapp.com/v1/openapi.json."
+    "description": "Key-protected JSON API with Gheymat's combined rates, cross-rates, daily history and next-week estimates for the Tehran market. Call it from your own servers. Browsers may call the data endpoints only from gheymatapp.com, for the Try it out console in the docs; never put a key in a website or an app. This document is also served without a key at https://data.gheymatapp.com/v1/openapi.json."
   },
   "servers": [
     {

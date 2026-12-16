@@ -255,3 +255,63 @@ describe("feed fetch bounds", () => {
     expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(503);
   });
 });
+
+describe("browser CORS on data endpoints", () => {
+  const SITE = "https://gheymatapp.com";
+  const PATHS = ["/v1/rates", "/v1/rates/usd", "/v1/history/usd", "/v1/forecast/usd"];
+
+  it("answers the preflight for an allowed origin with 204 and no credentials", async () => {
+    const { env, deps } = await setup();
+    for (const path of PATHS) {
+      const res = await handle(
+        api(path, undefined, { method: "OPTIONS", headers: { origin: SITE, "access-control-request-headers": "authorization" } }),
+        env,
+        deps,
+      );
+      expect(res.status).toBe(204);
+      expect(res.headers.get("access-control-allow-origin")).toBe(SITE);
+      expect(res.headers.get("access-control-allow-headers")).toBe("authorization");
+      expect(res.headers.get("access-control-allow-methods")).toBe("GET, OPTIONS");
+      expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+      expect(res.headers.get("vary")).toBe("origin");
+    }
+  });
+
+  it("refuses the preflight for other origins and for unknown routes", async () => {
+    const { env, deps } = await setup();
+    const evil = await handle(api("/v1/rates", undefined, { method: "OPTIONS", headers: { origin: "https://evil.example" } }), env, deps);
+    expect([evil.status, evil.headers.get("access-control-allow-origin")]).toEqual([403, null]);
+    const none = await handle(api("/v1/rates", undefined, { method: "OPTIONS" }), env, deps);
+    expect(none.status).toBe(403);
+    const unknown = await handle(api("/v1/nope", undefined, { method: "OPTIONS", headers: { origin: SITE } }), env, deps);
+    expect([unknown.status, unknown.headers.get("access-control-allow-origin")]).toEqual([404, null]);
+  });
+
+  it("adds CORS and exposes the quota headers on served data", async () => {
+    const { env, deps, key } = await setup();
+    for (const origin of [SITE, "https://www.gheymatapp.com"]) {
+      const res = await handle(api("/v1/rates/usd", key, { headers: { origin } }), env, deps);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(res.headers.get("access-control-expose-headers")).toBe("x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset, retry-after");
+      expect(res.headers.get("vary")).toBe("origin");
+      expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+    }
+  });
+
+  it("adds CORS to error responses so the page can read them", async () => {
+    const { env, deps } = await setup();
+    const res = await handle(api("/v1/rates", undefined, { headers: { origin: SITE } }), env, deps);
+    expect([res.status, res.headers.get("access-control-allow-origin")]).toEqual([401, SITE]);
+  });
+
+  it("sends no CORS headers for other origins or server callers", async () => {
+    const { env, deps, key } = await setup();
+    const variants: Record<string, string>[] = [{ origin: "https://evil.example" }, {}];
+    for (const headers of variants) {
+      const res = await handle(api("/v1/rates/usd", key, { headers }), env, deps);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    }
+  });
+});
