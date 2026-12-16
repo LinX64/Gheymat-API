@@ -9,6 +9,8 @@ import urllib.error
 import urllib.request
 import uuid
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 import endpoints
 
 CHANNEL = os.environ.get("TELEGRAM_CHANNEL", "@gheymat_app_ai")
