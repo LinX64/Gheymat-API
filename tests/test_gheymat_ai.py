@@ -282,6 +282,21 @@ def test_archive_is_written_once_per_publish(tmp_path, monkeypatch):
     assert sorted(archive_records(tmp_path)[0]["codes"]) == ["aaa", "bbb", "ccc"]
 
 
+def test_run_step_logs_withheld_reason_counts(monkeypatch):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build(withhold=("bad", "worse")))
+    pts = stub_points(date(2026, 11, 8))
+    store = Store()
+    logs = []
+    ai.run_step(daily_from({"bad": pts, "worse": pts, "good": pts}), store.write, store.load, NOW,
+                log=logs.append, env={})
+    assert "ai: withheld history=2" in logs
+    assert not any("bad" in line or "worse" in line for line in logs)
+    logs.clear()
+    ai.run_step(daily_from({"good": pts}), store.write, store.load, NOW + timedelta(minutes=6),
+                log=logs.append, env={})
+    assert not any(line.startswith("ai: withheld") for line in logs)
+
+
 def test_withheld_code_logs_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(ai.fc, "build_forecast", stub_build(withhold=("bad",)))
     store = Store()

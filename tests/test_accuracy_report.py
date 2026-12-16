@@ -199,6 +199,20 @@ def test_quality_flat_runs():
     assert ar.quality(series([5] * 13))["flatRuns"] == 1
 
 
+def test_quality_recent_ignores_old_issues():
+    q = ar.quality(series([100, 130] + [131 + i for i in range(200)]))
+    assert q["jumps"] == 1 and q["issues"] is True and q["recentIssues"] is False
+    assert ar.quality(series([100 + i for i in range(30)]))["recentIssues"] is False
+
+
+def test_quality_recent_sees_issues_inside_the_window():
+    assert ar.quality(series([100 + i for i in range(150)] + [500] * 6 + [501, 502]))["recentIssues"] is True
+    assert ar.quality(series([100 + i for i in range(150)] + [400, 401]))["recentIssues"] is True
+    old = series([5] * 6 + [100 + i for i in range(10)])
+    assert ar.quality(old)["recentIssues"] is True
+    assert ar.quality(old, date(2026, 9, 1))["recentIssues"] is False
+
+
 def test_cross_check_counts():
     daily = {"alpha": {"2026-01-01": [100, 100], "2026-01-02": [100, 100], "2026-01-03": [100, 100]},
              "beta": {"2026-01-01": [50, 50]}}
@@ -256,9 +270,27 @@ def test_track_stats_above_below_and_days(tmp_path):
     assert out["codes"]["beta"] == {"scored": 3, "hits": 1, "above": 1, "below": 1}
 
 
+def test_track_stats_low_days_and_score(tmp_path):
+    env = {"GHEYMAT_PAYLOAD_KEY": KEY}
+    write_track(tmp_path, env, [
+        {"date": "2026-01-01", "codes": {
+            "alpha": {"actual": 12, "low": 8, "high": 10, "hit": False},
+            "beta": {"actual": 5, "low": 8, "high": 10, "hit": False},
+            "gamma": {"actual": 9, "low": 8, "high": 10, "hit": True}}},
+        {"date": "2026-01-02", "codes": {
+            "alpha": {"actual": 9, "low": 8, "high": 10, "hit": True},
+            "beta": {"actual": 20, "low": 8, "high": 10, "hit": False}}},
+        {"date": "2026-01-03", "codes": {"alpha": {"actual": None, "low": 8, "high": 10, "hit": None}}},
+    ])
+    out = ar.track_stats(tmp_path, env)
+    assert out["days"] == 2 and out["lowDays"] == 1
+    assert out["score"] == pytest.approx((22 / 12 + 32 / 5 + 2 / 9 + 2 / 9 + 102 / 20) / 5)
+
+
 def test_track_stats_empty_shape(tmp_path):
     out = ar.track_stats(tmp_path, {"GHEYMAT_PAYLOAD_KEY": KEY})
-    assert out == {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0}
+    assert out == {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0,
+                   "lowDays": 0, "score": None}
 
 
 def test_track_stats_missing_or_wrong_key(tmp_path):
@@ -283,6 +315,17 @@ def test_live_closes_uses_frozen_interface(monkeypatch):
 
 SWITCH_LINE = re.compile(r"report: switch=(PASS reason=all-conditions-met|PARTIAL|NA|FAIL reason="
                          r"(no-data|coverage-band|score-gain|low-bin|holdout|code-share))")
+
+
+COUNTS = r"n=\d+ inside=\d+ above=\d+ below=\d+ score=(n/a|\d+\.\d+) width=(n/a|\d+\.\d+) days=\d+ shock_days=\d+"
+ALLOWED = re.compile(
+    r"report: codes=\d+ passing=\d+ quality_issues=\d+ live_scored=\d+ "
+    r"live_inside=\d+ live_above=\d+ live_below=\d+ seconds=\d+ partial=(yes|no)|report: skipped \([a-z ]+\)|report not exported \(no key\)|"
+    r"report: [a-z ]+ failed \(\w+\)|" + SWITCH_LINE.pattern
+    + r"|report: range r\d " + COUNTS + r"|report: range-since r\d " + COUNTS
+    + r"|report: range after-flat n=\d+ inside=\d+|report: range skipped=\d+|report: range partial"
+    r"|report: checks quality_recent=\d+ archive_compared=\d+ archive_over1=\d+ archive_over3=\d+ "
+    r"live_days=\d+ live_low_days=\d+|report: withheld( [a-z-]+=\d+)+")
 
 
 def daily_of(codes):
@@ -324,13 +367,50 @@ def test_report_round_trip_and_clean_logs(monkeypatch, tmp_path):
     text = "\n".join(logs)
     assert "alpha" not in text and "beta" not in text
     assert "http" not in text and "github.com" not in text
-    assert not re.search(r"\d{4,}", text)
-    allowed = re.compile(r"report: codes=\d+ passing=\d+ quality_issues=\d+ live_scored=\d+ "
-                         r"live_inside=\d+ live_above=\d+ live_below=\d+ seconds=\d+ partial=(yes|no)|report: skipped \([a-z ]+\)|report not exported \(no key\)|"
-                         r"report: [a-z ]+ failed \(\w+\)|" + SWITCH_LINE.pattern)
-    assert all(allowed.fullmatch(line) for line in logs), logs
+    assert not re.search(r"\d{4,}", "\n".join(line for line in logs if not line.startswith("report: range")))
+    assert all(ALLOWED.fullmatch(line) for line in logs), logs
+    assert set(body["range"]) == {"recent", "since", "afterFlat", "codes", "partial", "skipped"}
+    assert sum(line.startswith("report: range r") for line in logs) == 4
+    assert "report: checks quality_recent=0 archive_compared=1 archive_over1=1 archive_over3=1 live_days=0 live_low_days=0" in logs
+    assert not any(line.startswith("report: withheld") for line in logs)
     assert "codes=2 passing=2 quality_issues=0 live_scored=0 live_inside=0 live_above=0 live_below=0" in text
     assert "partial=no" in text
+
+
+def test_withheld_reasons_and_range_lines_stay_public_safe(monkeypatch, tmp_path):
+    stub_eval(monkeypatch)
+    reasons = {"alpha": "calibration-recent", "beta": "history", "gamma": "calibration-recent", "delta": None}
+    monkeypatch.setattr(ar, "evaluate_code", lambda code, s, t, g: {
+        "diag": {}, "pass": reasons[code] is None, "reason": reasons[code], "compare": {}, "regime": None})
+    walk = random.Random(4)
+    prices = [100000.0]
+    for _ in range(1499):
+        prices.append(prices[-1] * math.exp(walk.gauss(0, 0.01)))
+    monkeypatch.setattr(ar, "fetch_daily", lambda env, work, seconds=60: {
+        "codes": {c: series(prices, datetime(2022, 10, 14)) for c in reasons}})
+    logs = []
+    assert ar.run({"GITHUB_OUTPUT": str(tmp_path / "o")}, CLOSED, logs.append, lambda: 0.0) == 0
+    assert "report: withheld calibration-recent=2 history=1" in logs
+    assert all(ALLOWED.fullmatch(line) for line in logs), logs
+    first = next(line for line in logs if line.startswith("report: range r0 "))
+    assert int(re.search(r"n=(\d+)", first)[1]) > 400
+    assert not re.search(r"\d{4,}", "\n".join(line for line in logs if not line.startswith("report: range")))
+    assert logs.index("report: withheld calibration-recent=2 history=1") == len(logs) - 1
+
+
+def test_range_failure_logs_type_only(monkeypatch, tmp_path):
+    stub_eval(monkeypatch)
+    import range_eval
+    monkeypatch.setattr(range_eval, "evaluate", lambda *a: 1 / 0)
+    monkeypatch.setattr(ar, "fetch_daily", lambda env, work, seconds=60: daily_of(["alpha"]))
+    private = tmp_path / "k"
+    env = {"GHEYMAT_OWNER_PUBKEY": night_export.keygen(private), "REPORT_OUT_DIR": str(tmp_path / "out"),
+           "GITHUB_OUTPUT": str(tmp_path / "o")}
+    logs = []
+    assert ar.run(env, CLOSED, logs.append, lambda: 0.0) == 0
+    assert "report: range failed (ZeroDivisionError)" in logs
+    body = json.loads(night_export.decrypt_report(private.read_bytes(), (tmp_path / "out" / "report.bin").read_bytes()))
+    assert body["range"] is None and body["partial"] is False
 
 
 def test_no_owner_key_computes_but_does_not_export(monkeypatch, tmp_path):
