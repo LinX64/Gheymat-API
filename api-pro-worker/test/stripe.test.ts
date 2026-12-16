@@ -227,3 +227,98 @@ describe("claim", () => {
     expect((await handle(claimReq({ origin: ORIGIN }, "bad id"), env, makeDeps())).status).toBe(400);
   });
 });
+
+describe("error contract for the checkout page", () => {
+  const body = JSON.stringify({ email: "a@b.co", tier: "pro" });
+  const SESSION = "cs_test_abc12345";
+  const checkout = (init: { method?: string; body?: string; headers?: Record<string, string> } = {}) =>
+    new Request("https://data.test/v1/checkout", {
+      method: init.method ?? "POST",
+      body: init.method === "GET" ? undefined : (init.body ?? body),
+      headers: { origin: ORIGIN, ...init.headers },
+    });
+  const claim = (headers: Record<string, string> = { origin: ORIGIN }, id = SESSION) =>
+    new Request(`https://data.test/v1/checkout/claim?session_id=${id}`, { headers });
+  const session = (over: Record<string, unknown> = {}, sub: Record<string, unknown> = {}) => () =>
+    stubFetch([
+      () =>
+        Response.json({
+          status: "complete",
+          payment_status: "paid",
+          customer: "cus_1",
+          metadata: { tier: "pro" },
+          subscription: { id: "sub_1", status: "active", ...sub },
+          ...over,
+        }),
+    ]);
+  const stripeDown = () => stubFetch([() => new Response("{}", { status: 500 })]);
+
+  const table: { route: string; status: number; error: string; run: () => Promise<Response> }[] = [
+    { route: "checkout", status: 400, error: "bad_request", run: () => handle(checkout({ body: "{" }), makeEnv(), makeDeps()) },
+    { route: "checkout", status: 400, error: "bad_request", run: () => handle(checkout({ body: JSON.stringify({ email: "nope", tier: "pro" }) }), makeEnv(), makeDeps()) },
+    { route: "checkout", status: 403, error: "forbidden_origin", run: () => handle(checkout({ headers: { origin: "https://evil.example" } }), makeEnv(), makeDeps()) },
+    { route: "checkout", status: 405, error: "method_not_allowed", run: () => handle(checkout({ method: "GET" }), makeEnv(), makeDeps()) },
+    { route: "checkout", status: 413, error: "payload_too_large", run: () => handle(checkout({ body: "x".repeat(5000) }), makeEnv(), makeDeps()) },
+    {
+      route: "checkout",
+      status: 429,
+      error: "too_many_requests",
+      run: async () => {
+        const env = makeEnv();
+        let last = new Response();
+        for (let i = 0; i < 11; i++) last = await handle(checkout(), env, makeDeps());
+        return last;
+      },
+    },
+    { route: "checkout", status: 503, error: "data_unavailable", run: async () => (stripeDown(), handle(checkout(), makeEnv(), makeDeps())) },
+    { route: "claim", status: 400, error: "bad_request", run: () => handle(claim({ origin: ORIGIN }, "bad id"), makeEnv(), makeDeps()) },
+    { route: "claim", status: 402, error: "payment_required", run: async () => (session({ payment_status: "unpaid" })(), handle(claim(), makeEnv(), makeDeps())) },
+    { route: "claim", status: 403, error: "forbidden_origin", run: () => handle(claim({}), makeEnv(), makeDeps()) },
+    { route: "claim", status: 404, error: "unknown_session", run: async () => (stubFetch([() => new Response("{}", { status: 404 })]), handle(claim(), makeEnv(), makeDeps())) },
+    { route: "claim", status: 405, error: "method_not_allowed", run: () => handle(new Request("https://data.test/v1/checkout/claim", { method: "POST", headers: { origin: ORIGIN } }), makeEnv(), makeDeps()) },
+    { route: "claim", status: 409, error: "not_active", run: async () => (session({}, { status: "canceled" })(), handle(claim(), makeEnv(), makeDeps())) },
+    {
+      route: "claim",
+      status: 410,
+      error: "already_claimed",
+      run: async () => {
+        const env = makeEnv();
+        session()();
+        await handle(claim(), env, makeDeps());
+        return handle(claim(), env, makeDeps());
+      },
+    },
+    {
+      route: "claim",
+      status: 429,
+      error: "too_many_requests",
+      run: async () => {
+        const env = makeEnv();
+        let last = new Response();
+        for (let i = 0; i < 11; i++) last = await handle(claim(), env, makeDeps());
+        return last;
+      },
+    },
+    { route: "claim", status: 503, error: "data_unavailable", run: async () => (stripeDown(), handle(claim(), makeEnv(), makeDeps())) },
+  ];
+
+  it.each(table.map((row) => [`${row.route} ${row.status} ${row.error}`, row] as const))("%s", async (_name, row) => {
+    const res = await row.run();
+    expect([res.status, await res.json()]).toEqual([row.status, { error: row.error }]);
+  });
+
+  it("pins the full code list the site handles", () => {
+    expect([...new Set(table.map((row) => row.error))].sort()).toEqual([
+      "already_claimed",
+      "bad_request",
+      "data_unavailable",
+      "forbidden_origin",
+      "method_not_allowed",
+      "not_active",
+      "payload_too_large",
+      "payment_required",
+      "too_many_requests",
+      "unknown_session",
+    ]);
+  });
+});
