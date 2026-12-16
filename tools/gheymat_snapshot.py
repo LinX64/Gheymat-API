@@ -21,6 +21,7 @@ import crypto_history
 import gheymat_ai
 import gheymat_news
 import live_guard
+import usd_ticker
 
 BASE = "https://bonbast.com"
 UA = ("Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -1124,7 +1125,9 @@ def _publish(args) -> int:
     except (ValueError, OverflowError, ArithmeticError) as e:
         print(f"converter: unexpected error computing cross-rates: {e}", file=sys.stderr)
         computed_rates = []
-    snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates, instruments)
+    usd_prices = usd_ticker.fetch(session)
+    snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments), instruments)
+    usd_ticker.annotate(snapshot["rates"], usd_prices)
     try:
         print(changed_rows_line(load_published(out, "v1/latest", SEALER), snapshot["rates"], instruments))
     except Exception:
