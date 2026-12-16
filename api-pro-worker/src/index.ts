@@ -73,6 +73,8 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
     const url = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined }, price);
     return json(200, { url }, cors);
   } catch (error) {
+    const detail = (error as { code?: unknown }).code;
+    console.log(`checkout_failed ${typeof detail === "string" ? detail : error instanceof Error ? error.name : "unknown"}`);
     return fail(503, "data_unavailable", cors);
   }
 }

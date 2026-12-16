@@ -79,6 +79,23 @@ describe("webhook", () => {
     await webhook(env, at("evt_p3", "past_due", 150));
     expect(status()).toBe("active");
   });
+  it("keeps a deleted subscription disabled when a same-second active event arrives late", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    const at = (id: string, type: string, status: string, created: number) => ({ ...event(id, type, { id: "sub_1", status }), created });
+    await webhook(env, at("evt_d", "customer.subscription.deleted", "canceled", 500));
+    await webhook(env, at("evt_u", "customer.subscription.updated", "active", 500));
+    await webhook(env, at("evt_u2", "customer.subscription.updated", "active", 900));
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
+  });
+  it("does not restore on a same-second active event after past_due", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    const at = (id: string, status: string, created: number) => ({ ...event(id, "customer.subscription.updated", { id: "sub_1", status }), created });
+    await webhook(env, at("evt_a", "past_due", 100));
+    await webhook(env, at("evt_b", "active", 100));
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
+  });
   it("keeps a revoked key revoked when the subscription is active again", async () => {
     const env = makeEnv();
     const { hash } = await provision(env, "pro", "revoked");
