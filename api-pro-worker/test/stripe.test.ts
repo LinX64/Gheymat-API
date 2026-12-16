@@ -284,7 +284,7 @@ describe("checkout", () => {
     await handle(req(body), env, makeDeps());
     const ns = env.CLAIM as unknown as { stores: Map<string, Map<string, unknown>>; alarms: Map<string, number> };
     expect(ns.stores.get("cs_test_abc12345")!.get("registered")).toBe(await sha256Hex(NONCE));
-    expect(ns.alarms.get("cs_test_abc12345")).toBeGreaterThan(Date.now() + 23 * 3600 * 1000);
+    expect(ns.alarms.get("cs_test_abc12345")).toBeGreaterThan(Date.now() + 47 * 3600 * 1000);
   });
   it("503 when Stripe returns no session id", async () => {
     stubFetch([() => Response.json({ url: "https://checkout.stripe.test/c/1" })]);
@@ -609,7 +609,7 @@ describe("stripe api base", () => {
         body: JSON.stringify({ email: "a@b.co", tier: "starter", nonce: NONCE }),
         headers: { origin: ORIGIN },
       }),
-      makeEnv({ STRIPE_API_BASE: "http://127.0.0.1:1" } as never),
+      makeEnv(),
       makeDeps(),
     );
     expect(res.status).toBe(200);

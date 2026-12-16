@@ -19,6 +19,7 @@ interface Pending {
 
 const ACTIVE = ["active", "trialing"];
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+const REGISTER_TTL_MS = 2 * PENDING_TTL_MS;
 const IV_BYTES = 12;
 const text = new TextEncoder();
 
@@ -83,7 +84,7 @@ export class ClaimSession {
   private async register(claimHash: string): Promise<void> {
     if (await this.state.storage.get<string>("registered")) return;
     await this.state.storage.put("registered", claimHash);
-    await this.state.storage.setAlarm(Date.now() + PENDING_TTL_MS);
+    await this.state.storage.setAlarm(Date.now() + REGISTER_TTL_MS);
   }
 
   private async claim(sessionId: string, nonce: string): Promise<ClaimOutcome> {
