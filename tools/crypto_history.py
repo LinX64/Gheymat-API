@@ -5,7 +5,9 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-PAIRS = {"btc": "XBTUSD", "eth": "ETHUSD", "xrp": "XRPUSD", "bch": "BCHUSD", "ltc": "LTCUSD", "usdt": "USDTUSD"}
+PAIRS = {"btc": "XBTUSD", "eth": "ETHUSD", "xrp": "XRPUSD", "bch": "BCHUSD", "ltc": "LTCUSD", "usdt": "USDTUSD",
+         "sol": "SOLUSD", "doge": "DOGEUSD", "ton": "TONUSD", "trx": "TRXUSD", "ada": "ADAUSD", "link": "LINKUSD",
+         "dot": "DOTUSD", "avax": "AVAXUSD", "atom": "ATOMUSD", "xlm": "XLMUSD", "sui": "SUIUSD"}
 OKX_IDS = {"bnb": "BNB-USDT"}
 DAY, WEEK = 1440, 10080
 OKX_PAGES = 10
@@ -50,7 +52,7 @@ def to_points(rows, quote: str, daily: dict, today: str) -> list[dict]:
         if date >= today:
             continue
         if quote == "usd":
-            price = round(close, 2)
+            price = round(close, 2) if close >= 1 else round(close, 6)
         else:
             rate = usd_close(daily, date)
             if not rate:

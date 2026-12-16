@@ -57,7 +57,7 @@ def bonbast_snapshot() -> dict:
 
 def test_instrument_table_carries_the_six_hansha_only_crypto_rows():
     rows = {i["code"]: i for i in INSTRUMENTS}
-    assert len(INSTRUMENTS) == 51
+    assert len(INSTRUMENTS) == 75
     for code in HANSHA_ONLY:
         r = rows[code]
         assert r["bonbast_key"] is None and r["kind"] == "crypto" and r["quote"] == "toman" and r["unit"] == 1
