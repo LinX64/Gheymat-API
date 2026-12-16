@@ -285,3 +285,14 @@ def test_store_releases_bypasses_cached_app_store_lookup(monkeypatch):
     ios, play = channel.store_releases()
     assert ios == channel.IOS_LOOKUP + "&country=us&t=1796908952"
     assert play == channel.PLAY_PAGE
+
+
+def test_compare_post_links_both_languages_and_fits():
+    post = channel.compare_post()
+    assert post["buttons"] == []
+    assert "https://gheymatapp.com/fa/compare" in post["text"]
+    assert "https://gheymatapp.com/compare" in post["text"]
+    assert post["text"].index("/fa/compare") < post["text"].index("Gheymat AI vs")
+    assert len(post["text"]) <= channel.MESSAGE_LIMIT
+    assert "<" not in post["text"] and ">" not in post["text"]
+    assert channel.NEEDS["compare"] == ["can_post_messages"]
