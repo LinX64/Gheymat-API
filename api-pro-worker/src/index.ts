@@ -175,10 +175,10 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
   if (code !== undefined && !CODE.test(code)) return fail(404, "unknown_code");
 
   const failures = `authfail:${clientBucket(request)}`;
-  const blocked = await callLimiter(env.LIMITER, failures, "peek", FAILURE_LIMIT, MINUTE_MS);
-  if (!blocked.ok) return fail(429, "too_many_requests");
   const auth = await lookupKey(request, env);
   if (!auth.ok) {
+    const blocked = await callLimiter(env.LIMITER, failures, "peek", FAILURE_LIMIT, MINUTE_MS);
+    if (!blocked.ok) return fail(429, "too_many_requests");
     await callLimiter(env.LIMITER, failures, "hit", FAILURE_LIMIT, MINUTE_MS);
     return fail(auth.status, auth.error);
   }
@@ -242,6 +242,16 @@ function handleSpec(request: Request): Response {
 }
 
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
+  try {
+    return await route(request, env, deps);
+  } catch {
+    const origin = allowedOrigin(request, env);
+    const cors = origin ? (new URL(request.url).pathname.startsWith("/v1/checkout") ? corsHeaders(origin) : dataCorsHeaders(origin)) : {};
+    return fail(503, "data_unavailable", cors);
+  }
+}
+
+async function route(request: Request, env: Env, deps: Deps): Promise<Response> {
   const segments = new URL(request.url).pathname.split("/").filter(Boolean);
   if (segments[0] !== "v1") return fail(404, "not_found");
   const rest = segments.slice(1);
