@@ -496,3 +496,16 @@ test("start accepts the bot-name form and rejects oversized payloads", async () 
   await hook(deps, message(7, `/start ${"A".repeat(3000)}`));
   assert.equal(lastSent(calls).text, TEXTS.needCode);
 });
+
+test("webhook route registers the telegram webhook with the secret", async () => {
+  const { deps, calls } = setup();
+  const denied = await call(deps, "POST", "/webhook", { headers: bearer("wrong") });
+  assert.equal(denied.status, 401);
+  assert.equal(calls.length, 0);
+  const res = await call(deps, "POST", "/webhook", { headers: bearer(deps.env.ADMIN_SECRET) });
+  assert.equal(res.status, 200);
+  const registered = calls.find((c) => c.method === "setWebhook").payload;
+  assert.equal(registered.url, "https://giveaway.test/telegram");
+  assert.equal(registered.secret_token, deps.env.TELEGRAM_WEBHOOK_SECRET);
+  assert.deepEqual(registered.allowed_updates, ["message", "callback_query"]);
+});
