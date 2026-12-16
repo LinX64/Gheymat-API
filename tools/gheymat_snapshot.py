@@ -18,19 +18,20 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gheymat_seal import Sealer, load_published
 import crypto_history
+import endpoints
 import gheymat_ai
 import gheymat_news
 import live_guard
 import rate_checks
 import usd_ticker
 
-BASE = "https://bonbast.com"
+BASE = endpoints.RATES_PRIMARY
 UA = ("Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/120.0.0.0 Mobile Safari/537.36")
 COOKIES = {"cookieconsent_status": "true", "st_bb": "0"}
 TOKEN_RE = re.compile(r'param\s*[=:]\s*"([^"]+)"')
 HERE = Path(__file__).resolve().parent
-HANSHA = "https://hansha.online"
+HANSHA = endpoints.RATES_SECOND
 SOURCES_ENV = "GHEYMAT_SOURCES"
 DEFAULT_SOURCES = ("hansha", "bonbast")
 LIBS_ENV = "GHEYMAT_SOURCE_LIBS"

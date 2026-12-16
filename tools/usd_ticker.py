@@ -7,10 +7,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 
 import requests
+import endpoints
 
-URL = "https://api.kraken.com/0/public/Ticker"
-SECOND_URL = "https://api.kucoin.com/api/v1/market/allTickers"
-THIRD_URL = "https://api.gateio.ws/api/v4/spot/tickers"
+URL = endpoints.TICKER_FIRST
+SECOND_URL = endpoints.TICKER_SECOND
+THIRD_URL = endpoints.TICKER_THIRD
 TIMEOUT = 5
 SPREAD = 0.03
 SOURCES = 3
