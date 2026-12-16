@@ -74,10 +74,10 @@ def _observed(observed_at, now):
 
 
 def build_message(values, now, observed_at=None):
-    lines = [f"{label}: {_money(values[code])}" for code, label in CODES]
+    lines = [f"{html.escape(label)}: <b>{html.escape(_money(values[code]))}</b>" for code, label in CODES]
     shown = _observed(observed_at, now) if observed_at else now
-    lines.append(_persian("🕒 ساعت " + shown.astimezone(TEHRAN).strftime("%H:%M")))
-    text = "\n\n".join(html.escape(part) for part in ("\n".join(lines), telegram_channel.footer("#قیمت")))
+    lines.append(html.escape(_persian("🕒 ساعت " + shown.astimezone(TEHRAN).strftime("%H:%M"))))
+    text = "\n".join(lines) + "\n\n" + html.escape(telegram_channel.footer("#قیمت"))
     return {"text": text, "buttons": []}
 
 

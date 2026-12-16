@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- Telegram price posts show each price in bold.
+
 ## 1.9.5 (2026-12-12)
 
 Telegram and domain patch. Clients unchanged (iOS 2.0.2, Android 2.0.2 on api.gheymatapp.com); no document shape changes; feed unchanged.
