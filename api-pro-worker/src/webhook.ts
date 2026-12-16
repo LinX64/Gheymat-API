@@ -15,7 +15,8 @@ function subscriptionId(type: string, object: Record<string, unknown>): string |
     return typeof object.id === "string" ? object.id : null;
   }
   if (type === "invoice.payment_failed") {
-    const ref = object.subscription;
+    const parent = object.parent as { subscription_details?: { subscription?: unknown } } | null | undefined;
+    const ref = object.subscription ?? parent?.subscription_details?.subscription;
     if (typeof ref === "string") return ref;
     const nested = (ref as { id?: unknown } | null)?.id;
     return typeof nested === "string" ? nested : null;

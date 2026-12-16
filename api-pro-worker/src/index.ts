@@ -62,8 +62,6 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "POST") return fail(405, "method_not_allowed", cors);
   if (!(await ipAllowed(request, env, "checkout", CHECKOUT_IP_LIMIT))) return fail(429, "too_many_requests", cors);
-  const globalHit = await callLimiter(env.LIMITER, "checkout:global", "hit", CHECKOUT_GLOBAL_LIMIT, MINUTE_MS);
-  if (!globalHit.ok) return fail(429, "too_many_requests", cors);
   const raw = await readCapped(request, MAX_CHECKOUT_BODY);
   if (raw === null) return fail(413, "payload_too_large", cors);
   let body: unknown;
@@ -82,6 +80,8 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
   if (typeof nonce !== "string" || !NONCE.test(nonce)) return fail(400, "bad_request", cors);
   const price = tier === "starter" ? env.PRICE_STARTER : env.PRICE_PRO;
   if (!price) return fail(503, "data_unavailable", cors);
+  const globalHit = await callLimiter(env.LIMITER, "checkout:global", "hit", CHECKOUT_GLOBAL_LIMIT, MINUTE_MS);
+  if (!globalHit.ok) return fail(429, "too_many_requests", cors);
   try {
     const url = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined, claimHash: await sha256Hex(nonce) }, price);
     return json(200, { url }, cors);
@@ -110,7 +110,7 @@ async function handleClaim(request: Request, env: Env): Promise<Response> {
   if (typeof body !== "object" || body === null) return fail(400, "bad_request", cors);
   const { session_id: sessionId, nonce } = body as Record<string, unknown>;
   if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return fail(400, "bad_request", cors);
-  if (typeof nonce !== "string" || !NONCE.test(nonce)) return fail(400, "bad_request", cors);
+  if (typeof nonce !== "string" || !NONCE.test(nonce)) return fail(403, "forbidden", cors);
   const res = await callClaim(env.CLAIM, sessionId, nonce);
   return json(res.status, await res.json(), cors);
 }

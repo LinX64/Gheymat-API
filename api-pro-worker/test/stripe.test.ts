@@ -142,6 +142,15 @@ describe("webhook", () => {
     log.mockRestore();
     expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
   });
+  it("reads the subscription from the nested invoice parent", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    subscriptionFetch({ status: "past_due" });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await webhook(env, event("evt_pn", "invoice.payment_failed", { id: "in_1", parent: { subscription_details: { subscription: "sub_1" } } }));
+    log.mockRestore();
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!).status).toBe("disabled");
+  });
   it("keeps a revoked key revoked when the subscription is active", async () => {
     const env = makeEnv();
     const { hash } = await provision(env, "pro", "revoked");
@@ -264,6 +273,15 @@ describe("checkout", () => {
     expect(statuses.slice(0, 60).every((x) => x === 200)).toBe(true);
     expect(statuses[60]).toBe(429);
   });
+  it("does not spend the global cap on invalid bodies", async () => {
+    stripe();
+    const env = makeEnv();
+    for (let i = 0; i < 61; i++) {
+      const junk = await handle(req("{", { origin: ORIGIN, "cf-connecting-ip": `10.1.${Math.floor(i / 200)}.${i}` }), env, makeDeps());
+      expect(junk.status).toBe(400);
+    }
+    expect((await handle(req(body, { origin: ORIGIN, "cf-connecting-ip": "10.9.9.9" }), env, makeDeps())).status).toBe(200);
+  });
   it("503 when the price is not configured or Stripe fails", async () => {
     stripe();
     expect((await handle(req(body), makeEnv({ PRICE_PRO: "" }), makeDeps())).status).toBe(503);
@@ -342,8 +360,12 @@ describe("claim", () => {
   it("validates the body: session id, nonce and method", async () => {
     stripeSession(paid());
     const env = makeEnv();
-    for (const payload of ["{", "[]", {}, { session_id: "bad id", nonce: NONCE }, { session_id: SESSION }, { session_id: SESSION, nonce: "short" }, { session_id: SESSION, nonce: 5 }]) {
+    for (const payload of ["{", "[]", {}, { session_id: "bad id", nonce: NONCE }]) {
       expect((await handle(claimReq(payload), env, makeDeps())).status).toBe(400);
+    }
+    for (const payload of [{ session_id: SESSION }, { session_id: SESSION, nonce: "short" }, { session_id: SESSION, nonce: 5 }]) {
+      const res = await handle(claimReq(payload), env, makeDeps());
+      expect([res.status, await res.json()]).toEqual([403, { error: "forbidden" }]);
     }
     const get = await handle(new Request(`https://data.test/v1/checkout/claim?session_id=${SESSION}`, { headers: { origin: ORIGIN } }), env, makeDeps());
     expect([get.status, await get.json()]).toEqual([405, { error: "method_not_allowed" }]);
