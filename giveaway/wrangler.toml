@@ -1,0 +1,22 @@
+name = "gheymat-giveaway"
+main = "index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+BOT_USERNAME = "REPLACE_WITH_BOT_USERNAME"
+CHANNEL = "@gheymat_app_ai"
+CHANNEL_URL = "https://t.me/gheymat_app_ai"
+APP_STORE_ID = "6823214886"
+
+[[durable_objects.bindings]]
+name = "GIVEAWAY"
+class_name = "Giveaway"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Giveaway"]
+
+[observability]
+enabled = true

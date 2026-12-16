@@ -32,3 +32,6 @@ jobs:
 
       - name: Scheduler tests
         run: node --test scheduler/test/*.test.js
+
+      - name: Giveaway tests
+        run: node --test giveaway/test/*.test.js
