@@ -294,5 +294,5 @@ def test_compare_post_links_both_languages_and_fits():
     assert "https://gheymatapp.com/compare" in post["text"]
     assert post["text"].index("/fa/compare") < post["text"].index("Gheymat AI vs")
     assert len(post["text"]) <= channel.MESSAGE_LIMIT
-    assert "<" not in post["text"] and ">" not in post["text"]
+    assert not set("<>&") & set(post["text"])
     assert channel.NEEDS["compare"] == ["can_post_messages"]
