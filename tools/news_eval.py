@@ -69,8 +69,10 @@ def score(pairs, threshold=DEFAULT_THRESHOLD) -> dict:
         precision[c] = _ratio(tp, sum(1 for _, p, _ in pairs if p == c))
         recall[c] = _ratio(tp, sum(1 for e, _, _ in pairs if e == c))
     high = [(e, p) for e, p, conf in pairs if CONFIDENCE_RANK.get(conf, -1) >= floor and p in EFFECTS]
+    opposite = sum(1 for e, p, _ in pairs if {e.rpartition("_")[2], p.rpartition("_")[2]} == {"up", "down"})
     return {
         "n": len(pairs),
+        "opposite_direction": _ratio(opposite, len(pairs)),
         "accuracy": _ratio(correct, len(pairs)),
         "precision": precision,
         "recall": recall,
@@ -79,13 +81,15 @@ def score(pairs, threshold=DEFAULT_THRESHOLD) -> dict:
 
 
 def passes(result, min_n=200, min_accuracy=0.8, min_high_confidence_accuracy=0.9,
-           min_high_confidence_n=50) -> bool:
+           min_high_confidence_n=50, max_opposite_direction=0.03) -> bool:
     hc = result["high_confidence"]
     if result["n"] < min_n or result["accuracy"] is None or hc["accuracy"] is None:
         return False
     if hc["n"] < min_high_confidence_n:
         return False
-    return result["accuracy"] >= min_accuracy and hc["accuracy"] >= min_high_confidence_accuracy
+    return (result["accuracy"] >= min_accuracy
+            and hc["accuracy"] >= min_high_confidence_accuracy
+            and result["opposite_direction"] <= max_opposite_direction)
 
 
 def evaluate(labels_path, predictions_path) -> dict:
