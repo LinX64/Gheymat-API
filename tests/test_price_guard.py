@@ -38,9 +38,9 @@ def source(name, factors, codes=CODES):
 
 
 def publish(monkeypatch, tmp_path, live, primary, previous=CODES, mode="live-first", codes=CODES,
-            min_direct=1, args=(), expected=0):
+            min_direct=1, args=(), expected=0, primary_codes=None):
     monkeypatch.setenv("GHEYMAT_ORDER", mode)
-    by = {"bonbast": source("bonbast", live, codes), "hansha": source("hansha", primary, codes)}
+    by = {"bonbast": source("bonbast", live, codes), "hansha": source("hansha", primary, primary_codes or codes)}
     run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order], args, min_direct)
     out = tmp_path / "out" / "v1"
     if previous:
@@ -104,6 +104,23 @@ def test_neither_near_the_last_value_keeps_the_previous_row(monkeypatch, tmp_pat
 def test_no_previous_value_omits_the_code(monkeypatch, tmp_path, mode, previous):
     rates = publish(monkeypatch, tmp_path, {}, {"usd": 0.1}, previous=previous, mode=mode)
     assert "usd" not in rates and level(rates, "eur") == base_level("eur")
+
+
+@pytest.mark.parametrize("primary", [{}, {c: 10.0 for c in CODES[:5]}])
+def test_live_wrong_on_many_codes_is_blocked_as_a_whole(monkeypatch, tmp_path, primary):
+    live = {c: 100.0 for c in CODES[:5]} | {"gram": 0.1}
+    rates = publish(monkeypatch, tmp_path, live, primary, codes=CODES + ["gram"], primary_codes=CODES)
+    assert mod._LIVE_RUN["kind"] == "diverge"
+    assert "gram" not in rates
+    assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
+
+
+@pytest.mark.parametrize("previous", [None, CODES[5:]])
+def test_unproven_live_rows_without_a_previous_value_block_the_source(monkeypatch, tmp_path, previous):
+    rates = publish(monkeypatch, tmp_path, {c: 0.1 for c in CODES[:5]} | {"jpy": 1.01}, {}, previous=previous)
+    assert mod._LIVE_RUN["kind"] == "diverge"
+    assert not set(CODES[:5]) & set(rates)
+    assert level(rates, "jpy") == base_level("jpy")
 
 
 def test_dropped_live_source_does_not_let_the_wild_primary_row_through(monkeypatch, tmp_path):

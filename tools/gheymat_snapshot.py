@@ -1132,7 +1132,8 @@ def _publish(args) -> int:
         pass
     conflicts = price_conflicts(results, last_rows)
     if live_first:
-        results, _ = apply_live_first_guards(results, now, instruments, set(conflicts))
+        live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
+        results, _ = apply_live_first_guards(results, now, instruments, live_kept)
     else:
         pair = {x["source"]: x for x in results}
         if LIVE_NAME in pair and PRIMARY_NAME in pair:
