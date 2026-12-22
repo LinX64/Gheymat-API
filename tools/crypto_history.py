@@ -202,14 +202,14 @@ def is_fresh(existing, today: str) -> bool:
 
 
 def run(session, instruments, daily, load, write, today: str | None = None, pace: float = 0.5,
-        live: dict | None = None) -> int:
+        live: dict | None = None, start: int = 0) -> int:
     today = today or datetime.now(timezone.utc).date().isoformat()
     written, deep_left, failures = 0, DEEP_PER_RUN, 0
     fallback_left = FALLBACK_PER_RUN
-    for inst in instruments:
+    coins = [i for i in instruments if i.get("kind") == "crypto" and (i["code"] in PAIRS or i["code"] in OKX_IDS)]
+    first = start % len(coins) if coins else 0
+    for inst in coins[first:] + coins[:first]:
         code, quote = inst["code"], inst["quote"]
-        if inst.get("kind") != "crypto" or (code not in PAIRS and code not in OKX_IDS):
-            continue
         old = load(f"v1/history/{code}")
         deep = bool((old or {}).get("deep"))
         may_deepen = not deep and code != "usdt" and deep_left > 0 and failures < DEEP_FAILURES

@@ -1179,7 +1179,7 @@ def _publish(args) -> int:
         crypto_files = 0 if quiet else crypto_history.run(
             requests.Session(), instruments, daily,
             lambda logical: load_published(out, logical, SEALER), lambda logical, obj: write(out / logical, obj),
-            live=usd_prices)
+            live=usd_prices, start=random.randrange(len(instruments)))
         have = known_dates(daily)
         print(f"history: {crypto_files} crypto files; fetched {fetched} archive days, {files} history files, {long_files} long-history files, "
               f"coverage {min(have) if have else '-'} .. {max(have) if have else '-'} ({len(have)} days)")

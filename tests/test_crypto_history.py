@@ -296,3 +296,26 @@ def test_fallback_attempts_are_capped_during_a_full_primary_outage():
     sess = FallbackSess({"code": "0", "data": []})
     run_fallback(sess, {}, {}, insts)
     assert len(sess.fallback_calls) == ch.FALLBACK_PER_RUN == 3
+
+
+def test_later_coins_get_the_fallback_on_a_following_run():
+    insts = [{"code": c, "kind": "crypto", "quote": "usd"} for c in ("btc", "eth", "sol", "ada")]
+
+    class Partial(FallbackSess):
+        def get(self, url, params=None, timeout=None):
+            resp = super().get(url, params, timeout)
+            if url == ch.endpoints.CANDLES_SECOND and params["instId"] != "ADA-USDT":
+                return Resp({"code": "0", "data": []})
+            return resp
+
+    store, sess = {}, Partial(FALLBACK)
+
+    def attempt(start):
+        sess.fallback_calls.clear()
+        ch.run(sess, insts, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0,
+               live={"ada": 120.0}, start=start)
+        return [c["instId"] for c in sess.fallback_calls]
+
+    assert attempt(0) == ["BTC-USDT", "ETH-USDT", "SOL-USDT"] and store == {}
+    assert attempt(7) == ["ADA-USDT", "BTC-USDT", "ETH-USDT"]
+    assert "v1/history/ada" in store
