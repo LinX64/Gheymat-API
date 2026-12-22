@@ -145,3 +145,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh cache list --key feed-state- --sort created_at --order desc --limit 100 --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete
+
+      - name: Instagram price story
+        if: success() && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python tools/price_story_post.py
+        env:
+          INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}

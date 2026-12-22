@@ -1,0 +1,84 @@
+import os
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+GRAPH = "https://graph.instagram.com/v27.0"
+SITE = "https://gheymat-feed.pages.dev"
+TEHRAN = timezone(timedelta(hours=3, minutes=30))
+SLOTS = ((12, 0), (20, 30))
+SLOT_LENGTH = timedelta(hours=1)
+POLLS = 6
+POLL_SECONDS = 5
+
+
+class StoryError(Exception):
+    pass
+
+
+def slot_start(now):
+    local = now.astimezone(TEHRAN)
+    for hour, minute in SLOTS:
+        start = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if start <= local < start + SLOT_LENGTH:
+            return start
+    return None
+
+
+def call(http, method, path, token, **kwargs):
+    try:
+        response = http.request(method, f"{GRAPH}/{path}", headers={"Authorization": f"Bearer {token}"},
+                                timeout=20, **kwargs)
+        body = response.json()
+    except (requests.RequestException, ValueError) as e:
+        raise StoryError(f"{path}: {type(e).__name__}") from None
+    if response.status_code != 200:
+        error = body.get("error") if isinstance(body, dict) else None
+        raise StoryError(f"{path}: HTTP {response.status_code}, code {(error or {}).get('code')}")
+    return body
+
+
+def posted_since(stories, start):
+    return any(datetime.strptime(s["timestamp"], "%Y-%m-%dT%H:%M:%S%z") >= start for s in stories)
+
+
+def run(token, now, http, sleep=time.sleep):
+    start = slot_start(now)
+    if start is None:
+        return "outside the posting times"
+    image = f"{SITE}/social/rates-{now:%Y%m%d%H}.jpg"
+    found = http.head(image, timeout=20)
+    if found.status_code != 200 or not found.headers.get("Content-Type", "").startswith("image/jpeg"):
+        return "no fresh price picture"
+    stories = call(http, "GET", "me/stories", token, params={"fields": "timestamp"}).get("data", [])
+    if posted_since(stories, start):
+        return "already posted"
+    container = call(http, "POST", "me/media", token, json={"media_type": "STORIES", "image_url": image})["id"]
+    for _ in range(POLLS):
+        status = call(http, "GET", container, token, params={"fields": "status_code"}).get("status_code")
+        if status == "FINISHED":
+            call(http, "POST", "me/media_publish", token, json={"creation_id": container})
+            return "posted"
+        if status != "IN_PROGRESS":
+            raise StoryError(f"picture was not accepted: {status}")
+        sleep(POLL_SECONDS)
+    raise StoryError("picture was not ready in time")
+
+
+def main():
+    token = os.environ.get("INSTAGRAM_TOKEN", "")
+    if not token:
+        print("price story: INSTAGRAM_TOKEN is not set")
+        return 0
+    try:
+        print("price story: " + run(token, datetime.now(timezone.utc), requests.Session()))
+    except (StoryError, requests.RequestException) as e:
+        print(f"::error::price story: {e if isinstance(e, StoryError) else type(e).__name__}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
