@@ -7,6 +7,8 @@
 - News items can carry an optional `stateMedia` flag, set per feed in the private feed list.
 - The daily brief can carry a short AI summary of the headlines, in English and Persian.
 - News items and summary points can carry a small source icon, fetched by the publisher.
+- Each publish draws a 1080x1920 price picture (dollar, euro, pound, lira) at `social/rates-<UTC hour>.jpg` for the Instagram story. Prices older than 30 minutes draw nothing.
+- The Instagram price story posts at about 12:00 and 20:30 Tehran time through the Instagram API. It stays off until the `INSTAGRAM_TOKEN` secret is set.
 
 ## 1.11.0 (2026-12-22)
 

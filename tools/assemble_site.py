@@ -127,6 +127,12 @@ def main() -> int:
     if not (out / first / "d" / Path(sealer.opaque_path(f"{first}/latest")).name).is_file():
         print(f"assemble_site: {first}/latest is missing", file=sys.stderr)
         return 3
+    try:
+        import price_story
+        latest, _ = read_sealed(out / first, f"{first}/latest", sealer)
+        price_story.write(out, latest, datetime.now(timezone.utc))
+    except Exception as e:
+        print(f"assemble_site: price story skipped ({type(e).__name__})")
     return 0
 
 
