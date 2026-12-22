@@ -77,6 +77,8 @@ APP_SECRETS = (
     "ANTHROPIC_API_KEY",
     "GHEYMAT_AI_SOURCES",
     "GHEYMAT_AI_SOURCES_EXTRA",
+    "GHEYMAT_AI_SOURCES_MORE",
+    "COINCAP_API_KEY",
     "LIVE_NOTIFY_SECRET",
     "FCM_SERVICE_ACCOUNT",
     "TELEGRAM_BOT_TOKEN",
@@ -598,7 +600,8 @@ class Loop:
     def assemble_site(self):
         log = []
         self.env.rmtree("site")
-        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "FCM_SERVICE_ACCOUNT")
+        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "COINCAP_API_KEY",
+                          "FCM_SERVICE_ACCOUNT")
         scrub_verify = scrub_assemble + ("GHEYMAT_SIGNING_KEY",)
         steps = (
             ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*scrub_assemble)),
@@ -619,6 +622,8 @@ class Loop:
                 "ANTHROPIC_API_KEY",
                 "GHEYMAT_AI_SOURCES",
                 "GHEYMAT_AI_SOURCES_EXTRA",
+                "GHEYMAT_AI_SOURCES_MORE",
+                "COINCAP_API_KEY",
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
                 "LIVE_NOTIFY_SECRET",

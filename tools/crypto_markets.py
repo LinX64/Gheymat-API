@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import requests
+
+import endpoints
 import usd_ticker
 
 LOGICAL = "v1/crypto/markets"
+CAPS_SECONDS = 86400
+CAPS_TIMEOUT = 5.0
+CAPS_GAP = 0.2
+CAPS_FIELDS = ("rank", "marketCapUsd", "supply")
 
 
 def _rows(items, key: str, separator: str, high: str, low: str, volume: str, change: str, scale: float) -> dict:
@@ -57,3 +64,45 @@ def build(prices: dict, stats: tuple[dict, dict], usdt_toman, fetched_at: str) -
             row["tomanPrice"] = toman_digits(price * usdt_toman)
         coins.append(row)
     return {"fetchedAt": fetched_at, "coins": coins} if coins else None
+
+
+def parse_caps(payload, prices: dict) -> dict:
+    try:
+        items = list(payload["data"])
+    except (KeyError, TypeError):
+        return {}
+    caps = {}
+    for item in items:
+        try:
+            code = item["symbol"].lower()
+            price, quoted = prices.get(code), float(item["priceUsd"])
+            values = (int(item["rank"]), round(float(item["marketCapUsd"])), round(float(item["supply"])))
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if price and code not in caps and abs(quoted - price) <= CAPS_GAP * price:
+            caps[code] = dict(zip(CAPS_FIELDS, values))
+    return caps
+
+
+def fetch_caps(session, key: str, prices: dict) -> dict:
+    try:
+        response = session.get(endpoints.MARKET_CAPS, headers={"Authorization": f"Bearer {key}"}, timeout=CAPS_TIMEOUT)
+        response.raise_for_status()
+        return parse_caps(response.json(), prices)
+    except (requests.RequestException, ValueError):
+        return {}
+
+
+def with_caps(doc: dict, previous, session, key: str, now: float) -> dict:
+    try:
+        at = float(previous["capsAt"])
+        old = {c["code"]: {k: c[k] for k in CAPS_FIELDS if k in c} for c in previous["coins"]}
+    except (KeyError, TypeError, ValueError):
+        at, old = None, {}
+    if key and (at is None or now - at >= CAPS_SECONDS):
+        fresh = fetch_caps(session, key, {c["code"]: c["usdPrice"] for c in doc["coins"]})
+        print(f"market-cap: {len(fresh)} codes" if fresh else "market-cap: unavailable")
+        at, old = now, fresh or old
+    if at is None:
+        return doc
+    return {**doc, "capsAt": at, "coins": [{**c, **old.get(c["code"], {})} for c in doc["coins"]]}

@@ -1,3 +1,4 @@
+import requests
 import crypto_markets as cm
 import usd_ticker
 import verify_sealed
@@ -50,3 +51,55 @@ def test_a_feed_far_from_the_price_is_ignored_and_cheap_coins_keep_a_toman_price
              "change_percentage": "1", "last": "3.1e-06"}]
     doc = cm.build({"shib": 3.1e-06}, ({}, cm.parse_third(rows)), 100000, "t")
     assert doc["coins"][0]["tomanPrice"] == 0.31
+
+
+class Response:
+    def __init__(self, body): self.body = body
+    def raise_for_status(self): pass
+    def json(self): return self.body
+
+
+class Session:
+    def __init__(self, body): self.body, self.calls = body, []
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append((url, headers))
+        if isinstance(self.body, Exception):
+            raise self.body
+        return Response(self.body)
+
+
+CAPS = {"data": [{"symbol": "BTC", "rank": "1", "priceUsd": "101", "marketCapUsd": "2000.6", "supply": "19.8"},
+                 {"symbol": "SOL", "rank": "5", "priceUsd": "900", "marketCapUsd": "1", "supply": "1"}]}
+NOW = 1_800_000_000.0
+
+
+def market():
+    return {"fetchedAt": "t", "coins": [{"code": "btc", "usdPrice": 100.0}, {"code": "sol", "usdPrice": 10.0}]}
+
+
+def test_caps_are_added_when_symbol_and_price_agree():
+    session = Session(CAPS)
+    doc = cm.with_caps(market(), None, session, "k", NOW)
+    assert doc["coins"][0] == {"code": "btc", "usdPrice": 100.0, "rank": 1, "marketCapUsd": 2001, "supply": 20}
+    assert doc["coins"][1] == {"code": "sol", "usdPrice": 10.0}
+    assert doc["capsAt"] == NOW and session.calls[0][1] == {"Authorization": "Bearer k"}
+
+
+def test_caps_are_carried_for_a_day_without_another_call():
+    first = cm.with_caps(market(), None, Session(CAPS), "k", NOW)
+    session = Session(CAPS)
+    doc = cm.with_caps(market(), first, session, "k", NOW + 86_000)
+    assert session.calls == [] and doc["coins"][0]["rank"] == 1 and doc["capsAt"] == NOW
+    cm.with_caps(market(), first, session, "k", NOW + 87_000)
+    assert len(session.calls) == 1
+
+
+def test_failed_call_keeps_old_values_and_waits_a_day():
+    first = cm.with_caps(market(), None, Session(CAPS), "k", NOW)
+    doc = cm.with_caps(market(), first, Session(requests.ConnectionError()), "k", NOW + 90_000)
+    assert doc["coins"][0]["rank"] == 1 and doc["capsAt"] == NOW + 90_000
+
+
+def test_no_key_adds_nothing():
+    session = Session(CAPS)
+    assert cm.with_caps(market(), None, session, "", NOW) == market() and session.calls == []
