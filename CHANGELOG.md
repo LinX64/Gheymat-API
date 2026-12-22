@@ -2,6 +2,7 @@
 
 ## Unreleased
 - A price that is wildly different between primary and live is checked against the last published value and no longer published when wrong.
+- The encrypted news log keeps the context needed for blind labelling; rows logged earlier are left out of the export.
 - Crypto market data: optional rank, market cap and supply, refreshed once a day.
 - Crypto daily history has a fallback when the usual fetch returns nothing.
 - News reads an additional optional feed list and allows up to 80 feeds.

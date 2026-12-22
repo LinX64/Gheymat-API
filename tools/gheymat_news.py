@@ -542,7 +542,8 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
             "title": item["title"][:300], "category": item.get("category"),
             "model_effect": raw if raw in LABELS_SEEN else None,
             "model_confidence": obj.get("confidence") if obj.get("confidence") in ("high", "low") else None,
-            "model": MODEL, "ranking_version": RANKING_VERSION})
+            "model": MODEL, "ranking_version": RANKING_VERSION,
+            "description": item["desc"], "summary_en": en, "summary_fa": fa})
     except Exception:
         pass
     return {"en": en, "fa": fa, "effect": effect, "shadowEffect": shadow}
