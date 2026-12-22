@@ -1,10 +1,10 @@
 # Paid data API Worker
 
-Key-protected JSON API over derived rates, history and forecasts. Deploy is manual; nothing here deploys itself.
+Key-protected JSON API over derived rates, history and forecasts. A push to master that touches this directory deploys it (`deploy-api-pro-worker.yml`); the same workflow can be started by hand on master.
 
 Setup
-- `npx wrangler kv namespace create KEYS`, then put the id in `wrangler.toml`.
-- Fill the `REPLACE_WITH_*` placeholders in `wrangler.toml` (KV namespace id, signing public keys). `npm run deploy` runs `npm run check-config` first and stops while any remain. The Worker always calls the production Stripe host; the e2e run redirects it with `test/e2e/entry.ts`, which is never deployed.
+- `npx wrangler kv namespace create KEYS`, then set the id as the repository variable `API_KV_NAMESPACE_ID`.
+- The deploy workflow fills the `REPLACE_WITH_*` placeholders in `wrangler.toml` from the repository variables `API_KV_NAMESPACE_ID` and `API_SIGNING_PUBLIC_KEYS` (a JSON map of key id to base64 public key). For a manual deploy, fill them with `scripts/fill-config.mjs` and do not commit the result. `npm run deploy` runs `npm run check-config` first and stops while any remain. The Worker always calls the production Stripe host; the e2e run redirects it with `test/e2e/entry.ts`, which is never deployed.
 - Secrets, names only: `npx wrangler secret put STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `GHEYMAT_PAYLOAD_KEY`.
 - Stripe webhook endpoint: `https://data.gheymatapp.com/v1/stripe/webhook`, events `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`.
 - Revoke a key by setting `status` to `"revoked"` in its `key:<sha256>` KV record. Reads are cached up to 60 seconds, so a revoked key can keep working for up to 60 seconds per Cloudflare location. Do not delete the record instead: a later subscription update can write it back.
