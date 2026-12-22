@@ -1171,7 +1171,8 @@ def _publish(args) -> int:
                             lambda logical: load_published(out, logical, SEALER),
                             signals_http=requests.Session(), archive_root=out,
                             refresh_news=not args.defer_news,
-                            live_prices=live_prices)
+                            live_prices=live_prices,
+                            crypto_codes=[i["code"] for i in instruments if i["kind"] == "crypto"])
         if os.environ.get("GHEYMAT_STATE_DIR"):
             try:
                 import live_close

@@ -621,3 +621,27 @@ def test_short_gram_history_gives_no_record():
     finally:
         ai.fc.build_forecast = saved
     assert "Gold" not in store.load("v1/ai/brief")["en"]
+
+
+def test_crypto_codes_forecast_from_their_history_without_touching_cards_or_counts():
+    store = Store()
+    store.write("v1/history/btc", {"code": "btc", "points": tf.walk(seed=7)})
+    store.write("v1/history/doge", {"code": "doge", "points": [{**p, "price": p["price"] / 1e9} for p in tf.walk(seed=7)]})
+    daily = daily_from({"usd": tf.walk(seed=7)})
+    summary = ai.publish(daily, store.write, store.load, NOW, crypto_codes=("btc", "doge", "sol"))
+    assert summary["published"] == ["usd", "btc", "doge"]
+    brief = store.docs["v1/ai/brief"]
+    assert brief["forecastCodes"] == ["usd", "btc", "doge"]
+    assert brief["cards"] == [{"kind": "forecast", "code": "usd"}]
+    assert brief["en"].endswith(ai.brief_text(1)[0])
+    doc = store.docs["v1/ai/forecast/doge"]
+    assert 0 < doc["low"] <= doc["likely"] <= doc["high"] < 1
+
+
+def test_crypto_has_its_own_budget_so_currencies_are_never_starved():
+    store = Store()
+    store.write("v1/history/btc", {"code": "btc", "points": tf.walk(seed=7)})
+    ticks = iter([0, 0, 0, 500])
+    summary = ai.publish(daily_from({"usd": tf.walk(seed=7)}), store.write, store.load, NOW,
+                         clock=lambda: next(ticks, 500), crypto_codes=("btc",))
+    assert summary["published"] == ["usd"] and summary["withheld"] == {"btc": "budget"}

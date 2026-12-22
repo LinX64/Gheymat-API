@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
+from statistics import median
 
 import requests
 import endpoints
@@ -45,6 +46,8 @@ OKX_IDS = {"bnb": "BNB-USDT"}
 DAY, WEEK = 1440, 10080
 OKX_PAGES = 10
 FRESH_DAYS = 1
+DEEP_DAYS = 1500
+SPLICE_TOLERANCE = 0.03
 
 
 def _date(ts: float) -> str:
@@ -71,6 +74,16 @@ def parse_okx(payload) -> list[tuple[str, float]]:
     return [p for p in out if p[1] > 0]
 
 
+def parse_deep(payload) -> list[tuple[str, float]] | None:
+    try:
+        if payload["code"] != "200000":
+            return None
+        out = [(_date(int(r[0])), float(r[2])) for r in payload["data"]]
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError, OSError):
+        return None
+    return sorted(p for p in out if p[1] > 0)
+
+
 def usd_close(daily: dict, date: str):
     pair = daily.get("codes", {}).get("usd", {}).get(date)
     if not pair:
@@ -85,7 +98,7 @@ def to_points(rows, quote: str, daily: dict, today: str) -> list[dict]:
         if date >= today:
             continue
         if quote == "usd":
-            price = round(close, 2) if close >= 1 else round(close, 6)
+            price = round(close, 2) if close >= 1 else float(f"{close:.6g}")
         else:
             rate = usd_close(daily, date)
             if not rate:
@@ -105,6 +118,31 @@ def merge_points(existing, new) -> list[dict]:
     merged = {p["date"]: p for p in new}
     merged.update({p["date"]: p for p in existing or [] if isinstance(p, dict) and "date" in p})
     return [merged[d] for d in sorted(merged)]
+
+
+def sharpen(existing, new) -> list[dict]:
+    precise = {p["date"]: p["price"] for p in new}
+
+    def better(point):
+        price = precise.get(point["date"])
+        if price is not None and price < 1 and point["price"] == round(price, 6):
+            return {**point, "price": price}
+        return point
+
+    return [better(p) for p in existing]
+
+
+def agrees(points, deeper) -> bool:
+    known = {p["date"]: p["price"] for p in points}
+    gaps = [abs(p["price"] / known[p["date"]] - 1) for p in deeper if known.get(p["date"])]
+    return bool(gaps) and median(gaps) <= SPLICE_TOLERANCE
+
+
+def fetch_deep(session, code: str, today: str, pace: float):
+    time.sleep(pace)
+    end = int(datetime.fromisoformat(today).replace(tzinfo=timezone.utc).timestamp())
+    params = {"type": "1day", "symbol": f"{code.upper()}-USDT", "startAt": end - DEEP_DAYS * 86400, "endAt": end}
+    return parse_deep(_get(session, endpoints.CANDLES_DEEP, params))
 
 
 def _get(session, url, params):
@@ -156,7 +194,7 @@ def run(session, instruments, daily, load, write, today: str | None = None, pace
         if inst.get("kind") != "crypto" or (code not in PAIRS and code not in OKX_IDS):
             continue
         old = load(f"v1/history/{code}")
-        if is_fresh(old, today):
+        if is_fresh(old, today) and "deep" in old:
             continue
         weekly = []
         if code in PAIRS:
@@ -167,11 +205,19 @@ def run(session, instruments, daily, load, write, today: str | None = None, pace
         points = to_points(days, quote, daily, today)
         if not points:
             continue
-        points = merge_points((old or {}).get("points"), points)
-        write(f"v1/history/{code}", {"code": code, "days": len(points), "points": points})
+        points = merge_points(sharpen((old or {}).get("points") or [], points), points)
+        deep = bool((old or {}).get("deep"))
+        if not deep and code != "usdt":
+            rows = fetch_deep(session, code, today, pace)
+            deep = rows is not None
+            older = to_points(rows or [], quote, daily, today)
+            if agrees(points, older):
+                points = merge_points(points, older)
+        write(f"v1/history/{code}", {"code": code, "days": len(points), "points": points, "deep": deep})
         long_old = load(f"v1/longhistory/{code}")
         coarse = weekly_points(weekly, quote, daily, points[0]["date"])
         coarse = merge_points((long_old or {}).get("points"), coarse)
+        coarse = [p for p in coarse if p["date"] < points[0]["date"]]
         if coarse:
             write(f"v1/longhistory/{code}", {"code": code, "days": len(coarse), "points": coarse, "source": "coarse-archive"})
         written += 1
