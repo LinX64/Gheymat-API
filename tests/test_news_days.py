@@ -1,15 +1,24 @@
+import base64
 import json
 import pathlib
 import sys
 from datetime import datetime, timezone
 
+import pytest
+
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import archive_store
 import gheymat_seal as gs
+import headline_log
 import news_days as nd
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def payload_key(monkeypatch):
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", base64.b64encode(bytes(range(32))).decode())
 
 
 def item(i, at, **kw):
@@ -76,7 +85,8 @@ def test_update_accumulates_and_keeps_generated_at(tmp_path):
     grown = nd.update(disk.write, disk.load, str(tmp_path), news2, later, log=lambda *_: None)
     assert grown["generatedAt"] == "2026-11-18T13:00:00Z"
     assert [d["day"] for d in grown["days"]] == ["2026-11-19", "2026-11-18"]
-    assert len(archive_store.load(str(tmp_path), nd.NAME)) == 2
+    sealed = tmp_path / "archive" / nd.SEALED_FILE
+    assert len(headline_log.read_sealed(sealed, headline_log.state_keys(None, nd.INFO))) == 2
 
 
 def test_update_seeds_from_published_when_state_missing(tmp_path):
@@ -134,3 +144,15 @@ def test_update_unions_state_and_published(tmp_path):
     archive_store.write(str(tmp_path), nd.NAME, [{"date": "2026-11-18", "items": [item("b", "2026-11-18T10:00:00Z")]}], 0)
     out = nd.update(disk.write, disk.load, str(tmp_path), {"items": []}, NOW, log=lambda *_: None)
     assert {i["id"] for d in out["days"] for i in d["items"]} == {"a", "b"}
+
+
+def test_state_media_flag_is_kept_in_the_archive_and_omitted_otherwise():
+    disk = Disk()
+    news = {"items": [{**item("a", "2026-11-18T10:00:00Z"), "stateMedia": True},
+                      {**item("b", "2026-11-18T09:00:00Z"), "stateMedia": False},
+                      item("c", "2026-11-18T08:00:00Z")]}
+    nd.update(disk.write, disk.load, None, news, NOW)
+    doc = nd.update(disk.write, disk.load, None, {"items": []}, NOW)
+    rows = {r["id"]: r for r in doc["days"][0]["items"]}
+    assert rows["a"]["stateMedia"] is True
+    assert set(rows["b"]) == set(rows["c"]) == set(nd.FIELDS)

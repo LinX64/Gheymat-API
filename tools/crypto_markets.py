@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import requests
@@ -27,9 +28,9 @@ def _rows(items, key: str, separator: str, high: str, low: str, volume: str, cha
         traded, last = usd_ticker.positive(item.get(volume)), usd_ticker.positive(item.get("last"))
         try:
             moved = round(float(item.get(change)) * scale, 2)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if top and bottom and traded and last:
+        if math.isfinite(moved) and top and bottom and traded and last:
             stats[code] = {"change24h": moved, "high24h": top, "low24h": bottom, "volume24h": round(traded), "last": last}
     return stats
 

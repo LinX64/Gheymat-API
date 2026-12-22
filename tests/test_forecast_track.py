@@ -400,7 +400,7 @@ def test_nonce_differs_between_two_writes_of_the_same_content(tmp_path):
     state["changed"] = True
     assert ft.flush(state) is True
     second = base64.b64decode((tmp_path / LOG_FILE).read_bytes())
-    assert first[:ft.NONCE_LEN] != second[:ft.NONCE_LEN] and first != second
+    assert first[:12] != second[:12] and first != second
     assert read_log(tmp_path) == [state["records"][BASIS]]
 
 

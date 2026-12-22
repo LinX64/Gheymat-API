@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import time
 
+from usd_ticker import invalid, positive
+
 THIRD_MAP = {
     "usd": ("currency", "usd"),
     "eur": ("currency", "eur"),
@@ -50,16 +52,15 @@ def snapshot_from_prices(prices, instruments: list[dict], now_iso: str, seq: int
             continue
         rate = _row(ins)
         if ins["kind"] in ("currency", "coin"):
+            if invalid(getattr(asset, "sell", None)) or invalid(getattr(asset, "buy", None)):
+                continue
             sell, buy = _to_int(getattr(asset, "sell", None)), _to_int(getattr(asset, "buy", None))
             if sell is None and buy is None:
                 continue
             rate["sell"], rate["buy"] = sell, buy
         else:
-            try:
-                price = float(getattr(asset, "price", None))
-            except (TypeError, ValueError):
-                continue
-            if not price:
+            price = positive(getattr(asset, "price", None))
+            if price is None:
                 continue
             rate["price"] = price
         rates.append(rate)
@@ -137,12 +138,12 @@ def third_snapshot(instruments: list[dict], now_iso: str, seq: int, source_error
             value = modules[module].get_price(key, toman=True)
             rate = _row(ins)
             if ins["kind"] == "gold":
-                price = float(value)
-                if not price > 0:
+                price = positive(value)
+                if price is None:
                     continue
                 rate["price"] = price
             else:
-                sell = _to_int(value)
+                sell = None if invalid(value) else _to_int(value)
                 if sell is None:
                     continue
                 rate["sell"] = sell

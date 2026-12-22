@@ -12,6 +12,8 @@ import gheymat_forecast as fc
 import gheymat_news
 import gheymat_signals
 import news_archive
+import news_icons
+import news_summary
 import signal_shadow
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
@@ -19,6 +21,7 @@ BUDGET_SECONDS = 120.0
 CRYPTO_BUDGET_SECONDS = 60.0
 CRYPTO_MIN_PRICE = 0.01
 BRIEF_NEWS_CARDS = 3
+BRIEF_ICON_ROOM = 48 * 1024
 CARD_PRIORITY = ("usd", "eur", "gram", "emami", "gbp", "aed", "try", "usdt", "btc")
 SHARP_MOVE = 0.03
 WEEK_ENTRIES = 7
@@ -113,6 +116,24 @@ def move_points(code: str, daily: dict, load_doc) -> list[dict]:
             if isinstance(r, dict) and isinstance(r.get("date"), str) and isinstance(r.get("price"), (int, float)) and r["price"] > 0]
 
 
+def brief_summary(state_dir, previous, now: datetime, env=None) -> dict:
+    previous = previous if isinstance(previous, dict) else {}
+    summary = news_summary.current(state_dir, now, previous.get("summary"), env)
+    if summary is None:
+        return {}
+    cache = {**(previous.get("icons") or {}), **news_icons.load(state_dir)}
+    points, icons = news_icons.attach(summary["points"], cache, BRIEF_ICON_ROOM)
+    return {"summary": {**summary, "points": points}, **({"icons": icons} if icons else {})}
+
+
+def safe_summary(state_dir, previous, now: datetime, log, env=None) -> dict:
+    try:
+        return brief_summary(state_dir, previous, now, env)
+    except Exception as e:
+        log(f"ai: brief summary skipped: {type(e).__name__}")
+        return {}
+
+
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
@@ -190,8 +211,10 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         en, fa = " ".join(en_parts + [en]), " ".join(fa_parts + [fa])
     previous_brief = load_doc("v1/ai/brief")
     cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
-    brief = {"generatedAt": generated_at, "en": en, "fa": fa, "cards": cards, "forecastCodes": published}
-    if isinstance(previous_brief, dict) and all(previous_brief.get(k) == brief[k] for k in ("en", "fa", "cards", "forecastCodes")):
+    brief = {"generatedAt": generated_at, "en": en, "fa": fa, "cards": cards, "forecastCodes": published,
+             **safe_summary(archive_root, previous_brief, now, log, env)}
+    if isinstance(previous_brief, dict) and all(
+            previous_brief.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
         brief = previous_brief
     write_doc("v1/ai/brief", brief)
     return {"published": published, "rebuilt": rebuilt, "resealed": resealed, "withheld": withheld}
@@ -259,7 +282,7 @@ def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=
     try:
         import news_days
         news_days.update(write_doc, load_doc, state_dir, load_doc(gheymat_news.LOGICAL),
-                         now or datetime.now(timezone.utc), log)
+                         now or datetime.now(timezone.utc), log, env=env)
     except Exception as e:
         log(f"ai: news archive skipped: {type(e).__name__}")
     signal_ctx = signal_context(signals_http, archive_root, now, log) if SIGNALS_ENABLED and signals_http is not None else None

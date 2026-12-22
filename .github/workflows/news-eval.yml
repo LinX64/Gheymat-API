@@ -1,0 +1,62 @@
+name: News model compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Model to ask'
+        type: choice
+        required: true
+        options:
+          - claude-haiku-5-5
+          - claude-sonnet-5-6
+          - claude-opus-5-6
+
+concurrency:
+  group: gheymat-news-eval
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    name: Compare
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Restore feed state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            dist
+            .feed-state
+          key: feed-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: feed-state-
+
+      - name: Compare
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
+          GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
+          MODEL: ${{ inputs.model }}
+        run: python tools/news_compare.py --model "$MODEL" --state-dir .feed-state --out .news-out/news.bin
+
+      - name: Upload sealed result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: news-eval-${{ inputs.model }}
+          path: .news-out/news.bin
+          retention-days: 14
+          if-no-files-found: ignore
+          include-hidden-files: true

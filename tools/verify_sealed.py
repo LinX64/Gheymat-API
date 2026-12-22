@@ -88,6 +88,7 @@ def verify(dist: Path, payload_key: bytes, public_keys: dict[int, Ed25519PublicK
     if len(text) > MAX_ENVELOPE_BYTES:
         raise ValueError("envelope too large")
     snapshot = open_envelope(json.loads(text), payload_key, public_keys, LOGICAL, max_age=max_age)
+    json.dumps(snapshot, allow_nan=False)
     rates = snapshot.get("rates")
     if not isinstance(rates, list):
         raise ValueError("no rates")

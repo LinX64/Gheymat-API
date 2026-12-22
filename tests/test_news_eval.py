@@ -85,7 +85,7 @@ def test_load_labels_empty(tmp_path):
 
 
 def result(n, acc, hc_acc):
-    return {"n": n, "accuracy": acc, "high_confidence": {"n": 50, "accuracy": hc_acc}}
+    return {"n": n, "accuracy": acc, "opposite_direction": 0.0, "high_confidence": {"n": 50, "accuracy": hc_acc}}
 
 
 def test_passes_thresholds():
@@ -98,7 +98,7 @@ def test_passes_thresholds():
 
 
 def test_passes_needs_enough_high_confidence_items():
-    thin = {"n": 200, "accuracy": 0.9, "high_confidence": {"n": 49, "accuracy": 1.0}}
+    thin = {"n": 200, "accuracy": 0.9, "opposite_direction": 0.0, "high_confidence": {"n": 49, "accuracy": 1.0}}
     assert not ne.passes(thin)
     assert ne.passes(thin, min_high_confidence_n=49)
 
@@ -133,3 +133,12 @@ def test_cli_bad_predictions(tmp_path):
     assert ne.main(["--labels", lab, "--predictions", bad]) == 2
     short = write(tmp_path / "short.jsonl", [{"id": "i0", "effect": "usd_up", "confidence": "high"}])
     assert ne.main(["--labels", lab, "--predictions", short]) == 2
+
+
+def test_passes_rejects_more_than_three_percent_opposite_direction():
+    right = [("usd_up", "usd_up", "high")] * 193
+    wrong = [("usd_up", "usd_down", "low"), ("gold_down", "usd_up", "low")]
+    assert ne.passes(ne.score(right + wrong * 3 + [("neutral", "neutral", "low")]))
+    r = ne.score(right + wrong * 3 + [("coins_up", "coins_down", "low")])
+    assert r["opposite_direction"] == 7 / 200
+    assert not ne.passes(r)

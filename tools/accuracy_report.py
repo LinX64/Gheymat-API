@@ -261,11 +261,11 @@ def track_stats(feed_dir, env) -> dict:
         import forecast_track
         import gheymat_forecast as fc
         import headline_log
-        master = headline_log.master_key(env)
+        keys = headline_log.state_keys(env, forecast_track.INFO)
         path = Path(feed_dir) / forecast_track.FILE_NAME
-        if master is None or not path.is_file():
+        if not keys or not path.is_file():
             return out
-        records = forecast_track._decrypt(forecast_track._derive(master), path.read_bytes())
+        records = forecast_track._decrypt(keys, path.read_bytes())
     except Exception:
         return out
     by_date: dict = {}

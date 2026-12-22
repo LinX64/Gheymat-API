@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+## 1.12.0 (2026-12-23)
+
+Hardening and news release. No client changes needed.
+
+- Checks: each test file can run on its own, a coverage floor is enforced, and the deploy tool gets weekly dependency updates.
+- Paid API: lookups for unknown codes count toward the daily limit.
+- Publisher hardening: hash-locked dependencies, price messages sent after the deploy, and time limits on the story step.
+- Telegram price posts go out at most once every 6 hours, so app posts stay visible.
+- The pinned Telegram welcome post leads with the AI explanation, alerts and the download buttons.
+- Price inputs and published documents are validated more strictly, and unusual moves between the main price inputs are confirmed before they are published.
+- News items can carry an optional `stateMedia` flag, set per feed in the private feed list.
+- The daily brief can carry a short AI summary of the headlines, in English and Persian.
+- News items and summary points can carry a small source icon, fetched by the publisher.
 - Each publish draws a 1080x1920 price picture (dollar, euro, pound, lira) at `social/rates-<UTC hour>.jpg` for the Instagram story. Prices older than 30 minutes draw nothing.
 - The Instagram price story posts at about 12:00 and 20:30 Tehran time through the Instagram API. It stays off until the `INSTAGRAM_TOKEN` secret is set.
+- Carried state can be keyed from a new server-only secret, `GHEYMAT_STATE_KEY`; existing state is read and moved over.
+- News archive, summary and icon state are stored encrypted, and the icon fetch and paid API checks are tighter.
 
 ## 1.11.0 (2026-12-22)
 

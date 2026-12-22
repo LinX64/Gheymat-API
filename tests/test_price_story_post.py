@@ -1,5 +1,6 @@
 import pathlib
 import sys
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -103,3 +104,29 @@ def test_publishing_is_never_repeated():
     with pytest.raises(post.StoryError):
         go(http)
     assert http.failed == 1
+
+
+def test_the_whole_run_has_a_deadline_that_a_retry_cannot_swallow(monkeypatch, capsys):
+    class Slow(Http):
+        def request(self, method, url, headers, timeout, **kwargs):
+            self.tried = getattr(self, "tried", 0) + 1
+            time.sleep(5)
+
+    http = Slow()
+    monkeypatch.setenv("INSTAGRAM_TOKEN", "secret-token")
+    monkeypatch.setattr(post, "DEADLINE_SECONDS", 1)
+    monkeypatch.setattr(post.requests, "Session", lambda: http)
+    monkeypatch.setattr(post, "slot_start", lambda now: NOON)
+    started = time.monotonic()
+    assert post.main() == 1
+    assert time.monotonic() - started < 3
+    assert http.tried == 1 and http.sent == []
+    assert "::error::price story: out of time" in capsys.readouterr().out
+
+
+def test_the_deadline_leaves_room_for_the_alert_step():
+    assert post.DEADLINE_SECONDS == 25
+
+
+def test_one_hung_request_leaves_time_for_the_retry():
+    assert post.REQUEST_SECONDS * 2 < post.DEADLINE_SECONDS

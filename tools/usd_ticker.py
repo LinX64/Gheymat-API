@@ -80,7 +80,7 @@ def parse(payload) -> dict[str, float]:
     for code, (_, alias) in PAIRS.items():
         try:
             price = float(result[alias]["c"][0])
-        except (KeyError, IndexError, TypeError, ValueError):
+        except (KeyError, IndexError, TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(price) and price > 0:
             prices[code] = price
@@ -106,9 +106,19 @@ def get_payload(session, pairs: str, timeout: float):
 def positive(value):
     try:
         price = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return price if math.isfinite(price) and price > 0 else None
+
+
+def invalid(value) -> bool:
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        return False
+    except OverflowError:
+        return True
+    return not (math.isfinite(price) and price >= 0)
 
 
 def usdt_quoted(last_by_symbol: dict, separator: str) -> dict[str, float]:
@@ -179,7 +189,7 @@ def merge(primary: dict[str, float], second: dict[str, float], third: dict[str, 
             third.get(code) and third[code] * rate,
         ]
         price = combine([v for v in values if v], primary.get(code))
-        if price:
+        if price and math.isfinite(price):
             prices[code] = price
     return prices
 
@@ -215,11 +225,13 @@ def fetch(session, stats: tuple[dict, dict] | None = None) -> dict[str, float]:
     return prices
 
 
-def new_rows(prices: dict[str, float], instruments: list[dict]) -> list[dict]:
+def new_rows(prices: dict[str, float], instruments: list[dict], taken: set[str] | None = None) -> list[dict]:
     rows = []
     for ins in instruments:
         code = ins["code"]
-        if ins["kind"] != "crypto" or ins["quote"] != "usd" or ins.get("bonbast_key") or code not in prices:
+        fallback = code == "btc" and taken is not None and code not in taken
+        if ins["kind"] != "crypto" or ins["quote"] != "usd" or (ins.get("bonbast_key") and not fallback) \
+                or code not in prices:
             continue
         rows.append({
             "code": code, "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
@@ -236,6 +248,6 @@ def annotate(rates: list[dict], prices: dict[str, float]) -> list[dict]:
         if r["kind"] != "crypto" or r["code"] not in prices:
             continue
         r["usdPrice"] = prices[r["code"]]
-        if r["quote"] == "usd" and usdt:
+        if r["quote"] == "usd" and usdt and math.isfinite(prices[r["code"]] * usdt):
             r["tomanPrice"] = float(round(prices[r["code"]] * usdt))
     return rates
