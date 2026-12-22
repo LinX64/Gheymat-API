@@ -117,6 +117,18 @@ def test_cache_persists_hits_and_misses_between_runs(tmp_path):
     assert asked[2:] == ["b.example"]
 
 
+def test_the_cache_is_sealed_and_is_not_written_without_a_key(tmp_path, monkeypatch):
+    url = "https://a.example/1"
+    icons.refresh(str(tmp_path), [url], NOW, lambda host: png())
+    stored = b"".join(p.read_bytes() for p in tmp_path.iterdir())
+    assert icons.key_of(url).encode() not in stored and base64.b64encode(png()) not in stored
+    monkeypatch.delenv("GHEYMAT_PAYLOAD_KEY")
+    monkeypatch.delenv("GHEYMAT_STATE_KEY", raising=False)
+    bare = tmp_path / "bare"
+    assert icons.refresh(str(bare), [url], NOW, lambda host: png()) and not bare.exists()
+    assert icons.load(str(tmp_path)) == {}
+
+
 def test_attach_sets_the_key_only_when_an_icon_exists_and_fits():
     cache = {icons.key_of("https://a.example/1"): "QUJD"}
     rows = [{"url": "https://a.example/1"}, {"url": "https://b.example/1", "icon": "stale"}]

@@ -14,7 +14,10 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
-CACHE_FILE = "news_icons.json"
+import headline_log
+
+CACHE_FILE = "news_icons.enc"
+INFO = b"news-icons"
 HIT_TTL = timedelta(days=7)
 MISS_TTL = timedelta(days=1)
 MAX_ICON_BYTES = 8 * 1024
@@ -155,11 +158,13 @@ def fetch_icon(host: str, http=None, resolve=resolve_host, clock=time.monotonic)
 def entries(state_dir) -> dict:
     if not state_dir:
         return {}
+    keys = headline_log.state_keys(info=INFO)
+    if not keys:
+        return {}
     try:
-        with open(os.path.join(state_dir, CACHE_FILE), encoding="utf-8") as handle:
-            raw = json.load(handle)
+        raw = headline_log.read_sealed(os.path.join(state_dir, CACHE_FILE), keys)
         return {k: v for k, v in raw.items() if isinstance(v, dict) and isinstance(v.get("at"), str)}
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, headline_log.LogError):
         return {}
 
 
@@ -201,13 +206,10 @@ def refresh(state_dir, urls, now: datetime, fetch=fetch_icon, clock=time.monoton
         previous = (raw.get(key) or {}).get("png")
         raw[key] = {"png": base64.b64encode(body).decode("ascii") if body else previous, "at": stamp}
     raw = dict(sorted(raw.items(), key=lambda e: e[1]["at"], reverse=True)[:MAX_CACHED])
-    if due:
+    keys = headline_log.state_keys(info=INFO)
+    if due and keys:
         try:
-            os.makedirs(state_dir, exist_ok=True)
-            target = os.path.join(state_dir, CACHE_FILE)
-            with open(target + ".tmp", "w", encoding="utf-8") as handle:
-                json.dump(raw, handle)
-            os.replace(target + ".tmp", target)
+            headline_log.write_sealed(os.path.join(state_dir, CACHE_FILE), keys, raw)
         except OSError:
             pass
     return images(raw)
