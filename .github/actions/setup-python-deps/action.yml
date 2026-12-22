@@ -11,4 +11,5 @@ runs:
         cache-dependency-path: requirements*.txt
     - name: Install
       shell: bash
-      run: pip install -q --require-hashes --only-binary :all: -r requirements.txt
+      run: |
+        pip install -q --require-hashes --only-binary :all: -r requirements.txt
