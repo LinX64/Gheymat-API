@@ -491,10 +491,6 @@ def switch_outcome(daily: dict, codes: list, partial: bool, clock, started: floa
         return _undecided("NA", challenger, since)
 
 
-def _round(value) -> str:
-    return "n/a" if value is None else f"{value:.2f}"
-
-
 def _emit(env, **values) -> None:
     path = env.get("GITHUB_OUTPUT", "")
     if not path:

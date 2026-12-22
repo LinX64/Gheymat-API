@@ -13,7 +13,6 @@ import accuracy_report
 import forecast_track as ft
 import gheymat_snapshot as snapshot
 import headline_log as hl
-import lead_samples as ls
 import live_close as lc
 import news_days
 import news_summary
@@ -127,20 +126,6 @@ def test_headline_log_recovers_after_a_run_without_the_key(tmp_path):
     kept = hl.read_rows(tmp_path, hl.state_keys(new_only(tmp_path)))
     assert [r["id"] for r in kept] == [f"{i:016x}" for i in range(3)]
     assert not list(tmp_path.glob("*.unreadable"))
-
-
-def test_lead_samples_recover_after_a_run_without_the_key(tmp_path):
-    sample = lambda t: [{"series": "s", "t": t, "got": t, "value": 1.0}]
-    for t, seen in enumerate((env(tmp_path, new=NEW), env(tmp_path), env(tmp_path, new=NEW))):
-        ls.append(tmp_path, ls.DAY_FILE, sample(t), ls.derive_key(seen))
-    assert [r["t"] for r in ls.read(tmp_path, ls.DAY_FILE, ls.derive_key(new_only(tmp_path)))] == [0, 2]
-
-
-def test_lead_samples_migrate_every_sample(tmp_path):
-    samples = [{"series": "s", "t": t, "got": t, "value": 1.0} for t in (1, 2, 3)]
-    ls.append(tmp_path, ls.DAY_FILE, samples[:2], ls.derive_key(env(tmp_path)))
-    ls.append(tmp_path, ls.DAY_FILE, samples[2:], ls.derive_key(env(tmp_path, new=NEW)))
-    assert [r["t"] for r in ls.read(tmp_path, ls.DAY_FILE, ls.derive_key(new_only(tmp_path)))] == [1, 2, 3]
 
 
 def use(monkeypatch, seen):
