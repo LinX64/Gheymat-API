@@ -725,8 +725,8 @@ def test_load_sources_matrix():
     assert parsed == [
         {"name": "A", "url": "https://x.example/a", "lang": None, "category": "fx", "max_items": 5, "keywords_only": True},
         {"name": "B", "url": "https://x.example/b", "lang": None, **defaults}]
-    many = [{"name": f"N{i}", "url": f"https://x.example/{i}"} for i in range(46)]
-    assert len(news.load_sources(secret(many))) == news.MAX_SOURCES == 45
+    many = [{"name": f"N{i}", "url": f"https://x.example/{i}"} for i in range(81)]
+    assert len(news.load_sources(secret(many))) == news.MAX_SOURCES == 80
 
 
 def test_config_line_and_zero_source_warning_never_show_names_or_urls():
@@ -1190,7 +1190,7 @@ def test_extra_sources_are_appended_and_deduplicated_by_url():
 
 
 def test_limits_are_raised():
-    assert news.MAX_SOURCES == 45 and news.FETCH_THREADS == 12
+    assert news.MAX_SOURCES == 80 and news.FETCH_THREADS == 12
 
 
 def test_extra_sources_are_fetched_and_never_logged():
@@ -1307,3 +1307,12 @@ def test_broken_health_file_counts_as_empty(tmp_path):
 def test_no_state_dir_means_no_health_file_and_still_logs():
     _, _, logs, _ = run(feeds={FEED: Resp(500), FEED2: Resp(500)}, env=ENV2)
     assert len(health_lines(logs)) == 1
+
+
+def test_more_sources_are_added_to_the_current_list():
+    def entry(n):
+        return {"name": f"s{n}", "url": f"https://s{n}.example/feed", "lang": "en"}
+    env = {"GHEYMAT_AI_SOURCES": json.dumps([entry(1)]), "GHEYMAT_AI_SOURCES_EXTRA": json.dumps([entry(2)]),
+           "GHEYMAT_AI_SOURCES_MORE": json.dumps([entry(n) for n in range(3, 70)])}
+    sources, rejected = news.parse_sources(env)
+    assert [s["name"] for s in sources][:3] == ["s1", "s2", "s3"] and len(sources) == 69 and rejected == 0

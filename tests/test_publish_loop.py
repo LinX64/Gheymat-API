@@ -159,6 +159,8 @@ def base_environ(**extra):
         "ANTHROPIC_API_KEY": "ak",
         "GHEYMAT_AI_SOURCES": "src",
         "GHEYMAT_AI_SOURCES_EXTRA": "extra",
+        "GHEYMAT_AI_SOURCES_MORE": "more",
+        "MARKET_CAPS_KEY": "cck",
         "GHEYMAT_SIGNING_KEY": "sk",
         "GHEYMAT_PAYLOAD_KEY": "pk",
         "CLOUDFLARE_API_TOKEN": "cft",
@@ -569,12 +571,12 @@ def test_wrangler_setup_success():
     assert loop.mirror is True
     npm = [c for c in env.calls if c[0] == "npm"]
     assert len(npm) == 1 and npm[0][1][-1] == "wrangler@4.159.0" and npm[0][3] == 300
-    for key in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", *STORE_KEYS):
+    for key in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", *STORE_KEYS):
         assert key not in npm[0][2]
     create = [c for c in env.calls if c[0] == "create"][0]
     assert create[1][-5:] == ["project", "create", "gheymat-feed", "--production-branch", "master"]
     assert create[2]["WRANGLER_SEND_METRICS"] == "false" and create[3] == 120
-    for key in ("GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", *STORE_KEYS):
+    for key in ("GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", *STORE_KEYS):
         assert key not in create[2]
     assert create[2]["CLOUDFLARE_API_TOKEN"] == "cft" and create[2]["CLOUDFLARE_ACCOUNT_ID"] == "cfa"
 
@@ -647,7 +649,7 @@ def test_deploy_env_is_scrubbed():
     loop, env = make(3)
     loop.serve()
     deploy = env.envs("deploy")[0]
-    for key in ("GH_TOKEN", "GHEYMAT_SIGNING_KEY", "GHEYMAT_PAYLOAD_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", *STORE_KEYS):
+    for key in ("GH_TOKEN", "GHEYMAT_SIGNING_KEY", "GHEYMAT_PAYLOAD_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", *STORE_KEYS):
         assert key not in deploy
     assert "FCM_SERVICE_ACCOUNT" in pl.APP_SECRETS
     assert "FCM_SERVICE_ACCOUNT" not in deploy
@@ -1507,3 +1509,10 @@ def test_mask_hides_private_key_from_parsed_secret():
     loop, env = make(3, FCM_SERVICE_ACCOUNT=secret)
     assert loop.mask("x PRIVATE-KEY-BYTES y") == "x *** y"
     assert loop.mask(f"x {secret} y") == "x *** y"
+
+
+def test_only_the_snapshot_build_gets_the_market_caps_key():
+    loop, env = make(5)
+    loop.serve()
+    holders = {call[0] for call in env.calls if len(call) > 2 and isinstance(call[2], dict) and call[2].get("MARKET_CAPS_KEY")}
+    assert holders == {"prices", "slow"}

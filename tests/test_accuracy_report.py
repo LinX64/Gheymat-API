@@ -325,7 +325,8 @@ ALLOWED = re.compile(
     + r"|report: range r\d " + COUNTS + r"|report: range-since r\d " + COUNTS
     + r"|report: range after-flat n=\d+ inside=\d+|report: range skipped=\d+|report: range partial"
     r"|report: checks quality_recent=\d+ archive_compared=\d+ archive_over1=\d+ archive_over3=\d+ "
-    r"live_days=\d+ live_low_days=\d+|report: withheld( [a-z-]+=\d+)+")
+    r"live_days=\d+ live_low_days=\d+|report: withheld( [a-z-]+=\d+)+"
+    r"|report: crypto codes=\d+ missing=\d+ unreadable=\d+ quality_issues=\d+ quality_recent=\d+ stale=\d+ short=\d+")
 
 
 def daily_of(codes):
@@ -363,6 +364,7 @@ def test_report_round_trip_and_clean_logs(monkeypatch, tmp_path):
     body = json.loads(night_export.decrypt_report(private.read_bytes(), sealed))
     assert set(body["codes"]) == {"alpha", "beta"}
     assert body["partial"] is False and body["archiveVsLive"]["compared"] == 1
+    assert body["cryptoHistory"]["codes"] == {} and "btc" in body["cryptoHistory"]["missing"]
     assert "alpha" not in sealed.decode()
     text = "\n".join(logs)
     assert "alpha" not in text and "beta" not in text
@@ -842,3 +844,111 @@ def test_switch_outcome_runs_the_real_methods():
     assert set(out["watched"]) == set(fc.WATCHED) and out["watchedPartial"] is False
     assert json.loads(json.dumps(out)) == out
     assert SWITCH_LINE.fullmatch(ar.switch_line(out))
+
+
+def points(prices, start=date(2026, 11, 1), step=1):
+    return [{"date": (start + timedelta(days=i * step)).isoformat(), "price": p} for i, p in enumerate(prices)]
+
+
+TODAY = date(2026, 11, 20)
+
+
+def flags(code, quote, pts, rates=None):
+    daily = {"codes": {"usd": {d: [r, r] for d, r in (rates or {}).items()}}}
+    return ar.crypto_quality(code, quote, pts, daily, TODAY)
+
+
+@pytest.mark.parametrize("prices,jumps", [([10, 13, 9.5], 0), ([10, 16], 1), ([10, 4.9], 1)])
+def test_crypto_jump_threshold_is_wide_for_volatile_codes(prices, jumps):
+    assert flags("aaa", "usd", points(prices))["jumps"] == jumps
+
+
+def test_crypto_gap_is_strict_only_for_usd_quotes():
+    pts = points([10, 11, 12], step=4)
+    assert flags("aaa", "usd", pts)["gaps"] == 2
+    assert flags("aaa", "toman", pts)["gaps"] == 0
+
+
+def test_crypto_flat_run_limit_and_stable_exemption():
+    assert flags("aaa", "usd", points([5] * 5))["flatRuns"] == 0
+    assert flags("aaa", "usd", points([5] * 6))["flatRuns"] == 1
+    assert flags("usdt", "toman", points([5] * 6))["flatRuns"] == 0
+
+
+def test_stable_is_compared_with_the_dollar_rate():
+    rates = {p["date"]: 100000 for p in points([0, 0])}
+    assert flags("usdt", "toman", points([100500, 99800]), rates)["issues"] is False
+    off = flags("usdt", "toman", points([100000, 95000]), rates)
+    assert off["offPeg"] == 1 and off["issues"] and off["recentIssues"]
+
+
+def test_crypto_stale_and_short():
+    old = flags("aaa", "usd", points([10, 11], start=date(2026, 11, 1)))
+    assert old["stale"] is True and old["short"] is True
+    long = flags("aaa", "usd", points([10 + i % 3 for i in range(400)], start=date(2025, 10, 17)))
+    assert long["stale"] is False and long["short"] is False
+
+
+def crypto_run(monkeypatch, tmp_path, docs):
+    stub_eval(monkeypatch)
+
+    def fetch(env, work, seconds=60):
+        for code, pts in docs.items():
+            path = Path(work) / "pages" / "v1" / "history" / code
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"code": code, "points": pts}))
+        return daily_of(["alpha"])
+    monkeypatch.setattr(ar, "fetch_daily", fetch)
+    logs = []
+    assert ar.run({"GITHUB_OUTPUT": str(tmp_path / "o")}, CLOSED, logs.append, lambda: 0.0) == 0
+    assert all(ALLOWED.fullmatch(line) for line in logs), logs
+    return logs
+
+
+def test_crypto_section_is_separate_and_counts_only(monkeypatch, tmp_path):
+    logs = crypto_run(monkeypatch, tmp_path, {"btc": points([10, 30]), "eth": points([1000, 1001], TODAY)})
+    total = sum(1 for i in json.loads((Path(ar.__file__).parent / "instruments.json").read_text())
+                if i["kind"] == "crypto")
+    assert f"report: crypto codes=2 missing={total - 2} unreadable=0 quality_issues=1 quality_recent=1 stale=1 short=2" in logs
+    assert any(line.startswith("report: codes=1 passing=1 quality_issues=0 ") for line in logs)
+
+
+def test_crypto_failure_keeps_the_main_report(monkeypatch, tmp_path):
+    monkeypatch.setattr(ar, "crypto_history_scan", lambda *a: 1 / 0)
+    logs = crypto_run(monkeypatch, tmp_path, {})
+    assert "report: crypto history failed (ZeroDivisionError)" in logs
+    assert any(line.startswith("report: codes=1 ") for line in logs)
+
+
+def test_crypto_corrupt_document_is_unreadable_not_missing(monkeypatch, tmp_path):
+    logs = crypto_run(monkeypatch, tmp_path, {"btc": points(["x", "y"], TODAY)})
+    total = sum(1 for i in json.loads((Path(ar.__file__).parent / "instruments.json").read_text())
+                if i["kind"] == "crypto")
+    assert any(line.startswith(f"report: crypto codes=0 missing={total - 1} unreadable=1 ") for line in logs)
+
+
+def test_crypto_unopenable_documents_are_unreadable_not_missing(monkeypatch, tmp_path):
+    import gheymat_seal
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
+    monkeypatch.setenv("GHEYMAT_SIGNING_KEY", KEY)
+    sealer = gheymat_seal.Sealer.from_env()
+    other = gheymat_seal.Sealer(bytes(range(32)), gheymat_seal.Ed25519PrivateKey.generate())
+
+    def put(relative, text):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def sealed(code, signer):
+        logical = f"v1/history/{code}"
+        put(sealer.opaque_path(logical), json.dumps(signer.seal(logical, {"code": code, "points": points([1, 2])})))
+
+    sealed("btc", sealer)
+    sealed("eth", other)
+    put(sealer.opaque_path("v1/history/ton"), "{broken")
+    put("v1/history/usdt", "{broken")
+
+    out = ar.crypto_history_scan(tmp_path, {"codes": {}}, TODAY)
+    assert set(out["codes"]) == {"btc"}
+    assert sorted(out["unreadable"]) == ["eth", "ton", "usdt"]
+    assert "sol" in out["missing"] and not set(out["missing"]) & {"btc", "eth", "ton", "usdt"}

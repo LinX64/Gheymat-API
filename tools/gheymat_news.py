@@ -46,7 +46,7 @@ SUMMARY_MAX = 140
 TITLE_MAX = 300
 TEXT_MAX = 600
 FEED_MAX_BYTES = 2_000_000
-MAX_SOURCES = 45
+MAX_SOURCES = 80
 DEFAULT_MAX_ITEMS = 15
 CATEGORIES = ("fx", "gold", "oil", "sanctions", "politics", "economy", "general")
 CATEGORY_PRIOR = {"fx": 1.5, "gold": 1.5, "oil": 1.5, "sanctions": 1.5, "economy": 1.0, "politics": 0.5, "general": 0.0}
@@ -297,7 +297,7 @@ def parse_sources(env) -> tuple[list[dict], int]:
     main = source_list(env.get("GHEYMAT_AI_SOURCES"))
     if main is None:
         return [], 0
-    raw = main + (source_list(env.get("GHEYMAT_AI_SOURCES_EXTRA")) or [])
+    raw = main + [e for name in ("GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE") for e in source_list(env.get(name)) or []]
     sources, seen, rejected = [], set(), 0
     for entry in raw:
         if not isinstance(entry, dict):
@@ -542,7 +542,8 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
             "title": item["title"][:300], "category": item.get("category"),
             "model_effect": raw if raw in LABELS_SEEN else None,
             "model_confidence": obj.get("confidence") if obj.get("confidence") in ("high", "low") else None,
-            "model": MODEL, "ranking_version": RANKING_VERSION})
+            "model": MODEL, "ranking_version": RANKING_VERSION,
+            "description": item["desc"], "summary_en": en, "summary_fa": fa})
     except Exception:
         pass
     return {"en": en, "fa": fa, "effect": effect, "shadowEffect": shadow}
