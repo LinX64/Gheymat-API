@@ -8,9 +8,14 @@ import pytest
 
 from test_live_first import INSTRUMENTS, clean_env, iso, mod, run_main
 from test_assemble_site import CODE, KEY_ENV, MASTER, PUBLIC, SEALER, SIGNING
+from test_gheymat_forecast import NOW, TODAY, walk
 
+import accuracy_report
 import assemble_site as asm
 import crypto_markets
+import forecast_report
+import gheymat_ai
+import gheymat_forecast as fc
 import gheymat_seal as gs
 import source_libs
 import usd_ticker
@@ -188,3 +193,37 @@ def history_points(tmp_path, monkeypatch, series):
 def test_history_files_drop_an_invalid_close(tmp_path, monkeypatch, bad):
     points = history_points(tmp_path, monkeypatch, closes_with(bad))
     assert [(p["date"], p["price"]) for p in points] == [("2026-01-01", 6.0), ("2026-01-03", 7.5)]
+
+
+PARSERS = [gheymat_ai.points_from_series, forecast_report.points_from_daily]
+
+
+@pytest.mark.parametrize("parse", PARSERS)
+@pytest.mark.parametrize("bad", BAD_CLOSES)
+def test_series_parsers_drop_an_invalid_close(parse, bad):
+    assert parse(closes_with(bad)) == [{"date": "2026-01-01", "price": 6.0}, {"date": "2026-01-03", "price": 7.5}]
+
+
+@pytest.mark.parametrize("parse", PARSERS)
+def test_series_parsers_keep_a_buy_without_a_sell(parse):
+    assert parse({"2026-01-01": [5, None]}) == [{"date": "2026-01-01", "price": 5.0}]
+
+
+@pytest.mark.parametrize("bad", BAD_CLOSES)
+def test_report_close_rejects_an_invalid_value(bad):
+    assert accuracy_report._close(closes_with(bad)["2026-01-02"]) is None
+    assert accuracy_report.quality(closes_with(bad))["badCloses"] == 1
+
+
+def test_report_close_keeps_int_and_float():
+    assert accuracy_report._close([5, 6]) == 6 and accuracy_report._close([5, 7.5]) == 7.5
+    assert accuracy_report._close([5, None]) == 5
+
+
+def test_history_ends_on_the_forecast_basis_after_an_invalid_latest_close(tmp_path, monkeypatch):
+    series = {p["date"]: [None, p["price"]] for p in walk()}
+    series[max(series)] = [None, -1]
+    last = history_points(tmp_path, monkeypatch, series)[-1]
+    doc, reason = fc.build_forecast("usd", gheymat_ai.points_from_series(series), TODAY, NOW)
+    assert reason is None
+    assert doc["basis"] == {"date": last["date"], "price": last["price"]}
