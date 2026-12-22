@@ -118,7 +118,8 @@ def main(argv=None) -> int:
     fmt = lambda v: "n/a" if v is None else f"{v:.3f}"
     print(f"{'PASS' if ok else 'FAIL'} n={res['n']} accuracy={fmt(res['accuracy'])} "
           f"high_confidence_n={res['high_confidence']['n']} "
-          f"high_confidence_accuracy={fmt(res['high_confidence']['accuracy'])}")
+          f"high_confidence_accuracy={fmt(res['high_confidence']['accuracy'])} "
+          f"opposite_direction={fmt(res['opposite_direction'])}")
     return 0 if ok else 1
 
 
