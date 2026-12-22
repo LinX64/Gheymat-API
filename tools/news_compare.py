@@ -137,13 +137,13 @@ def archive(rows: list[dict], predictions: list[dict], model: str) -> bytes:
 
 
 def run(args, env, http, log, sleep) -> int:
-    master = headline_log.master_key(env)
+    keys = headline_log.state_keys(env)
     key = (env.get("ANTHROPIC_API_KEY") or "").strip()
     public = (env.get("GHEYMAT_OWNER_PUBKEY") or "").strip()
-    if master is None or not key or not accuracy_report.valid_public_key(public):
+    if not keys or not key or not accuracy_report.valid_public_key(public):
         log("news compare: missing or invalid secret")
         return 2
-    rows = headline_export.usable(headline_log.read_rows(args.state_dir, headline_log.derive(master)))[0]
+    rows = headline_export.usable(headline_log.read_rows(args.state_dir, keys))[0]
     rows = rows[:args.limit]
     if not rows:
         log("news compare: no rows")

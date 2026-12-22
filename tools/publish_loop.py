@@ -76,6 +76,7 @@ APP_SECRETS = (
     "GH_TOKEN",
     "GHEYMAT_PAYLOAD_KEY",
     "GHEYMAT_SIGNING_KEY",
+    "GHEYMAT_STATE_KEY",
     "ANTHROPIC_API_KEY",
     "GHEYMAT_AI_SOURCES",
     "GHEYMAT_AI_SOURCES_EXTRA",
@@ -406,6 +407,14 @@ class Loop:
             return False
         self.say(f"::add-mask::{payload}")
         self.say(f"::add-mask::{signing}")
+        state_key = (self.environ.get("GHEYMAT_STATE_KEY") or "").strip()
+        if state_key:
+            self.say(f"::add-mask::{state_key}")
+            import headline_log
+            if not headline_log.state_keys({"GHEYMAT_STATE_KEY": state_key}):
+                self.say("::warning::GHEYMAT_STATE_KEY is invalid")
+        else:
+            self.say("::warning::GHEYMAT_STATE_KEY is not set")
         self.setup_cloudflare()
         return True
 
@@ -611,7 +620,7 @@ class Loop:
         log = []
         self.env.rmtree("site")
         scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY",
-                          "FCM_SERVICE_ACCOUNT")
+                          "FCM_SERVICE_ACCOUNT", "GHEYMAT_STATE_KEY")
         scrub_verify = scrub_assemble + ("GHEYMAT_SIGNING_KEY",)
         steps = (
             ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*scrub_assemble)),
@@ -636,6 +645,7 @@ class Loop:
                 "MARKET_CAPS_KEY",
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
+                "GHEYMAT_STATE_KEY",
                 "LIVE_NOTIFY_SECRET",
                 "FCM_SERVICE_ACCOUNT",
                 "TELEGRAM_BOT_TOKEN",

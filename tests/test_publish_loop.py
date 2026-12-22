@@ -1520,6 +1520,33 @@ def test_only_the_snapshot_build_gets_the_market_caps_key():
     assert holders == {"prices", "slow"}
 
 
+STATE_KEY_B64 = "A" * 43 + "="
+
+
+def test_state_key_reaches_only_the_snapshot():
+    loop, env = make(3, GHEYMAT_STATE_KEY=STATE_KEY_B64)
+    loop.run()
+    snapshots = env.envs("prices") + env.envs("slow")
+    assert snapshots and all(e["GHEYMAT_STATE_KEY"] == STATE_KEY_B64 for e in snapshots)
+    for kind in ("npm", "create", "deploy", "assemble"):
+        assert all("GHEYMAT_STATE_KEY" not in e for e in env.envs(kind)), kind
+    assert f"::add-mask::{STATE_KEY_B64}" in env.lines
+    assert not any("GHEYMAT_STATE_KEY" in line and "::warning::" in line for line in env.lines)
+
+
+@pytest.mark.parametrize("value", ["", None])
+def test_missing_state_key_warns_once(value):
+    loop, env = make(20, **({} if value is None else {"GHEYMAT_STATE_KEY": value}))
+    loop.run()
+    assert sum(line.startswith("::warning::") and "GHEYMAT_STATE_KEY" in line for line in env.lines) == 1
+
+
+def test_invalid_state_key_warns_once():
+    loop, env = make(20, GHEYMAT_STATE_KEY="not-a-key")
+    loop.run()
+    assert env.lines.count("::warning::GHEYMAT_STATE_KEY is invalid") == 1
+
+
 NOTIFY = {"LIVE_NOTIFY_SECRET": "lns", "TELEGRAM_BOT_TOKEN": "tbt", "FCM_SERVICE_ACCOUNT": "{}"}
 UNNEEDED = ("GH_TOKEN", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT")
 

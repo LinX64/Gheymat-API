@@ -116,9 +116,9 @@ def move_points(code: str, daily: dict, load_doc) -> list[dict]:
             if isinstance(r, dict) and isinstance(r.get("date"), str) and isinstance(r.get("price"), (int, float)) and r["price"] > 0]
 
 
-def brief_summary(state_dir, previous, now: datetime) -> dict:
+def brief_summary(state_dir, previous, now: datetime, env=None) -> dict:
     previous = previous if isinstance(previous, dict) else {}
-    summary = news_summary.current(state_dir, now, previous.get("summary"))
+    summary = news_summary.current(state_dir, now, previous.get("summary"), env)
     if summary is None:
         return {}
     cache = {**(previous.get("icons") or {}), **news_icons.load(state_dir)}
@@ -126,9 +126,9 @@ def brief_summary(state_dir, previous, now: datetime) -> dict:
     return {"summary": {**summary, "points": points}, **({"icons": icons} if icons else {})}
 
 
-def safe_summary(state_dir, previous, now: datetime, log) -> dict:
+def safe_summary(state_dir, previous, now: datetime, log, env=None) -> dict:
     try:
-        return brief_summary(state_dir, previous, now)
+        return brief_summary(state_dir, previous, now, env)
     except Exception as e:
         log(f"ai: brief summary skipped: {type(e).__name__}")
         return {}
@@ -212,7 +212,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
     previous_brief = load_doc("v1/ai/brief")
     cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
     brief = {"generatedAt": generated_at, "en": en, "fa": fa, "cards": cards, "forecastCodes": published,
-             **safe_summary(archive_root, previous_brief, now, log)}
+             **safe_summary(archive_root, previous_brief, now, log, env)}
     if isinstance(previous_brief, dict) and all(
             previous_brief.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
         brief = previous_brief
@@ -282,7 +282,7 @@ def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=
     try:
         import news_days
         news_days.update(write_doc, load_doc, state_dir, load_doc(gheymat_news.LOGICAL),
-                         now or datetime.now(timezone.utc), log)
+                         now or datetime.now(timezone.utc), log, env=env)
     except Exception as e:
         log(f"ai: news archive skipped: {type(e).__name__}")
     signal_ctx = signal_context(signals_http, archive_root, now, log) if SIGNALS_ENABLED and signals_http is not None else None
