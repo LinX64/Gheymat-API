@@ -18,7 +18,7 @@ def test_rows_prefer_the_second_feed():
     assert doc["coins"] == [
         {"code": "btc", "usdPrice": 100.5, "change24h": 2.04, "high24h": 110.0, "low24h": 90.0, "volume24h": 1000,
          "tomanPrice": 20100000.0},
-        {"code": "sol", "usdPrice": 10.0, "change24h": -3.0, "high24h": 12.0, "low24h": 8.0, "volume24h": 7,
+        {"code": "sol", "usdPrice": 10.0, "change24h": -3.0, "high24h": 12.0, "low24h": 8.0,
          "tomanPrice": 2000000.0},
     ]
 

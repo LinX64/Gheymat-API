@@ -51,6 +51,8 @@ def build(prices: dict, stats: tuple[dict, dict], usdt_toman, fetched_at: str) -
         if found is None:
             continue
         row = {"code": code, "usdPrice": price, **{k: v for k, v in found.items() if k != "last"}}
+        if found is not second.get(code):
+            del row["volume24h"]
         if usdt_toman:
             row["tomanPrice"] = toman_digits(price * usdt_toman)
         coins.append(row)
