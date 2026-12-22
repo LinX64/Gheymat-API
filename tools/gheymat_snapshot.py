@@ -702,7 +702,7 @@ def crypto_prices_for(rates: list[dict]) -> dict:
     for r in rates:
         if r.get("kind") != "crypto":
             continue
-        price = r.get("sell") if r.get("quote") == "toman" else r.get("price")
+        price = r.get("price")
         if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
             prices[r["code"]] = float(price)
     return prices

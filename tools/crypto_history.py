@@ -78,6 +78,8 @@ def parse_okx(payload) -> list[tuple[str, float]]:
 
 def parse_deep(payload) -> list[tuple[str, float]] | None:
     try:
+        if payload["code"] == "400100":
+            return []
         if payload["code"] != "200000":
             return None
         out = [(_date(int(r[0])), float(r[2])) for r in payload["data"]]

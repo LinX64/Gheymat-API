@@ -650,6 +650,6 @@ def test_crypto_has_its_own_budget_so_currencies_are_never_starved():
 def test_live_crypto_prices_follow_each_rows_quote():
     import gheymat_snapshot
     rates = [{"code": "btc", "kind": "crypto", "quote": "usd", "price": 100.0, "sell": None},
-             {"code": "eth", "kind": "crypto", "quote": "toman", "price": None, "sell": 5},
+             {"code": "eth", "kind": "crypto", "quote": "toman", "price": 5, "sell": None},
              {"code": "usd", "kind": "currency", "quote": "toman", "sell": 9}]
     assert gheymat_snapshot.crypto_prices_for(rates) == {"btc": 100.0, "eth": 5.0}

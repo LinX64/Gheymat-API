@@ -180,6 +180,11 @@ def test_tiny_prices_keep_six_significant_digits_and_replace_rounded_ones():
     assert ch.sharpen([{"date": "2026-01-02", "price": 0.5}], pts)[0]["price"] == 0.5
 
 
+def test_an_unsupported_pair_counts_as_answered():
+    assert ch.parse_deep({"code": "400100", "msg": "Unsupported trading pair"}) == []
+    assert ch.parse_deep({"code": "429000"}) is None
+
+
 def test_deepening_is_spread_over_runs(monkeypatch):
     monkeypatch.setattr(ch, "DEEP_PER_RUN", 1)
     insts = BTC + [{"code": "sol", "kind": "crypto", "quote": "usd"}]

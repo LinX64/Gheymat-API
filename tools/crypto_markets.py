@@ -13,13 +13,13 @@ def _rows(items, key: str, separator: str, high: str, low: str, volume: str, cha
         if code is None:
             continue
         top, bottom = usd_ticker.positive(item.get(high)), usd_ticker.positive(item.get(low))
-        traded = usd_ticker.positive(item.get(volume))
+        traded, last = usd_ticker.positive(item.get(volume)), usd_ticker.positive(item.get("last"))
         try:
             moved = round(float(item.get(change)) * scale, 2)
         except (TypeError, ValueError):
             continue
-        if top and bottom and traded:
-            stats[code] = {"change24h": moved, "high24h": top, "low24h": bottom, "volume24h": round(traded)}
+        if top and bottom and traded and last:
+            stats[code] = {"change24h": moved, "high24h": top, "low24h": bottom, "volume24h": round(traded), "last": last}
     return stats
 
 
@@ -37,16 +37,21 @@ def parse_third(payload) -> dict:
         return {}
 
 
+def toman_digits(value: float) -> float:
+    return float(round(value)) if value >= 1 else float(f"{value:.6g}")
+
+
 def build(prices: dict, stats: tuple[dict, dict], usdt_toman, fetched_at: str) -> dict | None:
     second, third = stats
     coins = []
     for code in usd_ticker.PAIRS:
-        found = second.get(code) or third.get(code)
-        if found is None or code not in prices:
+        price = prices.get(code)
+        found = next((source[code] for source in (second, third) if code in source and price
+                      and abs(source[code]["last"] - price) <= usd_ticker.SPREAD * price), None)
+        if found is None:
             continue
-        volume = sum(source[code]["volume24h"] for source in stats if code in source)
-        row = {"code": code, "usdPrice": prices[code], **found, "volume24h": volume}
+        row = {"code": code, "usdPrice": price, **{k: v for k, v in found.items() if k != "last"}}
         if usdt_toman:
-            row["tomanPrice"] = float(round(prices[code] * usdt_toman))
+            row["tomanPrice"] = toman_digits(price * usdt_toman)
         coins.append(row)
     return {"fetchedAt": fetched_at, "coins": coins} if coins else None
