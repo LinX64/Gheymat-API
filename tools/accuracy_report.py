@@ -30,6 +30,11 @@ GAP_DAYS = 7
 JUMP = 0.25
 RUN_LIMIT = 5
 QUALITY_RECENT_DAYS = 90
+CRYPTO_JUMP = 0.5
+CRYPTO_RUN_LIMIT = 3
+CRYPTO_USD_GAP_DAYS = 2
+CRYPTO_STABLES = frozenset({"usdt"})
+PEG_TOLERANCE = 0.03
 TOLERANCE_LOW = 0.01
 TOLERANCE_HIGH = 0.03
 SWITCH_REASONS = frozenset({"no-data", "coverage-band", "score-gain", "low-bin", "holdout", "code-share",
@@ -130,7 +135,7 @@ def _close(entry):
     return price if isinstance(price, (int, float)) and not isinstance(price, bool) else None
 
 
-def quality(series: dict, today=None) -> dict:
+def quality(series: dict, today=None, gap_days=GAP_DAYS, jump=JUMP, run_limit=RUN_LIMIT) -> dict:
     days = []
     bad_dates = 0
     for key in sorted(series):
@@ -147,7 +152,7 @@ def quality(series: dict, today=None) -> dict:
     run = 1
     for day, close in days:
         fresh = cutoff is not None and day >= cutoff
-        if previous_day is not None and (day - previous_day).days > GAP_DAYS:
+        if previous_day is not None and (day - previous_day).days > gap_days:
             gaps += 1
             recent = recent or fresh
         previous_day = day
@@ -158,14 +163,14 @@ def quality(series: dict, today=None) -> dict:
             run = 1
             continue
         if previous_close is not None:
-            if abs(close / previous_close - 1) > JUMP:
+            if abs(close / previous_close - 1) > jump:
                 jumps += 1
                 recent = recent or fresh
             if close == previous_close:
                 run += 1
-                if run == RUN_LIMIT + 1:
+                if run == run_limit + 1:
                     runs += 1
-                recent = recent or (fresh and run > RUN_LIMIT)
+                recent = recent or (fresh and run > run_limit)
             else:
                 run = 1
         previous_close = close
@@ -174,6 +179,48 @@ def quality(series: dict, today=None) -> dict:
     out["issues"] = bool(gaps or bad_close or jumps or runs or bad_dates)
     out["recentIssues"] = recent
     return out
+
+
+def crypto_quality(code: str, quote: str, points: list, daily: dict, today) -> dict:
+    import crypto_history
+    import gheymat_forecast as fc
+    series = {p["date"]: [p["price"], p["price"]] for p in points}
+    stable = code in CRYPTO_STABLES
+    out = quality(series, today, gap_days=CRYPTO_USD_GAP_DAYS if quote == "usd" else GAP_DAYS,
+                  jump=JUMP if stable else CRYPTO_JUMP,
+                  run_limit=len(series) if stable else CRYPTO_RUN_LIMIT)
+    off = []
+    if stable and quote == "toman":
+        for day, (price, _) in series.items():
+            rate = crypto_history.usd_close(daily, day)
+            if rate and _number(price) and abs(price / rate - 1) > PEG_TOLERANCE:
+                off.append(date.fromisoformat(day))
+    cutoff = today - timedelta(days=QUALITY_RECENT_DAYS)
+    out["offPeg"] = len(off)
+    out["issues"] = out["issues"] or bool(off)
+    out["recentIssues"] = out["recentIssues"] or any(day >= cutoff for day in off)
+    closes = fc.clean_series(points)
+    out["stale"] = not closes or (today - closes[-1][0]).days > GAP_DAYS
+    out["short"] = not closes or len(fc.Series(closes).returns_for(None)) < fc.MIN_RETURNS_FOR_BAND
+    return out
+
+
+def crypto_history_scan(pages: Path, daily: dict, today) -> dict:
+    import gheymat_seal
+    sealer = gheymat_seal.Sealer.from_env()
+    rows = json.loads(Path(__file__).with_name("instruments.json").read_text(encoding="utf-8"))
+    codes: dict = {}
+    missing = []
+    for row in rows:
+        if row.get("kind") != "crypto":
+            continue
+        code = row["code"]
+        doc = gheymat_seal.load_published(pages, f"v1/history/{code}", sealer)
+        try:
+            codes[code] = crypto_quality(code, row["quote"], doc["points"], daily, today)
+        except Exception:
+            missing.append(code)
+    return {"codes": codes, "missing": missing}
 
 
 def cross_check(daily_codes: dict, live: dict) -> dict:
@@ -433,7 +480,8 @@ def _emit(env, **values) -> None:
         pass
 
 
-def build(env, daily: dict, now: float, log, clock, started: float, feed_dir) -> tuple[dict, dict]:
+def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
+          crypto: dict | None) -> tuple[dict, dict]:
     codes = sorted(daily["codes"])
     latest = _latest_date(daily)
     today = _today(now, latest)
@@ -465,7 +513,7 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir) ->
     pooled = _pooled(results)
     body = {"generated": generated_at, "historyDate": latest, "partial": partial, "codes": results,
             "quality": scan, "regimeVerdict": _verdict(results), "pooledCoverage": pooled, "track": track,
-            "archiveVsLive": cross, "switch": switch, "range": spread}
+            "archiveVsLive": cross, "switch": switch, "range": spread, "cryptoHistory": crypto}
     withheld: dict = {}
     for r in results.values():
         if not r.get("pass") and isinstance(r.get("reason"), str):
@@ -495,6 +543,13 @@ def run(env, now: float, log, clock) -> int:
     try:
         with tempfile.TemporaryDirectory() as work:
             daily = fetch_daily(env, work)
+            crypto = None
+            if isinstance(daily, dict) and isinstance(daily.get("codes"), dict):
+                try:
+                    crypto = crypto_history_scan(Path(work) / "pages", daily,
+                                                 _today(now, _latest_date(daily)))
+                except (Exception, SystemExit) as e:
+                    log(f"report: crypto history failed ({type(e).__name__})")
     except (Exception, SystemExit) as e:
         log(f"report: history failed ({type(e).__name__})")
         daily = None
@@ -502,7 +557,7 @@ def run(env, now: float, log, clock) -> int:
         log("report: skipped (history unavailable)")
         _emit(env, report=False, evaluated=False)
         return 0
-    body, summary = build(env, daily, now, log, clock, started, feed_dir)
+    body, summary = build(env, daily, now, log, clock, started, feed_dir, crypto)
     exported = False
     if pub:
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
@@ -517,6 +572,12 @@ def run(env, now: float, log, clock) -> int:
     log(f"report: checks quality_recent={summary['recent']} archive_compared={summary['compared']} "
         f"archive_over1={summary['over1']} archive_over3={summary['over3']} "
         f"live_days={summary['days']} live_low_days={summary['lowDays']}")
+    if crypto is not None:
+        found = crypto["codes"].values()
+        log(f"report: crypto codes={len(found)} missing={len(crypto['missing'])} "
+            f"quality_issues={sum(q['issues'] for q in found)} "
+            f"quality_recent={sum(q['recentIssues'] for q in found)} "
+            f"stale={sum(q['stale'] for q in found)} short={sum(q['short'] for q in found)}")
     if summary["withheld"]:
         log("report: withheld " + " ".join(f"{k}={n}" for k, n in sorted(summary["withheld"].items())))
     _emit(env, report=exported, evaluated=True)
