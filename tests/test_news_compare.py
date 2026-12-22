@@ -7,6 +7,7 @@ import zipfile
 from datetime import datetime, timezone
 
 import pytest
+import requests
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -47,7 +48,10 @@ class Http:
 
     def post(self, url, **kwargs):
         self.bodies.append(kwargs["json"])
-        return self.replies.pop(0) if self.replies else (self.default or reply())
+        answer = self.replies.pop(0) if self.replies else (self.default or reply())
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 @pytest.fixture
@@ -162,3 +166,29 @@ def test_publish_requests_keep_the_default_model():
     news.summarize(other, "k", item, [], model="claude-opus-5-6")
     assert default.bodies[0]["model"] == news.MODEL == "claude-haiku-5-5"
     assert {**other.bodies[0], "model": news.MODEL} == default.bodies[0]
+
+
+def test_a_dropped_connection_is_retried(setup):
+    http = Http(requests.ConnectionError(), requests.Timeout())
+    code, lines = run(setup, http, "--limit", "1")
+    assert code == 0 and len(http.bodies) == 3 and "answered=1" in lines[-1]
+
+
+def test_rate_limits_are_retried_past_the_attempt_cap(setup):
+    http = Http(*[Resp(429, headers={"retry-after": "0"})] * (cmp.ATTEMPTS + 2))
+    code, lines = run(setup, http, "--limit", "1")
+    assert code == 0 and "answered=1" in lines[-1]
+
+
+def test_no_second_try_after_the_time_budget(setup, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(cmp.time, "monotonic", lambda: clock[0])
+
+    class Slow(Http):
+        def post(self, url, **kwargs):
+            clock[0] += cmp.BUDGET_SECONDS
+            return super().post(url, **kwargs)
+
+    http = Slow(default=reply(stop="max_tokens"))
+    code, lines = run(setup, http, "--limit", "1")
+    assert code == 0 and len(http.bodies) == 1 and "unusable=1" in lines[-1]

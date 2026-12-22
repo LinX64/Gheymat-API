@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import itertools
 import json
 import os
 import sys
@@ -46,7 +47,7 @@ def _retry_wait(resp, attempt: int) -> float:
     try:
         return min(float(resp.headers.get("retry-after")), MAX_WAIT)
     except (TypeError, ValueError):
-        return float(2 ** attempt)
+        return min(float(2 ** attempt), MAX_WAIT)
 
 
 class Api:
@@ -55,15 +56,22 @@ class Api:
         self.stop_reasons = Counter()
 
     def post(self, url, **kwargs):
-        for attempt in range(1, ATTEMPTS + 1):
-            resp = self.http.post(url, **kwargs)
+        for attempt in itertools.count(1):
+            try:
+                resp = self.http.post(url, **kwargs)
+            except requests.RequestException:
+                wait = min(float(2 ** attempt), MAX_WAIT)
+                if attempt >= ATTEMPTS or time.monotonic() + wait >= self.cutoff:
+                    raise
+                self.sleep(wait)
+                continue
             status = resp.status_code
             if status in FATAL_STATUSES or (status == 429 and _spend_limit(resp)):
                 raise Fatal(status)
             if status != 429 and status < 500:
                 break
             wait = _retry_wait(resp, attempt)
-            if attempt == ATTEMPTS or time.monotonic() + wait >= self.cutoff:
+            if (status != 429 and attempt >= ATTEMPTS) or time.monotonic() + wait >= self.cutoff:
                 break
             self.sleep(wait)
         if resp.status_code == 200:
@@ -84,6 +92,8 @@ def ask(api: Api, key: str, row: dict, model: str) -> tuple[dict | None, int, in
         if capture and capture[0]["model_effect"] and capture[0]["model_confidence"]:
             return ({"id": row["id"], "effect": capture[0]["model_effect"],
                      "confidence": capture[0]["model_confidence"]}, used_in, used_out)
+        if time.monotonic() >= api.cutoff:
+            break
     return {"id": row["id"], "effect": "unclear", "confidence": "low", "failed": True}, used_in, used_out
 
 
