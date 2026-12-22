@@ -86,14 +86,14 @@ def test_waits_five_minutes_between_posts(tmp_path):
     assert go(tmp_path, send)
     moved = [dict(r, sell=r["sell"] + 100) for r in RATES]
     assert not go(tmp_path, send, rates=moved, now=NOW.replace(minute=8))
-    assert go(tmp_path, send, rates=moved, now=NOW.replace(minute=10))
+    assert go(tmp_path, send, rates=moved, now=NOW.replace(hour=17, minute=10))
     assert len(send.texts) == 2
 
 
 def test_unchanged_rates_are_not_reposted(tmp_path):
     send = Send()
     assert go(tmp_path, send)
-    assert not go(tmp_path, send, now=NOW.replace(minute=20))
+    assert not go(tmp_path, send, now=NOW.replace(hour=17, minute=20))
     assert len(send.texts) == 1
 
 
@@ -116,7 +116,7 @@ def test_failure_is_logged_without_token_and_retried_next_time(tmp_path):
     assert logs and all("secret-token" not in line for line in logs)
     assert not go(tmp_path, Send(), now=NOW.replace(minute=6))
     send = Send()
-    assert go(tmp_path, send, now=NOW.replace(minute=10))
+    assert go(tmp_path, send, now=NOW.replace(hour=17, minute=10))
 
 
 def test_state_holds_only_time_and_values(tmp_path):
@@ -154,7 +154,7 @@ def test_send_killed_after_delivery_does_not_repost(tmp_path):
     except SystemExit:
         pass
     send = Send()
-    assert not go(tmp_path, send, now=NOW.replace(minute=30))
+    assert not go(tmp_path, send, now=NOW.replace(hour=17, minute=30))
     assert send.texts == []
 
 
@@ -199,16 +199,16 @@ def _with(code, sell, rates=RATES):
 def test_gold_gram_jitter_alone_is_not_posted(tmp_path):
     send = Send()
     assert go(tmp_path, send)
-    assert not go(tmp_path, send, rates=_with("gram", 6800000 + 12000), now=NOW.replace(minute=20))
-    assert not go(tmp_path, send, rates=_with("gram", 6800000 - 30000), now=NOW.replace(minute=30))
+    assert not go(tmp_path, send, rates=_with("gram", 6800000 + 12000), now=NOW.replace(hour=17, minute=20))
+    assert not go(tmp_path, send, rates=_with("gram", 6800000 - 30000), now=NOW.replace(hour=17, minute=30))
     assert len(send.texts) == 1
 
 
 def test_gold_gram_drift_is_measured_from_the_last_post(tmp_path):
     send = Send()
     assert go(tmp_path, send)
-    assert not go(tmp_path, send, rates=_with("gram", 6820000), now=NOW.replace(minute=20))
-    assert go(tmp_path, send, rates=_with("gram", 6840000), now=NOW.replace(minute=30))
+    assert not go(tmp_path, send, rates=_with("gram", 6820000), now=NOW.replace(hour=17, minute=20))
+    assert go(tmp_path, send, rates=_with("gram", 6840000), now=NOW.replace(hour=17, minute=30))
     assert len(send.texts) == 2
 
 
@@ -216,9 +216,9 @@ def test_dollar_or_coin_change_posts_with_current_gold(tmp_path):
     send = Send()
     assert go(tmp_path, send)
     moved = _with("usd", 85300, _with("gram", 6801234))
-    assert go(tmp_path, send, rates=moved, now=NOW.replace(minute=20))
+    assert go(tmp_path, send, rates=moved, now=NOW.replace(hour=17, minute=20))
     assert "۶٬۸۰۱٬۲۳۴" in send.texts[-1]
-    assert go(tmp_path, send, rates=_with("emami", 72600000, moved), now=NOW.replace(minute=30))
+    assert go(tmp_path, send, rates=_with("emami", 72600000, moved), now=NOW.replace(day=10, minute=30))
     assert len(send.texts) == 3
 
 
@@ -227,7 +227,7 @@ def test_gold_from_price_field_and_downward_moves(tmp_path):
     send = Send()
     assert go(tmp_path, send, rates=rates)
     small = [dict(r, price=6780000) if r["code"] == "gram" else r for r in rates]
-    assert not go(tmp_path, send, rates=small, now=NOW.replace(minute=20))
+    assert not go(tmp_path, send, rates=small, now=NOW.replace(hour=17, minute=20))
     big = [dict(r, price=6760000) if r["code"] == "gram" else r for r in rates]
-    assert go(tmp_path, send, rates=big, now=NOW.replace(minute=30))
+    assert go(tmp_path, send, rates=big, now=NOW.replace(hour=17, minute=30))
     assert len(send.texts) == 2
