@@ -870,9 +870,9 @@ def test_crypto_gap_is_strict_only_for_usd_quotes():
 
 
 def test_crypto_flat_run_limit_and_stable_exemption():
-    pts = points([5, 5, 5, 5])
-    assert flags("aaa", "usd", pts)["flatRuns"] == 1
-    assert flags("usdt", "toman", pts)["flatRuns"] == 0
+    assert flags("aaa", "usd", points([5] * 5))["flatRuns"] == 0
+    assert flags("aaa", "usd", points([5] * 6))["flatRuns"] == 1
+    assert flags("usdt", "toman", points([5] * 6))["flatRuns"] == 0
 
 
 def test_stable_is_compared_with_the_dollar_rate():
@@ -925,3 +925,30 @@ def test_crypto_corrupt_document_is_unreadable_not_missing(monkeypatch, tmp_path
     total = sum(1 for i in json.loads((Path(ar.__file__).parent / "instruments.json").read_text())
                 if i["kind"] == "crypto")
     assert any(line.startswith(f"report: crypto codes=0 missing={total - 1} unreadable=1 ") for line in logs)
+
+
+def test_crypto_unopenable_documents_are_unreadable_not_missing(monkeypatch, tmp_path):
+    import gheymat_seal
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
+    monkeypatch.setenv("GHEYMAT_SIGNING_KEY", KEY)
+    sealer = gheymat_seal.Sealer.from_env()
+    other = gheymat_seal.Sealer(bytes(range(32)), gheymat_seal.Ed25519PrivateKey.generate())
+
+    def put(relative, text):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def sealed(code, signer):
+        logical = f"v1/history/{code}"
+        put(sealer.opaque_path(logical), json.dumps(signer.seal(logical, {"code": code, "points": points([1, 2])})))
+
+    sealed("btc", sealer)
+    sealed("eth", other)
+    put(sealer.opaque_path("v1/history/ton"), "{broken")
+    put("v1/history/usdt", "{broken")
+
+    out = ar.crypto_history_scan(tmp_path, {"codes": {}}, TODAY)
+    assert set(out["codes"]) == {"btc"}
+    assert sorted(out["unreadable"]) == ["eth", "ton", "usdt"]
+    assert "sol" in out["missing"] and not set(out["missing"]) & {"btc", "eth", "ton", "usdt"}

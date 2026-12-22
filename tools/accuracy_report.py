@@ -31,7 +31,6 @@ JUMP = 0.25
 RUN_LIMIT = 5
 QUALITY_RECENT_DAYS = 90
 CRYPTO_JUMP = 0.5
-CRYPTO_RUN_LIMIT = 3
 CRYPTO_USD_GAP_DAYS = 2
 CRYPTO_STABLES = frozenset({"usdt"})
 PEG_TOLERANCE = 0.03
@@ -188,7 +187,7 @@ def crypto_quality(code: str, quote: str, points: list, daily: dict, today) -> d
     stable = code in CRYPTO_STABLES
     out = quality(series, today, gap_days=CRYPTO_USD_GAP_DAYS if quote == "usd" else GAP_DAYS,
                   jump=JUMP if stable else CRYPTO_JUMP,
-                  run_limit=len(series) if stable else CRYPTO_RUN_LIMIT)
+                  run_limit=len(series) if stable else RUN_LIMIT)
     off = []
     if stable and quote == "toman":
         for day, (price, _) in series.items():
@@ -216,9 +215,11 @@ def crypto_history_scan(pages: Path, daily: dict, today) -> dict:
         if row.get("kind") != "crypto":
             continue
         code = row["code"]
-        doc = gheymat_seal.load_published(pages, f"v1/history/{code}", sealer)
+        logical = f"v1/history/{code}"
+        doc = gheymat_seal.load_published(pages, logical, sealer)
         if doc is None:
-            missing.append(code)
+            present = (pages / logical).exists() or bool(sealer and (pages / sealer.opaque_path(logical)).exists())
+            (unreadable if present else missing).append(code)
             continue
         try:
             codes[code] = crypto_quality(code, row["quote"], doc["points"], daily, today)
