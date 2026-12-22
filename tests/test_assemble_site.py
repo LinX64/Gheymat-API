@@ -299,3 +299,14 @@ def test_bad_payload_key_does_not_leak(src, tmp_path, monkeypatch, capsys, bad):
     assert vs.main() != 0
     got = capsys.readouterr()
     assert "SECRETMARKER" not in got.out + got.err and bad not in got.out + got.err
+
+
+def test_main_draws_the_price_story(src, tmp_path, monkeypatch):
+    now = asm.datetime.now(asm.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    put(src, "v1/latest", {"fetchedAt": now, "rates": [{"code": c, "sell": 1000} for c in ("usd", "eur", "gbp", "try")]})
+    for name, value in KEY_ENV.items():
+        monkeypatch.setenv(name, value)
+    out = tmp_path / "site"
+    monkeypatch.setattr(sys, "argv", ["assemble_site.py", "--src", str(src), "--out", str(out)])
+    assert asm.main() == 0
+    assert len(list((out / "social").glob("rates-*.jpg"))) == 1
