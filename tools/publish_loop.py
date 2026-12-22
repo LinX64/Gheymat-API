@@ -78,6 +78,7 @@ APP_SECRETS = (
     "GHEYMAT_AI_SOURCES",
     "GHEYMAT_AI_SOURCES_EXTRA",
     "LIVE_NOTIFY_SECRET",
+    "FCM_SERVICE_ACCOUNT",
     "TELEGRAM_BOT_TOKEN",
     *STORE_SECRETS,
 )
@@ -597,7 +598,7 @@ class Loop:
     def assemble_site(self):
         log = []
         self.env.rmtree("site")
-        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA")
+        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "FCM_SERVICE_ACCOUNT")
         scrub_verify = scrub_assemble + ("GHEYMAT_SIGNING_KEY",)
         steps = (
             ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*scrub_assemble)),
@@ -621,6 +622,7 @@ class Loop:
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
                 "LIVE_NOTIFY_SECRET",
+                "FCM_SERVICE_ACCOUNT",
                 "TELEGRAM_BOT_TOKEN",
             )
             code, output = self.env.run(

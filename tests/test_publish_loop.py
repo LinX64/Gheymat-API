@@ -649,6 +649,8 @@ def test_deploy_env_is_scrubbed():
     deploy = env.envs("deploy")[0]
     for key in ("GH_TOKEN", "GHEYMAT_SIGNING_KEY", "GHEYMAT_PAYLOAD_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", *STORE_KEYS):
         assert key not in deploy
+    assert "FCM_SERVICE_ACCOUNT" in pl.APP_SECRETS
+    assert "FCM_SERVICE_ACCOUNT" not in deploy
     assert deploy["WRANGLER_SEND_METRICS"] == "false"
     assert deploy["CLOUDFLARE_API_TOKEN"] == "cft"
     assemble = env.envs("assemble")[0]

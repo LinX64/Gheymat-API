@@ -102,12 +102,18 @@ export async function poolCounts(storage) {
   return Object.fromEntries(entries);
 }
 
+const STORAGE_READ_LIMIT = 128;
+
 export async function addPrizes(storage, additions) {
   const entries = {};
   for (const platform of PLATFORMS) {
     const current = (await storage.get(`pool:${platform}`)) ?? [];
     const added = (additions[platform] ?? []).map((prize) => prize.trim());
-    const given = await storage.get(added.map((prize) => `given:${prize}`));
+    const keys = added.map((prize) => `given:${prize}`);
+    const given = new Set();
+    for (let start = 0; start < keys.length; start += STORAGE_READ_LIMIT) {
+      for (const key of (await storage.get(keys.slice(start, start + STORAGE_READ_LIMIT))).keys()) given.add(key);
+    }
     const fresh = added.filter((prize) => !given.has(`given:${prize}`));
     entries[`pool:${platform}`] = [...new Set([...current, ...fresh])];
   }
