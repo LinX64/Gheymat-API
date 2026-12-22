@@ -1,8 +1,13 @@
 # Changelog
 
 ## Unreleased
-
+- Crypto market data: optional rank, market cap and supply, refreshed once a day.
+- Crypto daily history has a fallback when the usual fetch returns nothing.
+- News reads an additional optional feed list and allows up to 80 feeds.
+- The daily report checks crypto history quality.
+- CI prints Python line coverage.
 - `v1/messages`: sealed in-app messages (offer, new, notice) in English and Persian, published on every build from `tools/messages.json`.
+
 ## 1.10.0 (2026-12-22)
 
 Crypto data release. Clients unchanged (iOS 2.1.0, Android 2.1.1 on api.gheymatapp.com).
