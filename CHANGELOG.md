@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Prices more than 3x apart are checked against the last published value: the side nearer it is published, the last row is kept when neither is near, and a single source more than 3x away from it keeps the last row.
+- News items can carry an optional `stateMedia` flag, set per feed in the private feed list.
+- The daily brief can carry a short AI summary of the headlines, in English and Persian.
+- News items and summary points can carry a small source icon, fetched by the publisher.
 
 ## 1.11.0 (2026-12-22)
 

@@ -719,8 +719,9 @@ class Loop:
         left = self.time_left()
         if left is not None and left < NEWS_MIN_SECONDS:
             return
+        limit = self.bounded(150)
         code, output = self.env.run(
-            self.snapshot_argv("--news-only"), env=self.child_env(), timeout=self.bounded(150)
+            self.snapshot_argv("--news-only"), env=self.child_env(GHEYMAT_NEWS_SECONDS=str(limit)), timeout=limit
         )
         if code != 0:
             self.say(f"::warning::#{self.iteration} news step exit {code}")

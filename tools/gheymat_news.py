@@ -19,6 +19,7 @@ import requests
 
 import endpoints
 import headline_log
+import news_icons
 
 LOGICAL = "v1/ai/news"
 MODEL = "claude-haiku-5-5"
@@ -47,6 +48,7 @@ TITLE_MAX = 300
 TEXT_MAX = 600
 FEED_MAX_BYTES = 2_000_000
 MAX_SOURCES = 80
+ICON_ROOM = 128 * 1024
 DEFAULT_MAX_ITEMS = 15
 CATEGORIES = ("fx", "gold", "oil", "sanctions", "politics", "economy", "general")
 CATEGORY_PRIOR = {"fx": 1.5, "gold": 1.5, "oil": 1.5, "sanctions": 1.5, "economy": 1.0, "politics": 0.5, "general": 0.0}
@@ -322,6 +324,7 @@ def parse_sources(env) -> tuple[list[dict], int]:
             "max_items": limit if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 50
             else DEFAULT_MAX_ITEMS,
             "keywords_only": only if isinstance(only, bool) else False,
+            "state_media": entry.get("state_media") is True,
         })
     return sources, rejected
 
@@ -412,7 +415,7 @@ def fetch_source(http, source: dict, now: datetime, clock=time.monotonic) -> lis
         lang = source["lang"] or ("fa" if ARABIC.search(title) else "en")
         items.append({"id": item_id(canonical), "canonical": canonical, "url": link, "source": source["name"],
                       "published": published, "title": title, "lang": lang, "desc": raw["desc"],
-                      "tokens": headline_tokens(title)})
+                      "tokens": headline_tokens(title), "stateMedia": source.get("state_media", False)})
     return items
 
 
@@ -515,7 +518,7 @@ CAPTURED: list[dict] = []
 LABELS_SEEN = tuple(EFFECTS) + ("unclear",)
 
 
-def parse_output(payload, item: dict, capture: list | None = None) -> dict | None:
+def reply_object(payload) -> dict | None:
     if not isinstance(payload, dict) or payload.get("stop_reason") not in ("end_turn", "stop_sequence"):
         return None
     content = payload.get("content")
@@ -525,7 +528,12 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
         obj = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(obj, dict):
+    return obj if isinstance(obj, dict) else None
+
+
+def parse_output(payload, item: dict, capture: list | None = None) -> dict | None:
+    obj = reply_object(payload)
+    if obj is None:
         return None
     allowed = quantities(item["title"] + " " + item["desc"])
     en = valid_summary(obj.get("en"), "en", allowed)
@@ -549,9 +557,10 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
     return {"en": en, "fa": fa, "effect": effect, "shadowEffect": shadow}
 
 
-def summarize(http, key: str, item: dict, capture: list | None = None) -> tuple[dict | None, int, int]:
+def summarize(http, key: str, item: dict, capture: list | None = None,
+              model: str = MODEL) -> tuple[dict | None, int, int]:
     body = {
-        "model": MODEL,
+        "model": model,
         "max_tokens": 1024,
         "system": SYSTEM,
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
@@ -600,7 +609,14 @@ def render(item: dict) -> dict:
     tagged = item.get("effect")
     return {"id": item["id"], "url": item["url"], "source": item["source"], "publishedAt": iso(item["published"]),
             "title": item["title"], "lang": item["lang"], "en": item["en"], "fa": item["fa"],
-            "effect": tagged, "tagger": MODEL if tagged else None}
+            "effect": tagged, "tagger": MODEL if tagged else None,
+            **({"stateMedia": True} if item.get("stateMedia") is True else {})}
+
+
+def with_icons(doc: dict, cache: dict) -> dict:
+    rows, icons = news_icons.attach(doc["items"], cache, ICON_ROOM)
+    rest = {k: v for k, v in doc.items() if k != "icons"}
+    return {**rest, "items": rows, **({"icons": icons} if icons else {})}
 
 
 def reseal(write_doc, previous, now: datetime) -> dict | None:
@@ -611,7 +627,10 @@ def reseal(write_doc, previous, now: datetime) -> dict | None:
         published = parse_date(raw.get("publishedAt")) if isinstance(raw, dict) else None
         if published is not None and published >= now - WINDOW and isinstance(raw.get("id"), str):
             keep.append(raw)
-    write_doc(LOGICAL, {**previous, "items": keep})
+    doc = {**previous, "items": keep}
+    used = {i.get("icon") for i in keep}
+    icons = {k: v for k, v in (doc.pop("icons", None) or {}).items() if k in used}
+    write_doc(LOGICAL, {**doc, **({"icons": icons} if icons else {})})
     return {"ids": [i["id"] for i in keep], "skipped": True}
 
 
@@ -933,7 +952,8 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
     published_ids = {i["id"] for i in items}
     stats["dropped"] += sum(1 for i in kept if i.get("shadowEffect") != "unknown" and i["id"] not in published_ids)
     rendered = [render(i) for i in items]
-    write_doc(LOGICAL, {"generatedAt": iso(generated), "checkedAt": iso(now), "items": rendered})
+    write_doc(LOGICAL, with_icons({"generatedAt": iso(generated), "checkedAt": iso(now), "items": rendered},
+                                  news_icons.load(env.get("GHEYMAT_STATE_DIR"))))
     log(f"news: fetched {reached}/{len(sources)} ok, items {len(fresh)}, summarised {stats['new']}, published {len(items)}")
     log(f"news: dropped {stats['dropped']}")
     archive_news(archive_root if archive_root is not None else env.get("GHEYMAT_ARCHIVE_ROOT"), now, items, log,
