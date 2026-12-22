@@ -448,15 +448,15 @@ def _wild(a: float, b: float) -> bool:
     return max(a, b) > WILD_FACTOR * min(a, b)
 
 
-def load_guard_state() -> tuple[tuple[Path, bytes] | None, dict]:
+def load_guard_state() -> tuple[tuple[Path, tuple[bytes, ...]] | None, dict]:
     state_dir = os.environ.get("GHEYMAT_STATE_DIR")
     if not state_dir:
         return None, {}
-    master = headline_log.master_key()
-    if master is None:
+    keys = headline_log.state_keys(info=GUARD_INFO)
+    if not keys:
         print("price guard: state off (no key)", file=sys.stderr)
         return None, {}
-    path, key = Path(state_dir) / GUARD_FILE, headline_log.derive(master, GUARD_INFO)
+    path, key = Path(state_dir) / GUARD_FILE, keys
     try:
         return (path, key), headline_log.decrypt_row(key, path.read_text(encoding="ascii"))
     except (OSError, UnicodeDecodeError, headline_log.LogError) as e:
@@ -464,7 +464,7 @@ def load_guard_state() -> tuple[tuple[Path, bytes] | None, dict]:
         return (path, key), {}
 
 
-def save_guard_state(store: tuple[Path, bytes] | None, state: dict) -> None:
+def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) -> None:
     if store is None:
         return
     path, key = store

@@ -11,6 +11,7 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import accuracy_report
 import forecast_track as ft
+import gheymat_snapshot as snapshot
 import headline_log as hl
 import lead_samples as ls
 import live_close as lc
@@ -140,6 +141,34 @@ def test_lead_samples_migrate_every_sample(tmp_path):
     ls.append(tmp_path, ls.DAY_FILE, samples[:2], ls.derive_key(env(tmp_path)))
     ls.append(tmp_path, ls.DAY_FILE, samples[2:], ls.derive_key(env(tmp_path, new=NEW)))
     assert [r["t"] for r in ls.read(tmp_path, ls.DAY_FILE, ls.derive_key(new_only(tmp_path)))] == [1, 2, 3]
+
+
+def use(monkeypatch, seen):
+    monkeypatch.delenv("GHEYMAT_STATE_KEY", raising=False)
+    monkeypatch.delenv("GHEYMAT_PAYLOAD_KEY", raising=False)
+    for name, value in seen.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_price_guard_state_moves_to_the_new_key(tmp_path, monkeypatch):
+    state = {"usd": {"last": 1.0}}
+    use(monkeypatch, env(tmp_path))
+    snapshot.save_guard_state(snapshot.load_guard_state()[0], state)
+    use(monkeypatch, env(tmp_path, new=NEW))
+    store, loaded = snapshot.load_guard_state()
+    assert loaded == state
+    snapshot.save_guard_state(store, loaded)
+    use(monkeypatch, new_only(tmp_path))
+    assert snapshot.load_guard_state()[1] == state
+
+
+def test_price_guard_state_is_left_alone_by_a_malformed_key(tmp_path, monkeypatch):
+    use(monkeypatch, env(tmp_path))
+    snapshot.save_guard_state(snapshot.load_guard_state()[0], {"usd": {"last": 1.0}})
+    before = (tmp_path / snapshot.GUARD_FILE).read_bytes()
+    use(monkeypatch, env(tmp_path, new="not-a-key"))
+    assert snapshot.load_guard_state() == (None, {})
+    assert (tmp_path / snapshot.GUARD_FILE).read_bytes() == before
 
 
 def test_accuracy_report_reads_both_generations(tmp_path):
