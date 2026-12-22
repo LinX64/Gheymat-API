@@ -711,7 +711,7 @@ def test_load_sources_matrix():
     for env in ({}, {"GHEYMAT_AI_SOURCES": ""}, {"GHEYMAT_AI_SOURCES": "  "}, {"GHEYMAT_AI_SOURCES": "not json"},
                 {"GHEYMAT_AI_SOURCES": "{}"}, {"GHEYMAT_AI_SOURCES": '"x"'}):
         assert news.load_sources(env) == []
-    defaults = {"category": "general", "max_items": 15, "keywords_only": False}
+    defaults = {"category": "general", "max_items": 15, "keywords_only": False, "state_media": False}
     good = {"name": "N", "url": "https://x.example/rss", "lang": "fa"}
     bad = [{"name": "N", "url": "http://x.example/rss"}, {"name": "", "url": "https://x.example"}, {"name": "N", "url": "https://x.example", "lang": "de"},
            {"name": "x" * 41, "url": "https://x.example"}, "str", 5]
@@ -723,7 +723,7 @@ def test_load_sources_matrix():
         {"name": "D", "url": "https://X.example/a/"},
     ]))
     assert parsed == [
-        {"name": "A", "url": "https://x.example/a", "lang": None, "category": "fx", "max_items": 5, "keywords_only": True},
+        {"name": "A", "url": "https://x.example/a", "lang": None, "category": "fx", "max_items": 5, "keywords_only": True, "state_media": False},
         {"name": "B", "url": "https://x.example/b", "lang": None, **defaults}]
     many = [{"name": f"N{i}", "url": f"https://x.example/{i}"} for i in range(81)]
     assert len(news.load_sources(secret(many))) == news.MAX_SOURCES == 80
@@ -1316,3 +1316,26 @@ def test_more_sources_are_added_to_the_current_list():
            "GHEYMAT_AI_SOURCES_MORE": json.dumps([entry(n) for n in range(3, 70)])}
     sources, rejected = news.parse_sources(env)
     assert [s["name"] for s in sources][:3] == ["s1", "s2", "s3"] and len(sources) == 69 and rejected == 0
+
+
+def state_env(value):
+    return {**ENV, "GHEYMAT_AI_SOURCES": json.dumps(
+        [{"name": "Source A", "url": FEED, "lang": "en", "state_media": value}])}
+
+
+def test_state_media_flag_is_published_and_survives_refresh_and_reseal():
+    env = state_env(True)
+    store, _, _, _ = run([entry("Dollar rate climbs in Tehran market", "a")], env=env)
+    assert items(store)[0]["stateMedia"] is True
+    later = NOW + news.MIN_INTERVAL + timedelta(minutes=1)
+    run([entry("Gold coin price falls at the bazaar", "b")], store=store, now=later, env=env)
+    assert [i["stateMedia"] for i in items(store)] == [True, True]
+    run(store=store, now=later + timedelta(minutes=1), env=env)
+    assert [i["stateMedia"] for i in items(store)] == [True, True]
+
+
+@pytest.mark.parametrize("value", [False, None, "true", 1])
+def test_state_media_is_omitted_unless_the_source_sets_boolean_true(value):
+    store, _, _, _ = run([entry("Dollar rate climbs in Tehran market", "a")], env=state_env(value))
+    assert len(items(store)) == 1
+    assert "stateMedia" not in items(store)[0]
