@@ -126,6 +126,14 @@ def brief_summary(state_dir, previous, now: datetime) -> dict:
     return {"summary": {**summary, "points": points}, **({"icons": icons} if icons else {})}
 
 
+def safe_summary(state_dir, previous, now: datetime, log) -> dict:
+    try:
+        return brief_summary(state_dir, previous, now)
+    except Exception as e:
+        log(f"ai: brief summary skipped: {type(e).__name__}")
+        return {}
+
+
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
@@ -204,7 +212,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
     previous_brief = load_doc("v1/ai/brief")
     cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
     brief = {"generatedAt": generated_at, "en": en, "fa": fa, "cards": cards, "forecastCodes": published,
-             **brief_summary(archive_root, previous_brief, now)}
+             **safe_summary(archive_root, previous_brief, now, log)}
     if isinstance(previous_brief, dict) and all(
             previous_brief.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
         brief = previous_brief

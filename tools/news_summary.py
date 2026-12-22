@@ -94,12 +94,13 @@ def current(state_dir, now: datetime, fallback=None) -> dict | None:
     return None
 
 
-def visible(text: str) -> str:
-    return "".join(c for c in text if c == "\u200c" or c.isspace() or unicodedata.category(c) not in ("Cc", "Cf"))
+def visible(text: str, script: str) -> str:
+    joiner = "\u200c" if script == "fa" else None
+    return "".join(c for c in text if c == joiner or c.isspace() or unicodedata.category(c) not in ("Cc", "Cf"))
 
 
 def line(value, script: str, allowed: set[str]) -> str | None:
-    text = news.valid_summary(visible(value) if isinstance(value, str) else None, script, allowed)
+    text = news.valid_summary(visible(value, script) if isinstance(value, str) else None, script, allowed)
     if text is None or ADVICE.search(text.translate(news.PERSIAN_FIX)):
         return None
     return text

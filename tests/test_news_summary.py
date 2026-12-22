@@ -193,7 +193,7 @@ def test_code_needs_the_whole_word(tmp_path, en, fa, code, kept):
     assert ("code" in got["points"][0]) is kept
 
 
-@pytest.mark.parametrize("points", [None, [], "x", ["x"], {"en": "x"}])
+@pytest.mark.parametrize("points", [None, [], "x", ["x"], {"en": "x"}, [{"icon": ["x"]}]])
 def test_a_malformed_stored_summary_never_fails_the_brief(tmp_path, points):
     (tmp_path / summary.STATE_FILE).write_text(json.dumps(
         {"summary": {"generatedAt": "2026-11-09T11:00:00Z", "points": points}}))
@@ -212,5 +212,6 @@ def test_hidden_characters_are_removed_before_the_checks(tmp_path):
     fa = "مذاکرات متوقف می\u200cشود"
     _, _, got = update(tmp_path, http=Http(Resp(answer(en="Talks \u202estall\u0000", fa=fa))))
     assert got["en"] == "Talks stall" and got["fa"] == fa
-    other = tmp_path / "other"
-    assert update(other, http=Http(Resp(answer(en="Investors sho\u200buld wait"))))[2] is None
+    for n, hidden in enumerate("\u200b\u200c"):
+        reply = answer(en=f"Investors sho{hidden}uld wait")
+        assert update(tmp_path / str(n), http=Http(Resp(reply)))[2] is None
