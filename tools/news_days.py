@@ -42,7 +42,7 @@ def clean_item(raw) -> dict | None:
         return None
     if raw.get("effect") is not None and raw["effect"] not in EFFECTS:
         return None
-    return {k: raw.get(k) for k in FIELDS}
+    return {**{k: raw.get(k) for k in FIELDS}, **({"stateMedia": True} if raw.get("stateMedia") is True else {})}
 
 
 def sealed_size(doc: dict) -> int:

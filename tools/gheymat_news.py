@@ -322,6 +322,7 @@ def parse_sources(env) -> tuple[list[dict], int]:
             "max_items": limit if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 50
             else DEFAULT_MAX_ITEMS,
             "keywords_only": only if isinstance(only, bool) else False,
+            "state_media": entry.get("state_media") is True,
         })
     return sources, rejected
 
@@ -412,7 +413,7 @@ def fetch_source(http, source: dict, now: datetime, clock=time.monotonic) -> lis
         lang = source["lang"] or ("fa" if ARABIC.search(title) else "en")
         items.append({"id": item_id(canonical), "canonical": canonical, "url": link, "source": source["name"],
                       "published": published, "title": title, "lang": lang, "desc": raw["desc"],
-                      "tokens": headline_tokens(title)})
+                      "tokens": headline_tokens(title), "stateMedia": source.get("state_media", False)})
     return items
 
 
@@ -600,7 +601,8 @@ def render(item: dict) -> dict:
     tagged = item.get("effect")
     return {"id": item["id"], "url": item["url"], "source": item["source"], "publishedAt": iso(item["published"]),
             "title": item["title"], "lang": item["lang"], "en": item["en"], "fa": item["fa"],
-            "effect": tagged, "tagger": MODEL if tagged else None}
+            "effect": tagged, "tagger": MODEL if tagged else None,
+            **({"stateMedia": True} if item.get("stateMedia") is True else {})}
 
 
 def reseal(write_doc, previous, now: datetime) -> dict | None:
