@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import time
@@ -50,6 +51,19 @@ def unb64(text: str) -> bytes:
         return base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError, TypeError) as e:
         raise EnvelopeError("bad base64") from e
+
+
+def _non_finite(value) -> bool:
+    return isinstance(value, float) and not math.isfinite(value)
+
+
+def finite(value):
+    if isinstance(value, dict):
+        return {k: finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [finite(v) for v in value
+                if not (isinstance(v, dict) and any(map(_non_finite, v.values())))]
+    return None if _non_finite(value) else value
 
 
 def subkey(master: bytes, info: bytes) -> bytes:
@@ -105,7 +119,7 @@ class Sealer:
 
     def seal(self, logical: str, obj, issued: int | None = None) -> dict:
         issued = int(issued if issued is not None else time.time())
-        plaintext = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        plaintext = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         for _ in range(16):
             nonce = os.urandom(NONCE_LEN)
             aad = header(logical, issued, nonce, self.kid)
@@ -182,7 +196,7 @@ def load_published(out: Path, logical: str, sealer: Sealer | None):
     plain = out / logical
     if plain.exists():
         try:
-            return json.loads(plain.read_text(encoding="utf-8"))
+            return finite(json.loads(plain.read_text(encoding="utf-8")))
         except (ValueError, OSError):
             return None
     if sealer is None:
@@ -194,7 +208,7 @@ def load_published(out: Path, logical: str, sealer: Sealer | None):
         text = sealed.read_text(encoding="utf-8")
         if len(text) > MAX_STATE_BYTES:
             return None
-        return open_envelope(json.loads(text), sealer.payload_key, sealer.signing_key.public_key(), logical,
-                             max_age=None, max_future=None)
+        return finite(open_envelope(json.loads(text), sealer.payload_key, sealer.signing_key.public_key(), logical,
+                                    max_age=None, max_future=None))
     except (ValueError, OSError, TypeError):
         return None

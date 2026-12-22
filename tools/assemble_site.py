@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import site_versions
 import verify_sealed
-from gheymat_seal import EnvelopeError, MAX_STATE_BYTES, Sealer, open_envelope
+from gheymat_seal import EnvelopeError, MAX_STATE_BYTES, Sealer, finite, open_envelope
 
 ROOT_ONLY = ("health",)
 DROP = (".git", ".nojekyll", "_headers", "versions.json", "archive")
@@ -27,7 +27,7 @@ def read_sealed(src: Path, logical: str, sealer: Sealer):
         envelope = json.loads(text)
         doc = open_envelope(envelope, sealer.payload_key, sealer.signing_key.public_key(), logical,
                             max_age=None, max_future=None)
-        return doc, int(envelope["issued"])
+        return finite(doc), int(envelope["issued"])
     except (OSError, ValueError, TypeError, KeyError, EnvelopeError):
         return None
 
