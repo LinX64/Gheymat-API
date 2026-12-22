@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import re
+import unicodedata
 from datetime import datetime, timedelta
 
 import requests
@@ -86,13 +87,19 @@ def within(stamp, now: datetime, limit: timedelta) -> bool:
 
 def current(state_dir, now: datetime, fallback=None) -> dict | None:
     for doc in (read_state(state_dir).get("summary"), fallback):
-        if isinstance(doc, dict) and within(doc.get("generatedAt"), now, MAX_AGE):
+        points = doc.get("points") if isinstance(doc, dict) else None
+        if isinstance(points, list) and points and all(isinstance(p, dict) for p in points) and within(
+                doc.get("generatedAt"), now, MAX_AGE):
             return doc
     return None
 
 
+def visible(text: str) -> str:
+    return "".join(c for c in text if c == "\u200c" or c.isspace() or unicodedata.category(c) not in ("Cc", "Cf"))
+
+
 def line(value, script: str, allowed: set[str]) -> str | None:
-    text = news.valid_summary(value, script, allowed)
+    text = news.valid_summary(visible(value) if isinstance(value, str) else None, script, allowed)
     if text is None or ADVICE.search(text.translate(news.PERSIAN_FIX)):
         return None
     return text
@@ -137,7 +144,8 @@ def build(obj, stories: list[dict], now: datetime) -> dict | None:
 
 
 def ask(http, key: str, stories: list[dict]):
-    listed = json.dumps([{"n": n, "headline": s["title"]} for n, s in enumerate(stories, 1)], ensure_ascii=False)
+    listed = json.dumps([{"n": n, "headline": s["title"]} for n, s in enumerate(stories, 1)],
+                        ensure_ascii=False).replace("<", "\\u003c")
     body = {
         "model": news.MODEL,
         "max_tokens": 2048,

@@ -23,6 +23,7 @@ MAX_SIDE = 512
 MAX_REDIRECTS = 3
 MAX_LINKS = 3
 MAX_NEW_PER_RUN = 8
+MAX_CACHED = 200
 HOST_SECONDS = 6.0
 RUN_SECONDS = 15.0
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -173,7 +174,7 @@ def refresh(state_dir, urls, now: datetime, fetch=fetch_icon, clock=time.monoton
     stamp = now.astimezone(timezone.utc).isoformat()
     for key in due:
         left = deadline - clock()
-        if left <= 0:
+        if left < HOST_SECONDS:
             break
         try:
             body = gheymat_news.call_bounded(lambda: fetch(hosts[key]), min(left, HOST_SECONDS + 1))
@@ -181,6 +182,7 @@ def refresh(state_dir, urls, now: datetime, fetch=fetch_icon, clock=time.monoton
             body = None
         previous = (raw.get(key) or {}).get("png")
         raw[key] = {"png": base64.b64encode(body).decode("ascii") if body else previous, "at": stamp}
+    raw = dict(sorted(raw.items(), key=lambda e: e[1]["at"], reverse=True)[:MAX_CACHED])
     if due:
         try:
             os.makedirs(state_dir, exist_ok=True)

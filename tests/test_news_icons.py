@@ -189,3 +189,24 @@ def test_a_news_refresh_fetches_icons_after_the_doc_is_written_and_the_brief_reu
     (tmp_path / "news_summary.json").write_text(json.dumps({"summary": summary}))
     brief = ai.brief_summary(str(tmp_path), None, NOW)
     assert brief["icons"] == doc["icons"] and brief["summary"]["points"] == [{"en": "a", "icon": key}, {"en": "b"}]
+
+
+def test_the_cache_keeps_only_the_newest_hosts(tmp_path, monkeypatch):
+    monkeypatch.setattr(icons, "MAX_CACHED", 2)
+    for n in range(4):
+        icons.refresh(str(tmp_path), [f"https://s{n}.example/1"], NOW + timedelta(minutes=n), lambda host: png())
+    assert set(icons.load(str(tmp_path))) == {icons.key_of(f"https://s{n}.example/1") for n in (2, 3)}
+
+
+def test_a_host_without_a_full_time_slot_is_left_for_the_next_run(tmp_path):
+    now = [0.0]
+    asked = []
+
+    def slow(host):
+        asked.append(host)
+        now[0] += icons.HOST_SECONDS
+
+    urls = [f"https://s{n}.example/1" for n in range(3)]
+    icons.refresh(str(tmp_path), urls, NOW, slow, lambda: now[0])
+    assert asked == ["s0.example", "s1.example"]
+    assert icons.key_of(urls[2]) not in icons.entries(str(tmp_path))
