@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Each publish draws a 1080x1920 price picture (dollar, euro, pound, lira) at `social/rates-<UTC hour>.jpg` for the Instagram story. Prices older than 30 minutes draw nothing.
+
 ## 1.11.0 (2026-12-22)
 
 Data and news release. No client changes needed.
