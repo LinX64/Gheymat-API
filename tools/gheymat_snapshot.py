@@ -1043,7 +1043,7 @@ def enrich_news(out: Path, result, deadline: float) -> None:
     if deadline - time.monotonic() > NEWS_ICON_SECONDS:
         try:
             doc, top = read_top()
-            cache = news_icons.refresh(state_dir, [i["url"] for i in top], datetime.now(timezone.utc))
+            cache = news_icons.refresh(state_dir, [i["url"] for i in top + doc.get("items", [])], datetime.now(timezone.utc))
             if doc.get("items"):
                 write(out / gheymat_news.LOGICAL, gheymat_news.with_icons(doc, cache))
         except Exception as e:
