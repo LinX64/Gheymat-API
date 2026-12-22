@@ -18,7 +18,8 @@ TOOLS_DIR = Path(__file__).resolve().parent
 SNAPSHOT = "tools/gheymat_snapshot.py"
 VERIFY = "tools/verify_sealed.py"
 ASSEMBLE = "tools/assemble_site.py"
-WRANGLER_VERSION = "4.159.0"
+WRANGLER_DIR = "tools/wrangler"
+WRANGLER = f"{WRANGLER_DIR}/node_modules/.bin/wrangler"
 CLOUDFLARE_PROJECT = "gheymat-feed"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
@@ -39,6 +40,7 @@ FLUSH_MIN = 20
 NEWS_MIN_SECONDS = 40
 SLOW_MIN_SECONDS = 110
 DEPLOY_CAP = 90
+NOTIFY_CAP = 30
 STAMP_FIELDS = ("last_publish", "last_gh", "last_slow", "slow_ok_at")
 STATE_FIELDS = (
     "last_mark",
@@ -86,8 +88,14 @@ APP_SECRETS = (
     *STORE_SECRETS,
 )
 NEWS_LOG_PREFIXES = ("news:", "::warning::news:", "ai: news")
+NOTIFY_LOG_PREFIXES = ("live-notify:", "telegram-rates:")
 KIND_PATTERN = re.compile(r"[a-z]{1,16}")
 CLOUDFLARE_SECRETS = ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID")
+MESSAGE_SECRETS = ("LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN")
+PARENT_ONLY_SECRETS = ("GH_TOKEN", *CLOUDFLARE_SECRETS, "FCM_SERVICE_ACCOUNT")
+SNAPSHOT_DROPPED = (*PARENT_ONLY_SECRETS, *MESSAGE_SECRETS)
+NOTIFY_DROPPED = (*PARENT_ONLY_SECRETS, "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA",
+                  "GHEYMAT_AI_SOURCES_MORE")
 
 
 class Env:
@@ -380,7 +388,7 @@ class Loop:
         return child
 
     def run_visible(self, argv, timeout=None, **extra):
-        code, output = self.env.run(argv, env=self.child_env(**extra), timeout=self.bounded(timeout))
+        code, output = self.env.run(argv, env=self.child_env(*SNAPSHOT_DROPPED, **extra), timeout=self.bounded(timeout))
         for line in output.splitlines():
             self.say(line)
         return code
@@ -418,7 +426,7 @@ class Loop:
             self.mirror = False
             self.say("::warning::Cloudflare deploy is off: repository secrets are missing")
             return
-        install = ["npm", "install", "--global", "--loglevel=error", f"wrangler@{WRANGLER_VERSION}"]
+        install = ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
         installed = False
         tried = 0
         for attempt in (1, 2, 3):
@@ -441,7 +449,7 @@ class Loop:
             self.say(f"::error::Cloudflare deploy is off: Wrangler install failed{' 3 times' if tried == 3 else ''}")
             return
         self.env.run(
-            ["wrangler", "pages", "project", "create", CLOUDFLARE_PROJECT, "--production-branch", "master"],
+            [WRANGLER, "pages", "project", "create", CLOUDFLARE_PROJECT, "--production-branch", "master"],
             env=self.child_env(*APP_SECRETS, WRANGLER_SEND_METRICS="false"),
             timeout=self.capped(120),
         )
@@ -643,7 +651,7 @@ class Loop:
                 "TELEGRAM_BOT_TOKEN",
             )
             code, output = self.env.run(
-                ["wrangler", "pages", "deploy", "site", "--project-name", CLOUDFLARE_PROJECT, "--branch", "master"],
+                [WRANGLER, "pages", "deploy", "site", "--project-name", CLOUDFLARE_PROJECT, "--branch", "master"],
                 env=self.child_env(*scrub_deploy, WRANGLER_SEND_METRICS="false"),
                 timeout=self.capped(300, DEPLOY_CAP),
             )
@@ -725,13 +733,31 @@ class Loop:
             return
         fcm_hint.run(self.environ, "dist", self.environ.get("GHEYMAT_STATE_DIR", ""), log=self.say, now=self.env.now())
 
+    def notify(self):
+        if not any(self.environ.get(name) for name in MESSAGE_SECRETS):
+            return
+        left = self.time_left()
+        if left is not None and left < HINT_MIN_SECONDS:
+            self.say("notify: skipped")
+            return
+        code, output = self.env.run(
+            self.snapshot_argv("--notify"), env=self.child_env(*NOTIFY_DROPPED), timeout=self.bounded(NOTIFY_CAP)
+        )
+        if code != 0:
+            self.say(f"::warning::#{self.iteration} message step exit {code}")
+        for line in output.splitlines():
+            if line.startswith(NOTIFY_LOG_PREFIXES):
+                self.say(line)
+
     def refresh_news(self):
         left = self.time_left()
         if left is not None and left < NEWS_MIN_SECONDS:
             return
         limit = self.bounded(150)
         code, output = self.env.run(
-            self.snapshot_argv("--news-only"), env=self.child_env(GHEYMAT_NEWS_SECONDS=str(limit)), timeout=limit
+            self.snapshot_argv("--news-only"),
+            env=self.child_env(*SNAPSHOT_DROPPED, GHEYMAT_NEWS_SECONDS=str(limit)),
+            timeout=limit,
         )
         if code != 0:
             self.say(f"::warning::#{self.iteration} news step exit {code}")
@@ -810,6 +836,7 @@ class Loop:
         self.fast_ok = app_published
         if app_published:
             self.send_hint()
+            self.notify()
         if published:
             self.nothing = 0
         elif code != 0 or not gh_skip:

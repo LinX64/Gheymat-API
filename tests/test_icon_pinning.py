@@ -28,7 +28,7 @@ class Session:
         return Resp()
 
 
-def rebinding():
+def fake_resolver():
     calls = []
 
     def resolve(host):
@@ -39,7 +39,7 @@ def rebinding():
 
 
 def test_each_request_resolves_once_and_uses_that_address():
-    resolve, calls = rebinding()
+    resolve, calls = fake_resolver()
     session = Session()
     icons.download("https://a.example/favicon.ico", session, resolve, lambda: 0.0, 1.0, 100)
     assert session.sent == [("https://a.example/favicon.ico", "93.184.216.34", "a.example")]

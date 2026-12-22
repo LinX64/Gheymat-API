@@ -100,7 +100,7 @@ class FakeEnv:
             if "push" in argv:
                 return "push"
             return "git"
-        if argv[0] == "wrangler":
+        if argv[0] == pl.WRANGLER:
             return "create" if "create" in argv else "deploy"
         if argv[0] == "npm":
             return "npm"
@@ -115,6 +115,8 @@ class FakeEnv:
             return "verify_site" if "--site" in argv else "verify"
         if "--news-only" in argv:
             return "news"
+        if "--notify" in argv:
+            return "notify"
         return "slow" if "--history" in argv else "prices"
 
     def run(self, argv, env=None, timeout=None, cwd=None):
@@ -570,7 +572,8 @@ def test_wrangler_setup_success():
     assert loop.start() is True
     assert loop.mirror is True
     npm = [c for c in env.calls if c[0] == "npm"]
-    assert len(npm) == 1 and npm[0][1][-1] == "wrangler@4.159.0" and npm[0][3] == 300
+    assert len(npm) == 1 and npm[0][1] == ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", "tools/wrangler"]
+    assert npm[0][3] == 300
     for key in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", *STORE_KEYS):
         assert key not in npm[0][2]
     create = [c for c in env.calls if c[0] == "create"][0]
@@ -661,7 +664,6 @@ def test_deploy_env_is_scrubbed():
     assert assemble["GHEYMAT_SIGNING_KEY"] == "sk"
     verify_site = env.envs("verify_site")[0]
     assert "GHEYMAT_SIGNING_KEY" not in verify_site and "GH_TOKEN" not in verify_site
-    assert env.envs("slow")[0]["GH_TOKEN"] == TOKEN
     for kind in ("slow", "assemble", "verify_site", "deploy"):
         for child in env.envs(kind):
             assert not any(key in child for key in STORE_KEYS)
@@ -1543,3 +1545,61 @@ def test_invalid_state_key_warns_once():
     loop, env = make(20, GHEYMAT_STATE_KEY="not-a-key")
     loop.run()
     assert env.lines.count("::warning::GHEYMAT_STATE_KEY is invalid") == 1
+
+
+NOTIFY = {"LIVE_NOTIFY_SECRET": "lns", "TELEGRAM_BOT_TOKEN": "tbt", "FCM_SERVICE_ACCOUNT": "{}"}
+UNNEEDED = ("GH_TOKEN", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT")
+
+
+def test_snapshot_children_get_no_deploy_or_message_credentials():
+    loop, env = make(10, **NOTIFY)
+    loop.serve()
+    for kind in ("slow", "prices", "verify", "news"):
+        assert env.envs(kind)
+        for child in env.envs(kind):
+            assert not any(key in child for key in (*UNNEEDED, "LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN"))
+
+
+def test_messages_go_out_only_after_the_deploy():
+    loop, env = make(3, **NOTIFY)
+    loop.serve()
+    kinds = env.kinds()
+    assert kinds.index("notify") > kinds.index("deploy")
+    call = [c for c in env.calls if c[0] == "notify"][0]
+    assert call[1][-1] == "--notify" and call[3] == pl.NOTIFY_CAP
+    child = call[2]
+    assert child["LIVE_NOTIFY_SECRET"] == "lns" and child["TELEGRAM_BOT_TOKEN"] == "tbt"
+    assert child["GHEYMAT_PAYLOAD_KEY"] == "pk" and child["GHEYMAT_SIGNING_KEY"] == "sk"
+    assert not any(key in child for key in (*UNNEEDED, "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", *STORE_KEYS))
+
+
+@pytest.mark.parametrize("kind", ["deploy", "verify", "verify_site"])
+def test_no_messages_when_nothing_was_deployed(kind):
+    loop, env = make(10, **NOTIFY)
+    env.script[kind] = 1
+    loop.serve()
+    assert "notify" not in env.kinds()
+
+
+def test_no_message_step_without_message_secrets():
+    loop, env = make(3)
+    loop.serve()
+    assert "notify" not in env.kinds()
+
+
+@pytest.mark.parametrize("code", [1, 124])
+def test_a_failed_message_step_does_not_fail_the_run(code):
+    loop, env = make(10, **NOTIFY)
+    env.script["notify"] = code
+    env.outputs["notify"] = "live-notify: sent 2\nother\n"
+    assert loop.serve() == 0
+    assert loop.failures == 0 and loop.nothing == 0 and not loop.red
+    assert any(f"message step exit {code}" in line for line in env.lines)
+    assert "live-notify: sent 2" in env.lines and "other" not in env.lines
+
+
+def test_message_step_is_skipped_when_time_is_short():
+    loop, env = make(3, **NOTIFY)
+    loop.hard = env.t + pl.CHAIN_RESERVE + 10
+    loop.notify()
+    assert env.calls == [] and env.lines == ["notify: skipped"]

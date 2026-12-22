@@ -1,4 +1,5 @@
 import os
+import signal
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -13,10 +14,20 @@ SLOTS = ((12, 0), (20, 30))
 SLOT_LENGTH = timedelta(hours=1)
 POLLS = 6
 POLL_SECONDS = 5
+DEADLINE_SECONDS = 25
+REQUEST_SECONDS = 8
 
 
 class StoryError(Exception):
     pass
+
+
+class Deadline(Exception):
+    pass
+
+
+def out_of_time(*_):
+    raise Deadline("out of time")
 
 
 def slot_start(now):
@@ -31,7 +42,7 @@ def slot_start(now):
 def call(http, method, path, token, **kwargs):
     try:
         response = http.request(method, f"{GRAPH}/{path}", headers={"Authorization": f"Bearer {token}"},
-                                timeout=20, **kwargs)
+                                timeout=REQUEST_SECONDS, **kwargs)
         body = response.json()
     except (requests.RequestException, ValueError) as e:
         raise StoryError(f"{path}: {type(e).__name__}") from None
@@ -70,7 +81,7 @@ def run(token, now, http, sleep=time.sleep):
     if start is None:
         return "outside the posting times"
     image = f"{SITE}/social/rates-{now:%Y%m%d%H}.jpg"
-    found = http.head(image, timeout=20)
+    found = http.head(image, timeout=REQUEST_SECONDS)
     if found.status_code != 200 or not found.headers.get("Content-Type", "").startswith("image/jpeg"):
         return "no fresh price picture"
     stories = retried(lambda: call(http, "GET", f"{ACCOUNT}/stories", token, params={"fields": "timestamp"}), sleep)
@@ -86,11 +97,15 @@ def main():
     if not token:
         print("price story: INSTAGRAM_TOKEN is not set")
         return 0
+    signal.signal(signal.SIGALRM, out_of_time)
+    signal.alarm(DEADLINE_SECONDS)
     try:
         print("price story: " + run(token, datetime.now(timezone.utc), requests.Session()))
-    except (StoryError, requests.RequestException) as e:
-        print(f"::error::price story: {e if isinstance(e, StoryError) else type(e).__name__}")
+    except (Deadline, StoryError, requests.RequestException) as e:
+        print(f"::error::price story: {type(e).__name__ if isinstance(e, requests.RequestException) else e}")
         return 1
+    finally:
+        signal.alarm(0)
     return 0
 
 
