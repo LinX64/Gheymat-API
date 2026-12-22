@@ -143,3 +143,29 @@ def test_verify_refuses_a_non_finite_latest(tmp_path):
     sealed_with_nan(tmp_path, "v1/latest", doc)
     with pytest.raises(ValueError):
         vs.verify(tmp_path, MASTER, PUBLIC, None, 10 ** 12)
+
+
+def test_history_step_failure_does_not_stop_the_publish(monkeypatch, tmp_path):
+    snap = mod.build_snapshot({"usd1": "5", "usd2": "4", "eur1": "7", "eur2": "6"}, INSTRUMENTS)
+    run_main(monkeypatch, tmp_path, lambda order: [snap], args=("--history",))
+    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda s, stats: {})
+
+    def boom(*a, **k):
+        raise OverflowError()
+    monkeypatch.setattr(mod.crypto_history, "run", boom)
+    assert mod.main() == 0
+    assert (tmp_path / "out" / "v1" / "latest").exists() and (tmp_path / "out" / "v1" / "health").exists()
+
+
+def test_toman_price_overflow_is_left_out():
+    rates = [{"code": "usdt", "quote": "toman", "kind": "crypto", "price": 1e200},
+             {"code": "btc", "quote": "usd", "kind": "crypto", "price": 1.0}]
+    usd_ticker.annotate(rates, {"btc": 1e200})
+    assert rates[1]["usdPrice"] == 1e200 and "tomanPrice" not in rates[1]
+
+
+def test_history_files_skip_a_day_without_values(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "SEALER", None)
+    mod.write_history_files(tmp_path, {"codes": {"usd": {"2026-01-01": [None, None], "2026-01-02": [1, 2]}}})
+    doc = json.loads((tmp_path / "v1" / "history" / "usd").read_text(encoding="utf-8"))
+    assert [p["date"] for p in doc["points"]] == ["2026-01-02"]

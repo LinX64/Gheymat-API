@@ -248,6 +248,6 @@ def annotate(rates: list[dict], prices: dict[str, float]) -> list[dict]:
         if r["kind"] != "crypto" or r["code"] not in prices:
             continue
         r["usdPrice"] = prices[r["code"]]
-        if r["quote"] == "usd" and usdt:
+        if r["quote"] == "usd" and usdt and math.isfinite(prices[r["code"]] * usdt):
             r["tomanPrice"] = float(round(prices[r["code"]] * usdt))
     return rates
