@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyDaily, peekDaily } from "../src/daily";
 import { handle } from "../src/index";
 import { FORECAST, HISTORY, ISSUED, LATEST, NOW, api, feedFetch, makeDeps, makeEnv, provision, seal, stubFetch } from "./helpers";
 
@@ -206,6 +207,65 @@ describe("what counts against the quota", () => {
     }
     const res = await handle(api("/v1/rates/zzz", key), env, deps);
     expect([res.status, await res.json()]).toEqual([429, { error: "daily_limit" }]);
+  });
+});
+
+describe("daily counter day", () => {
+  it("counts a late request from an earlier day on the newer day", () => {
+    const stored = { day: "2026-10-16", count: 2 };
+    const late = applyDaily(stored, "2026-10-15", 5);
+    expect(late.next).toEqual({ day: "2026-10-16", count: 3 });
+    expect(applyDaily(late.next, "2026-10-16", 5).next).toEqual({ day: "2026-10-16", count: 4 });
+  });
+  it("refuses a late request when the newer day is full and resets only for a newer day", () => {
+    const full = { day: "2026-10-16", count: 3 };
+    expect(applyDaily(full, "2026-10-15", 3)).toEqual({ next: full, result: { ok: false, remaining: 0, limit: 3 } });
+    expect(peekDaily(full, "2026-10-15", 3)).toEqual({ ok: false, remaining: 0, limit: 3 });
+    expect(peekDaily(full, "2026-10-17", 3)).toEqual({ ok: true, remaining: 3, limit: 3 });
+    expect(applyDaily(full, "2026-10-17", 3).next).toEqual({ day: "2026-10-17", count: 1 });
+  });
+});
+
+describe("quota before loading", () => {
+  const stored = (env: ReturnType<typeof makeEnv>, hash: string) =>
+    (env.DAILY as unknown as { stores: Map<string, Map<string, unknown>> }).stores.get(hash)!.get("d");
+
+  it("loads nothing for a key with no quota left", async () => {
+    const { env, deps, key, hash } = await setup("starter");
+    for (let i = 0; i < 3; i++) await handle(api("/v1/rates", key), env, deps);
+    const calls = stubFetch([feed()]);
+    for (let i = 0; i < 2; i++) {
+      const res = await handle(api("/v1/history/btc", key), env, makeDeps());
+      expect([res.status, await res.json()]).toEqual([429, { error: "daily_limit" }]);
+      expect(res.headers.get("x-ratelimit-remaining")).toBe("0");
+      expect(res.headers.get("retry-after")).not.toBeNull();
+    }
+    expect(calls.filter((c) => c.url.startsWith("https://feed.test/"))).toHaveLength(0);
+    expect(stored(env, hash)).toEqual({ day: "2026-10-15", count: 3 });
+  });
+
+  it("does not serve past the limit when the last unit is taken while loading", async () => {
+    const { env, deps, key, hash } = await setup("starter");
+    for (let i = 0; i < 2; i++) await handle(api("/v1/rates", key), env, deps);
+    const serveFeed = feed();
+    let release = () => {};
+    let started = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const loading = new Promise<void>((resolve) => (started = resolve));
+    stubFetch([
+      async (url) => {
+        started();
+        await gate;
+        return serveFeed(url);
+      },
+    ]);
+    const slow = handle(api("/v1/history/usd", key), env, deps);
+    await loading;
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+    release();
+    const res = await slow;
+    expect([res.status, await res.json()]).toEqual([429, { error: "daily_limit" }]);
+    expect(stored(env, hash)).toEqual({ day: "2026-10-15", count: 3 });
   });
 });
 

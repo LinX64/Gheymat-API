@@ -88,10 +88,3 @@ export async function getRecord(env: Env, hash: string): Promise<KeyRecord | nul
 export async function putRecord(env: Env, hash: string, record: KeyRecord): Promise<void> {
   await env.KEYS.put(`key:${hash}`, JSON.stringify(record));
 }
-
-export async function recordBySubscription(env: Env, subscription: string) {
-  const hash = await env.KEYS.get(`sub:${subscription}`);
-  if (hash === null) return null;
-  const record = await getRecord(env, hash);
-  return record ? { hash, record } : null;
-}

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../src/index";
 import { callRegister } from "../src/claim";
 import { sha256Hex } from "../src/keys";
-import { NOW, api, makeDeps, makeEnv, provision, stripeSignature, stubFetch } from "./helpers";
+import { FakeKV, NOW, api, makeDeps, makeEnv, provision, stripeSignature, stubFetch } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -614,5 +614,221 @@ describe("stripe api base", () => {
     );
     expect(res.status).toBe(200);
     expect(calls[0].url).toBe("https://api.stripe.com/v1/checkout/sessions");
+  });
+});
+
+describe("subscription updates", () => {
+  const SESSION = "cs_test_abc12345";
+  const event = (id: string) => ({ id, type: "customer.subscription.updated", data: { object: { id: "sub_1" } } });
+  const remote = (status: string, price = "price_pro") => Response.json({ id: "sub_1", status, items: { data: [{ price: { id: price } }] } });
+  const checkoutSession = (tier: string) =>
+    Response.json({
+      status: "complete",
+      payment_status: "paid",
+      customer: "cus_1",
+      metadata: { tier, claim_hash: hexOf(NONCE) },
+      subscription: { id: "sub_1", status: "active" },
+    });
+
+  function stripe(state: { status?: string; price?: string; tier?: string; httpStatus?: number }) {
+    stubFetch([
+      (url) => {
+        if (url.includes("/v1/checkout/sessions/")) return checkoutSession(state.tier ?? "pro");
+        if (!url.includes("/v1/subscriptions/")) return null;
+        if (state.httpStatus) return new Response("{}", { status: state.httpStatus });
+        return remote(state.status ?? "active", state.price);
+      },
+    ]);
+  }
+
+  function holdFirstRead(first: () => Response, later: () => Response, tier = "pro") {
+    let release = () => {};
+    let started = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const reading = new Promise<void>((resolve) => (started = resolve));
+    let reads = 0;
+    stubFetch([
+      async (url) => {
+        if (url.includes("/v1/checkout/sessions/")) return checkoutSession(tier);
+        if (!url.includes("/v1/subscriptions/")) return null;
+        if (++reads > 1) return later();
+        started();
+        await gate;
+        return first();
+      },
+    ]);
+    return { reading, release: () => release() };
+  }
+
+  const claim = (env: ReturnType<typeof makeEnv>) =>
+    handle(post("/v1/checkout/claim", JSON.stringify({ session_id: SESSION, nonce: NONCE }), { origin: ORIGIN }), env, makeDeps());
+  const issued = async (env: ReturnType<typeof makeEnv>) => {
+    const res = await claim(env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { key: string; plan: string };
+    return { ...body, hash: await sha256Hex(body.key) };
+  };
+  const kvOf = (env: ReturnType<typeof makeEnv>) => env.KEYS as unknown as FakeKV;
+  const record = (env: ReturnType<typeof makeEnv>, hash: string) =>
+    JSON.parse(kvOf(env).data.get(`key:${hash}`)!) as { status: string; plan: string };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  function staleRead(kv: FakeKV, target: string, value: string | null) {
+    const get = kv.get.bind(kv);
+    vi.spyOn(kv, "get").mockImplementation(async (key, options) => {
+      if (key !== target) return get(key, options);
+      if (value === null) return null;
+      return options?.type === "json" ? JSON.parse(value) : value;
+    });
+  }
+
+  function failPutOnce(kv: FakeKV, prefix: string) {
+    const put = kv.put.bind(kv);
+    let failed = false;
+    vi.spyOn(kv, "put").mockImplementation(async (key, value, options) => {
+      if (!failed && key.startsWith(prefix)) {
+        failed = true;
+        throw new Error("kv");
+      }
+      return put(key, value, options);
+    });
+  }
+
+  it.each(["sub", "key"])("applies a cancel while the %s entry still reads empty", async (entry) => {
+    const env = await claimEnv();
+    stripe({});
+    const { hash } = await issued(env);
+    staleRead(kvOf(env), entry === "sub" ? "sub:sub_1" : `key:${hash}`, null);
+    stripe({ status: "canceled" });
+    expect((await webhook(env, event("evt_cancel"))).status).toBe(200);
+    expect(record(env, hash).status).toBe("revoked");
+  });
+
+  it("applies overlapping events in turn", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro", "disabled");
+    const held = holdFirstRead(() => remote("active"), () => remote("canceled"));
+    const first = webhook(env, event("evt_first"));
+    await held.reading;
+    const second = webhook(env, event("evt_second"));
+    await settle();
+    held.release();
+    expect((await Promise.all([first, second])).map((r) => r.status)).toEqual([200, 200]);
+    expect(record(env, hash).status).toBe("revoked");
+  });
+
+  it("applies overlapping plan changes in turn", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro", "disabled");
+    const held = holdFirstRead(() => remote("active", "price_pro"), () => remote("active", "price_starter"));
+    const first = webhook(env, event("evt_first"));
+    await held.reading;
+    const second = webhook(env, event("evt_second"));
+    await settle();
+    held.release();
+    await Promise.all([first, second]);
+    expect(record(env, hash).plan).toBe("starter");
+  });
+
+  it("stays revoked when the store returns an earlier record", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    const earlier = kvOf(env).data.get(`key:${hash}`)!;
+    stripe({ status: "canceled" });
+    await webhook(env, event("evt_cancel"));
+    staleRead(kvOf(env), `key:${hash}`, earlier);
+    stripe({ status: "active" });
+    await webhook(env, event("evt_later"));
+    expect(record(env, hash).status).toBe("revoked");
+  });
+
+  it("writes a change back even when the store returns an earlier matching record", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    const earlier = kvOf(env).data.get(`key:${hash}`)!;
+    stripe({ status: "past_due" });
+    await webhook(env, event("evt_due"));
+    staleRead(kvOf(env), `key:${hash}`, earlier);
+    stripe({ status: "active" });
+    await webhook(env, event("evt_paid"));
+    expect(record(env, hash).status).toBe("active");
+  });
+
+  it("applies a cancel that arrives during a claim", async () => {
+    const env = await claimEnv();
+    const held = holdFirstRead(() => remote("active"), () => remote("canceled"));
+    const claiming = claim(env);
+    await held.reading;
+    const hook = webhook(env, event("evt_cancel"));
+    await settle();
+    held.release();
+    const res = await claiming;
+    expect((await hook).status).toBe(200);
+    const { key } = (await res.json()) as { key: string };
+    expect(record(env, await sha256Hex(key)).status).toBe("revoked");
+  });
+
+  it.each([
+    ["pro", "price_starter", "starter", "3"],
+    ["starter", "price_pro", "pro", "10000"],
+    ["business", "price_hand_issued", "business", "100000"],
+  ])("claims a %s checkout on %s as %s", async (tier, price, plan, limit) => {
+    const env = await claimEnv();
+    stripe({ tier, price });
+    const first = await issued(env);
+    expect(first.plan).toBe(plan);
+    expect(record(env, first.hash).plan).toBe(plan);
+    expect(await (await claim(env)).json()).toEqual({ key: first.key, plan });
+    stubFetch([() => new Response("x", { status: 500 })]);
+    const res = await handle(api("/v1/rates", first.key), env, makeDeps());
+    expect(res.headers.get("x-ratelimit-limit")).toBe(limit);
+  });
+
+  it("takes the current plan when a claim is retried", async () => {
+    const env = await claimEnv();
+    stripe({ httpStatus: 503 });
+    expect((await claim(env)).status).toBe(503);
+    stripe({ price: "price_starter" });
+    expect((await issued(env)).plan).toBe("starter");
+  });
+
+  it("retries an event whose store write failed", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    stripe({ status: "past_due" });
+    failPutOnce(kvOf(env), "key:");
+    expect((await webhook(env, event("evt_w"))).status).toBe(500);
+    expect(kvOf(env).data.has("evt:evt_w")).toBe(false);
+    expect((await webhook(env, event("evt_w"))).status).toBe(200);
+    expect(record(env, hash).status).toBe("disabled");
+  });
+
+  it("retries a claim whose store write failed and keeps one key record", async () => {
+    const env = await claimEnv();
+    stripe({});
+    failPutOnce(kvOf(env), "sub:");
+    expect((await claim(env)).status).toBe(503);
+    const { hash } = await issued(env);
+    expect(kvOf(env).data.get("sub:sub_1")).toBe(hash);
+    expect([...kvOf(env).data.keys()].filter((k) => k.startsWith("key:"))).toEqual([`key:${hash}`]);
+  });
+
+  it("updates a reissued key rather than the one it replaced", async () => {
+    const env = await claimEnv();
+    stripe({});
+    const old = await issued(env);
+    const next = await provision(env, "pro");
+    stripe({ status: "past_due" });
+    await webhook(env, event("evt_due"));
+    expect(record(env, next.hash).status).toBe("disabled");
+    expect(record(env, old.hash).status).toBe("active");
+  });
+
+  it("writes the key record once per claim", async () => {
+    const env = await claimEnv();
+    stripe({ price: "price_starter" });
+    const put = vi.spyOn(kvOf(env), "put");
+    await issued(env);
+    expect(put.mock.calls.filter(([key]) => key.startsWith("key:"))).toHaveLength(1);
   });
 });
