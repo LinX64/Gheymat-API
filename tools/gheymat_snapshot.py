@@ -18,6 +18,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gheymat_seal import Sealer, load_published
 import crypto_history
+import crypto_markets
 import endpoints
 import gheymat_ai
 import gheymat_news
@@ -1138,7 +1139,8 @@ def _publish(args) -> int:
     except (ValueError, OverflowError, ArithmeticError) as e:
         print(f"converter: unexpected error computing cross-rates: {e}", file=sys.stderr)
         computed_rates = []
-    usd_prices = usd_ticker.fetch(session)
+    ticker_stats = ({}, {})
+    usd_prices = usd_ticker.fetch(session, ticker_stats)
     direct_rates = snapshot["rates"]
     snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments), instruments)
     usd_ticker.annotate(snapshot["rates"], usd_prices)
@@ -1154,6 +1156,10 @@ def _publish(args) -> int:
         print("rates check: n/a")
     write(out / "v1" / "latest", snapshot)
     write(out / "v1" / "instruments", instruments)
+    usdt_toman = next((r.get("price") for r in snapshot["rates"] if r["code"] == "usdt" and r["quote"] == "toman"), None)
+    markets = crypto_markets.build(usd_prices, ticker_stats, usdt_toman, utc_now_iso())
+    if markets:
+        write(out / crypto_markets.LOGICAL, markets)
     (out / "privacy.html").write_text(PRIVACY_HTML, encoding="utf-8")
     (out / "support.html").write_text(SUPPORT_HTML, encoding="utf-8")
     print(f"latest: {len(snapshot['rates'])} rates ({' + '.join(str(v) for v in counts.values())} + {len(computed_rates)} computed), "
