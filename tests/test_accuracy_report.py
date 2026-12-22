@@ -289,8 +289,9 @@ def test_track_stats_low_days_and_score(tmp_path):
 
 def test_track_stats_empty_shape(tmp_path):
     out = ar.track_stats(tmp_path, {"GHEYMAT_PAYLOAD_KEY": KEY})
-    assert out == {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0,
-                   "lowDays": 0, "score": None}
+    empty = {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0,
+             "lowDays": 0, "score": None, "unscorable": 0}
+    assert out == {**empty, "crypto": empty}
 
 
 def test_track_stats_missing_or_wrong_key(tmp_path):
@@ -298,6 +299,51 @@ def test_track_stats_missing_or_wrong_key(tmp_path):
     write_track(tmp_path, {"GHEYMAT_PAYLOAD_KEY": KEY}, [{"date": "d", "codes": {"a": {"actual": 1, "hit": True}}}])
     other = base64.b64encode(bytes(32)).decode()
     assert ar.track_stats(tmp_path, {"GHEYMAT_PAYLOAD_KEY": other})["scored"] == 0
+
+
+def scored(actual):
+    return {"target": "2026-01-08", "low": 8, "high": 10, "actual": actual, "hit": 8 <= actual <= 10}
+
+
+def test_track_stats_keeps_crypto_totals_apart(tmp_path):
+    env = {"GHEYMAT_PAYLOAD_KEY": KEY}
+    plain = [{"date": "2026-01-01", "codes": {"usd": scored(9)}},
+             {"date": "2026-01-02", "codes": {"usd": scored(12)}}]
+    mixed = [{"date": "2026-01-01", "codes": {"usd": scored(9), "btc": scored(20)}},
+             {"date": "2026-01-02", "codes": {"usd": scored(12)}},
+             {"date": "2026-01-03", "codes": {"btc": scored(9)}}]
+    write_track(tmp_path / "plain", env, plain)
+    write_track(tmp_path / "mixed", env, mixed)
+    before = ar.track_stats(tmp_path / "plain", env)
+    out = ar.track_stats(tmp_path / "mixed", env)
+    crypto = out.pop("crypto")
+    before.pop("crypto")
+    assert out == before
+    assert (crypto["scored"], crypto["hits"], crypto["above"], crypto["days"]) == (2, 1, 1, 2)
+    assert list(crypto["codes"]) == ["btc"]
+
+
+def test_track_stats_counts_what_is_not_scorable(tmp_path):
+    env = {"GHEYMAT_PAYLOAD_KEY": KEY}
+
+    def pending(target, **extra):
+        return {"target": target, "low": 8, "high": 10, "actual": None, "hit": None, **extra}
+
+    write_track(tmp_path, env, [
+        {"date": "2026-01-01", "codes": {"usd": pending("2026-01-08"), "eur": pending("2026-01-08", final=True),
+                                         "btc": pending("2026-01-08")}},
+        {"date": "2026-01-20", "codes": {"usd": pending("2026-01-27"), "eur": pending("2026-01-13"),
+                                         "gbp": pending("junk")}},
+    ])
+    out = ar.track_stats(tmp_path, env)
+    assert out["unscorable"] == 2 and out["crypto"]["unscorable"] == 1
+    assert out["scored"] == 0
+
+
+def test_crypto_codes_are_not_shared_with_other_kinds():
+    rows = json.loads((Path(ar.__file__).with_name("instruments.json")).read_text(encoding="utf-8"))
+    crypto = {r["code"] for r in rows if r["kind"] == "crypto"}
+    assert crypto and not crypto & {r["code"] for r in rows if r["kind"] != "crypto"}
 
 
 def fake_live(monkeypatch, data):

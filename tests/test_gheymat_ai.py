@@ -655,3 +655,94 @@ def test_live_crypto_prices_follow_each_rows_quote():
              {"code": "eth", "kind": "crypto", "quote": "toman", "price": 5, "sell": None},
              {"code": "usd", "kind": "currency", "quote": "toman", "sell": 9}]
     assert gheymat_snapshot.crypto_prices_for(rates) == {"btc": 100.0, "eth": 5.0}
+
+
+def quiet(*_):
+    pass
+
+
+def run_usd(store, root, end, day=0, **kwargs):
+    return ai.publish(daily_from({"usd": stub_points(end)}), store.write, store.load, NOW + timedelta(days=day),
+                      archive_root=root, log=quiet, **kwargs)
+
+
+def put_history(store, end, scale=1.0):
+    points = [{"date": p["date"], "price": p["price"] * scale} for p in stub_points(end)]
+    store.write("v1/history/btc", {"code": "btc", "points": points})
+
+
+def run_btc(store, root, day=0):
+    return ai.publish(daily_from({}), store.write, store.load, NOW + timedelta(days=day), archive_root=root,
+                      log=quiet, crypto_codes=("btc",))
+
+
+def saved_entries(root, code):
+    return {r["date"]: r["codes"][code] for r in archive_records(root) if code in r["codes"]}
+
+
+def test_a_matured_entry_is_scored_while_the_code_is_withheld(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build())
+    store = Store()
+    run_usd(store, tmp_path, date(2026, 11, 8))
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build(withhold=("usd",)))
+    summary = run_usd(store, tmp_path, date(2026, 11, 16), day=7)
+    saved = saved_entries(tmp_path, "usd")
+    assert summary["withheld"] == {"usd": "history"}
+    assert list(saved) == ["2026-11-08"] and saved["2026-11-08"]["actual"] == 114.0
+
+
+def test_a_matured_entry_is_scored_while_the_code_is_over_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build())
+    store = Store()
+    run_usd(store, tmp_path, date(2026, 11, 8))
+    summary = run_usd(store, tmp_path, date(2026, 11, 16), day=7, budget_seconds=-1.0)
+    assert summary["withheld"] == {"usd": "budget"}
+    assert saved_entries(tmp_path, "usd")["2026-11-08"]["actual"] == 114.0
+
+
+def test_a_matured_crypto_entry_is_scored_while_over_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build())
+    store = Store()
+    put_history(store, date(2026, 11, 8))
+    run_btc(store, tmp_path)
+    put_history(store, date(2026, 11, 16))
+    monkeypatch.setattr(ai, "CRYPTO_BUDGET_SECONDS", -1.0)
+    summary = run_btc(store, tmp_path, day=7)
+    assert summary["withheld"] == {"btc": "budget"}
+    assert saved_entries(tmp_path, "btc")["2026-11-08"]["actual"] == 114.0
+
+
+def test_crypto_is_recorded_and_scored_but_publishes_no_track(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build())
+    store = Store()
+    put_history(store, date(2026, 11, 8))
+    run_btc(store, tmp_path)
+    keys = set(store.docs["v1/ai/forecast/btc"])
+    assert saved_entries(tmp_path, "btc")["2026-11-08"]["actual"] is None
+    put_history(store, date(2026, 11, 16))
+    run_btc(store, tmp_path, day=7)
+    doc = store.docs["v1/ai/forecast/btc"]
+    assert doc["track"] == [] and set(doc) == keys
+    assert saved_entries(tmp_path, "btc")["2026-11-08"]["actual"] == 114.0
+
+
+def test_a_resealed_sub_unit_crypto_forecast_is_recorded(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build())
+    monkeypatch.setattr(ai.gheymat_blend, "expected_methods", lambda ctx: {"stub-method"})
+    store = Store()
+    put_history(store, date(2026, 11, 8), scale=0.001)
+    run_btc(store, None)
+    summary = run_btc(store, tmp_path)
+    assert summary["resealed"] == 1
+    assert saved_entries(tmp_path, "btc")["2026-11-08"]["basis"] == 107.0 * 0.001
+
+
+def test_a_crypto_entry_is_scored_below_display_precision(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build())
+    store = Store()
+    put_history(store, date(2026, 11, 8))
+    run_btc(store, tmp_path)
+    put_history(store, date(2026, 11, 16), scale=1e-6)
+    summary = run_btc(store, tmp_path, day=7)
+    assert summary["withheld"] == {"btc": "below-display-precision"}
+    assert saved_entries(tmp_path, "btc")["2026-11-08"]["actual"] == 114.0 * 1e-6

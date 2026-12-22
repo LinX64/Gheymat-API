@@ -14,6 +14,7 @@ FILE_NAME = "forecast-log.bin"
 INFO = b"forecast-log"
 KEY_LEN = 32
 TRACK_LIMIT = 12
+FINAL_AFTER_DAYS = 7
 WEEK_START = 5
 TRACK_KEYS = ("basisDate", "target", "likely", "low", "high", "actual", "hit")
 
@@ -217,11 +218,13 @@ def resolve_pending(state: dict, code: str, series) -> None:
             entry["actual"] = found[1]
             entry["actualDate"] = found[0].isoformat()
             entry["hit"] = bool(low <= found[1] <= high)
-        else:
+        elif latest >= target + timedelta(days=FINAL_AFTER_DAYS):
             entry["actual"] = None
             entry["actualDate"] = None
             entry["hit"] = None
             entry["final"] = True
+        else:
+            continue
         state["changed"] = True
 
 
@@ -257,6 +260,22 @@ def _skip_code(e: Exception, log) -> None:
     log(f"ai: track skipped: {type(e).__name__}")
 
 
+def _due(record: dict, code: str, latest: str) -> bool:
+    entry = record["codes"].get(code) if isinstance(record.get("codes"), dict) else None
+    return _unresolved(entry) and isinstance(entry.get("target"), str) and entry["target"] <= latest
+
+
+def score_code(state: dict | None, code: str, points: list[dict], log=print) -> None:
+    if state is None or state["dead"] or not points:
+        return
+    try:
+        latest = points[-1]["date"]
+        if any(_due(record, code, latest) for record in state["records"].values()):
+            resolve_pending(state, code, fc.Series(fc.clean_series(points)))
+    except Exception as e:
+        _skip_code(e, log)
+
+
 def build_track(state: dict | None, code: str, points: list[dict], previous, log=print) -> list[dict]:
     fallback = previous_track(previous)
     if state is None or state["dead"]:
@@ -283,6 +302,7 @@ def record_forecast(state: dict | None, doc: dict, log=print) -> None:
             return
         record["codes"][doc["code"]] = {
             "target": doc["target"], "low": doc["low"], "likely": doc["likely"], "high": doc["high"],
+            "basis": doc["basis"]["price"], "method": doc.get("method"),
             "actual": None, "actualDate": None, "hit": None}
         state["changed"] = True
     except Exception as e:

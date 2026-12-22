@@ -255,20 +255,15 @@ def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def track_stats(feed_dir, env) -> dict:
+def _track_totals(records: list, keep) -> dict:
     out = {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0,
-           "lowDays": 0, "score": None}
-    try:
-        import forecast_track
-        import gheymat_forecast as fc
-        import headline_log
-        keys = headline_log.state_keys(env, forecast_track.INFO)
-        path = Path(feed_dir) / forecast_track.FILE_NAME
-        if not keys or not path.is_file():
-            return out
-        records = forecast_track._decrypt(keys, path.read_bytes())
-    except Exception:
+           "lowDays": 0, "score": None, "unscorable": 0}
+    if not records:
         return out
+    import forecast_track
+    import gheymat_forecast as fc
+    newest = max(filter(None, (forecast_track._day(r.get("date")) for r in records)), default=None)
+    grace = timedelta(days=forecast_track.FINAL_AFTER_DAYS)
     by_date: dict = {}
     scores = []
     for record in records:
@@ -276,7 +271,14 @@ def track_stats(feed_dir, env) -> dict:
         if not isinstance(codes, dict):
             continue
         for code, entry in codes.items():
-            if not isinstance(entry, dict) or entry.get("actual") is None or not isinstance(entry.get("hit"), bool):
+            if not keep(code) or not isinstance(entry, dict):
+                continue
+            if entry.get("actual") is None:
+                target = forecast_track._day(entry.get("target"))
+                overdue = target is not None and newest is not None and target + grace < newest
+                out["unscorable"] += bool(entry.get("final") or overdue)
+                continue
+            if not isinstance(entry.get("hit"), bool):
                 continue
             above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
             below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
@@ -299,6 +301,24 @@ def track_stats(feed_dir, env) -> dict:
     if out["scored"]:
         out["rate"] = out["hits"] / out["scored"]
     return out
+
+
+def track_stats(feed_dir, env) -> dict:
+    records: list = []
+    crypto: set = set()
+    try:
+        import forecast_track
+        import headline_log
+        keys = headline_log.state_keys(env, forecast_track.INFO)
+        path = Path(feed_dir) / forecast_track.FILE_NAME
+        if keys and path.is_file():
+            rows = json.loads(Path(__file__).with_name("instruments.json").read_text(encoding="utf-8"))
+            crypto = {row["code"] for row in rows if row.get("kind") == "crypto"}
+            records = forecast_track._decrypt(keys, path.read_bytes())
+    except Exception:
+        records = []
+    return {**_track_totals(records, lambda code: code not in crypto),
+            "crypto": _track_totals(records, lambda code: code in crypto)}
 
 
 def live_closes(feed_dir, env) -> dict:
