@@ -175,6 +175,8 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
   if (code !== undefined && !CODE.test(code)) return fail(404, "unknown_code");
 
   const failures = `authfail:${clientBucket(request)}`;
+  const open = await callLimiter(env.LIMITER, failures, "peek", FAILURE_LIMIT, MINUTE_MS);
+  if (!open.ok) return fail(429, "too_many_requests");
   const auth = await lookupKey(request, env);
   if (!auth.ok) {
     const allowed = await callLimiter(env.LIMITER, failures, "hit", FAILURE_LIMIT, MINUTE_MS);
