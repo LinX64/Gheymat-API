@@ -11,5 +11,6 @@ def test_pytest_step_prints_python_coverage_with_an_exact_pin():
     step = match.group(1)
     assert re.search(r"pip install -q pytest-cov==\d+\.\d+\.\d+\n", step)
     assert "pytest -q --cov=tools --cov-report=term\n" in step + "\n"
+    assert "COVERAGE_CORE: sysmon\n" in step
     assert "fail-under" not in step
     assert "pytest-cov" not in (ROOT / "requirements.txt").read_text()

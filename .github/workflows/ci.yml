@@ -28,6 +28,8 @@ jobs:
         run: pip install -q -r requirements-sources.txt
 
       - name: Tests (line coverage of tools/, Python only)
+        env:
+          COVERAGE_CORE: sysmon
         run: |
           pip install -q pytest-cov==7.1.0
           pytest -q --cov=tools --cov-report=term
