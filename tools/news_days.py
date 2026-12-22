@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
+import news_icons
 from gheymat_seal import MAX_ENVELOPE_BYTES
 
 LOGICAL = "v1/ai/news-archive"
@@ -11,6 +12,8 @@ RETENTION_DAYS = 400
 MAX_PER_DAY = 40
 MAX_SEALED_BYTES = MAX_ENVELOPE_BYTES - 64 * 1024
 SEAL_OVERHEAD = 1024
+ICON_HEADROOM = 32 * 1024
+ICON_ROOM = 96 * 1024
 EFFECTS = ("usd_up", "usd_down", "gold_up", "gold_down", "coins_up", "coins_down", "neutral")
 TEXT_FIELDS = ("url", "source", "title", "lang", "en", "fa")
 FIELDS = ("id", "url", "source", "publishedAt", "title", "lang", "en", "fa", "effect", "tagger")
@@ -42,7 +45,7 @@ def clean_item(raw) -> dict | None:
         return None
     if raw.get("effect") is not None and raw["effect"] not in EFFECTS:
         return None
-    return {k: raw.get(k) for k in FIELDS}
+    return {**{k: raw.get(k) for k in FIELDS}, **({"stateMedia": True} if raw.get("stateMedia") is True else {})}
 
 
 def sealed_size(doc: dict) -> int:
@@ -77,6 +80,16 @@ def build(days: dict[str, list[dict]], now: datetime, generated_at: str) -> dict
     return doc
 
 
+def with_icons(doc: dict, cache: dict) -> dict:
+    room = min(ICON_ROOM, (MAX_SEALED_BYTES + ICON_HEADROOM - sealed_size(doc)) * 3 // 4)
+    flat, icons = news_icons.attach([i for d in doc["days"] for i in d["items"]], cache, room)
+    if not icons:
+        return doc
+    rows = iter(flat)
+    days = [{"day": d["day"], "items": [next(rows) for _ in d["items"]]} for d in doc["days"]]
+    return {**doc, "days": days, "icons": icons}
+
+
 def days_of(doc) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     rows = doc.get("days") if isinstance(doc, dict) else None
@@ -102,14 +115,16 @@ def update(write_doc, load_doc, state_dir, news_doc, now: datetime, log=print, s
         merged = merge(base, items)
         stamp = _iso(now)
         doc = build(merged, now, stamp)
-        if isinstance(previous, dict) and previous.get("days") == doc["days"] and previous.get("generatedAt"):
-            doc["generatedAt"] = previous["generatedAt"]
-        write_doc(LOGICAL, doc)
+        out = with_icons(doc, news_icons.load(state_dir))
+        if isinstance(previous, dict) and previous.get("generatedAt") and all(
+                previous.get(k) == out.get(k) for k in ("days", "icons")):
+            out["generatedAt"] = previous["generatedAt"]
+        write_doc(LOGICAL, out)
         if state_dir:
             records = [{"date": d["day"], "items": d["items"]} for d in sorted(doc["days"], key=lambda d: d["day"])]
             if records != [{"date": k, "items": v} for k, v in sorted(stored.items())]:
                 store.write(state_dir, NAME, records, 0, log)
-        return doc
+        return out
     except Exception as e:
         log(f"ai: news archive skipped: {type(e).__name__}")
         return None
