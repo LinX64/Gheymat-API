@@ -4,7 +4,7 @@
 
 - Telegram price posts go out at most once every 6 hours, so app posts stay visible.
 - The pinned Telegram welcome post leads with the AI explanation, alerts and the download buttons.
-- Prices more than 3x apart are checked against the last published value: the side nearer it is published, the last row is kept when neither is near, and a single source more than 3x away from it is held, then accepted after about 15 minutes of consistent readings.
+- Price inputs and published documents are validated more strictly, and unusual price moves are confirmed before they are published.
 - News items can carry an optional `stateMedia` flag, set per feed in the private feed list.
 - The daily brief can carry a short AI summary of the headlines, in English and Persian.
 - News items and summary points can carry a small source icon, fetched by the publisher.

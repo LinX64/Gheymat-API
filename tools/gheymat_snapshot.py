@@ -16,7 +16,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gheymat_seal import Sealer, load_published
+from gheymat_seal import Sealer, finite, load_published
 import crypto_history
 import crypto_markets
 import endpoints
@@ -138,21 +138,22 @@ def build_snapshot(raw: dict, instruments: list[dict]) -> dict:
             "buyRaw": None, "sellRaw": None,
         }
         if ins["kind"] == "currency":
+            if usd_ticker.invalid(raw.get(f"{key}1")) or usd_ticker.invalid(raw.get(f"{key}2")):
+                continue
             sell, buy = to_int(raw.get(f"{key}1")), to_int(raw.get(f"{key}2"))
             if sell is None and buy is None:
                 continue
             rate["sell"], rate["buy"] = sell, buy
         elif ins["kind"] == "coin":
+            if usd_ticker.invalid(raw.get(key)) or usd_ticker.invalid(raw.get(f"{key}2")):
+                continue
             sell, buy = to_int(raw.get(key)), to_int(raw.get(f"{key}2"))
             if sell is None and buy is None:
                 continue
             rate["sell"], rate["buy"] = sell, buy
         else:
-            try:
-                price = float(raw.get(key))
-            except (TypeError, ValueError):
-                continue
-            if not price:
+            price = positive(raw.get(key))
+            if price is None:
                 continue
             rate["price"] = price
         rates.append(rate)
@@ -189,7 +190,7 @@ def age_seconds(stamp: str) -> float:
 def positive(v) -> float | None:
     try:
         n = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return n if math.isfinite(n) and n > 0 else None
 
@@ -236,15 +237,15 @@ def build_hansha_snapshot(rows: list, instruments: list[dict]) -> dict:
             "buyRaw": None, "sellRaw": None,
         }
         if ins["kind"] in ("currency", "coin"):
-            buy, sell = positive(point.get("bp")), positive(point.get("sp"))
+            buy, sell = (positive((positive(point.get(k)) or 0) * ins["unit"]) for k in ("bp", "sp"))
             if buy is None or sell is None:
                 continue
-            rate["buy"], rate["sell"] = round(buy * ins["unit"]), round(sell * ins["unit"])
+            rate["buy"], rate["sell"] = round(buy), round(sell)
         else:
-            price = positive(point.get("sp"))
+            price = positive((positive(point.get("sp")) or 0) * ins["unit"])
             if price is None:
                 continue
-            rate["price"] = float(round(price * ins["unit"]))
+            rate["price"] = float(round(price))
         rates.append(rate)
         stamps.append(stamp)
     if stamps:
@@ -369,7 +370,7 @@ def collect_sources(session: requests.Session, instruments: list[dict], order: l
                 continue
         try:
             snap = fetch(name, session, wanted)
-        except (SourceError, requests.RequestException, ValueError) as e:
+        except (SourceError, requests.RequestException, ValueError, OverflowError) as e:
             if name == LIVE_NAME:
                 if isinstance(e, SourceBlocked):
                     _note_block(e.kind, e.retry_after)
@@ -428,6 +429,7 @@ REPLACE_PCT = 0.05
 WILD_FACTOR = 3
 HOLD_SECONDS = 900
 HOLD_GAP_SECONDS = 600
+STALE_CARRY_SECONDS = 1800
 GUARD_FILE = "price-guard.enc"
 GUARD_INFO = b"price-guard"
 
@@ -444,12 +446,6 @@ def _shared_usable(r: dict | None) -> bool:
 
 def _wild(a: float, b: float) -> bool:
     return max(a, b) > WILD_FACTOR * min(a, b)
-
-
-def _shared_codes(instruments: list[dict]) -> set[str]:
-    live = {i["code"] for i in instruments if i.get("bonbast_key") and not i.get("computed")}
-    primary = {i["code"] for i in instruments if i.get("quote") == "toman" and not i.get("computed")}
-    return live & primary
 
 
 def load_guard_state() -> tuple[tuple[Path, bytes] | None, dict]:
@@ -482,34 +478,56 @@ def save_guard_state(store: tuple[Path, bytes] | None, state: dict) -> None:
 
 
 def price_conflicts(results: list[dict], previous: dict, instruments: list[dict],
-                    state: dict, now: float) -> dict[str, set[str]]:
+                    state: dict, now: float, accepted: set | None = None) -> dict[str, set[str]]:
     rows = {s["source"]: {r["code"]: r for r in s["rates"]} for s in results}
     drops = {}
-    for code in _shared_codes(instruments):
+    for ins in instruments:
+        code = ins["code"]
+        published = _level(previous.get(code))
+        if published is not None and ins.get("bonbast_key") and ins["quote"] == "toman" and not ins.get("computed"):
+            state.setdefault(code, {}).setdefault("confirmed", published)
         levels = {n: _level(rows[n][code]) for n in (LIVE_NAME, PRIMARY_NAME) if code in rows.get(n, {})}
         if not levels or None in levels.values():
             continue
         entry = state.get(code, {})
-        last = _level(previous.get(code))
+        confirmed, last = entry.get("confirmed"), published
         if last is None and len(levels) == 1:
             last = entry.get("last")
         hold = entry.pop("hold", None)
         if len(levels) == 2 and not _wild(*levels.values()):
-            continue
-        if len(levels) == 1 and (last is None or not _wild(*levels.values(), last)):
+            if abs(levels[LIVE_NAME] - levels[PRIMARY_NAME]) <= REPLACE_PCT * levels[PRIMARY_NAME]:
+                state.setdefault(code, {})["confirmed"] = levels[PRIMARY_NAME]
             continue
         if len(levels) == 1:
             (value,) = levels.values()
+            if last is None or any(ref is not None and not _wild(value, ref) for ref in (last, confirmed)):
+                continue
             steady = hold is not None and now - hold[2] <= HOLD_GAP_SECONDS \
                 and abs(value - hold[0]) <= REPLACE_PCT * hold[0]
             since = hold[1] if steady else now
             state.setdefault(code, {})["hold"] = [value, since, now]
             if now - since >= HOLD_SECONDS:
+                if accepted is not None:
+                    accepted.add(code)
                 continue
-        near = {n: v for n, v in levels.items() if last is not None and not _wild(v, last)}
-        keep = min(near, key=lambda n: max(near[n], last) / min(near[n], last)) if near else None
+        for ref in (confirmed, last):
+            near = {} if ref is None else {n: v for n, v in levels.items() if not _wild(v, ref)}
+            if near:
+                break
+        keep = min(near, key=lambda n: max(near[n], ref) / min(near[n], ref)) if near else None
         drops[code] = set(levels) - {keep}
     return drops
+
+
+def note_carried(state: dict, codes: list[str], now: float) -> int:
+    crossed = 0
+    for code in codes:
+        entry = state.setdefault(code, {})
+        total, seen = entry.get("carried", (0, now))
+        grown = total + (now - seen if now - seen <= HOLD_GAP_SECONDS else 0)
+        entry["carried"] = [grown, now]
+        crossed += total <= STALE_CARRY_SECONDS < grown
+    return crossed
 
 
 def check_divergence(live: dict, primary: dict, skip=frozenset()) -> tuple[dict | None, int]:
@@ -966,7 +984,7 @@ def _level(point) -> float | None:
     if not isinstance(point, dict):
         return None
     v = point.get("sell") or point.get("price") or point.get("buy")
-    return float(v) if isinstance(v, (int, float)) and v > 0 else None
+    return float(v) if isinstance(v, (int, float)) and 0 < v < math.inf else None
 
 
 def _utc_stamp(value) -> str:
@@ -1081,17 +1099,31 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 def write(path: Path, obj) -> None:
+    try:
+        _write_document(path, obj)
+    except ValueError as e:
+        if path.name == "latest":
+            raise
+        print(f"document skipped ({type(e).__name__})", file=sys.stderr)
+
+
+def _write_document(path: Path, obj) -> None:
+    plain = envelope = None
     if PLAIN_ALSO or SEALER is None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_text(path, json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
-    elif path.exists():
-        path.unlink()
+        plain = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     if SEALER is not None:
         root = _dist_root(path)
         logical = path.relative_to(root).as_posix()
         sealed = root / SEALER.opaque_path(logical)
+        envelope = json.dumps(SEALER.seal(logical, obj), separators=(",", ":"))
+    if plain is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_text(path, plain)
+    elif path.exists():
+        path.unlink()
+    if envelope is not None:
         sealed.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_text(sealed, json.dumps(SEALER.seal(logical, obj), separators=(",", ":")))
+        _atomic_write_text(sealed, envelope)
 
 
 _DIST_ROOT: Path | None = None
@@ -1218,7 +1250,10 @@ def _publish(args) -> int:
     except Exception:
         pass
     store, guard_state = load_guard_state()
-    conflicts = price_conflicts(results, last_rows, instruments, guard_state, now)
+    if not guard_state:
+        guard_state = {c: {"last": _level(r)} for c, r in last_rows.items() if _level(r) is not None}
+    accepted: set[str] = set()
+    conflicts = price_conflicts(results, last_rows, instruments, guard_state, now, accepted)
     save_guard_state(store, guard_state)
     if live_first:
         live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
@@ -1241,9 +1276,9 @@ def _publish(args) -> int:
         results = [dict(s, rates=[r for r in s["rates"] if s["source"] not in conflicts.get(r["code"], ())])
                    for s in results]
     snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
-    passed = {r["code"]: _level(r) for r in snapshot["rates"] if r["code"] in _shared_codes(instruments)}
+    passed = list(snapshot["rates"])
     present = {r["code"] for r in snapshot["rates"]}
-    carried = [last_rows[c] for c in conflicts if c not in present and c in last_rows]
+    carried = [last_rows[c] for c in conflicts if c not in present and _level(last_rows.get(c)) is not None]
     snapshot["rates"] = merge_rates(snapshot["rates"], carried, instruments)
     if carried and snapshot["source"] == "none":
         snapshot["source"] = previous["source"]
@@ -1256,10 +1291,6 @@ def _publish(args) -> int:
     if shrank is not None:
         print(f"archive state shrank from {shrank[0]} to {shrank[1]} days; refusing to publish", file=sys.stderr)
         return 3
-    for code, value in passed.items():
-        if value is not None:
-            guard_state.setdefault(code, {})["last"] = value
-    save_guard_state(store, guard_state)
     try:
         pivot_row = None
         if not quiet and "eur" not in conflicts:
@@ -1270,10 +1301,29 @@ def _publish(args) -> int:
     except (ValueError, OverflowError, ArithmeticError) as e:
         print(f"converter: unexpected error computing cross-rates: {e}", file=sys.stderr)
         computed_rates = []
+    held = price_conflicts([{"source": PRIMARY_NAME, "rates": computed_rates}], last_rows, instruments,
+                           guard_state, now, accepted)
+    held_rows = [last_rows[c] for c in held if _level(last_rows.get(c)) is not None]
+    computed_rates = [r for r in computed_rates if r["code"] not in held]
+    for r in passed + computed_rates:
+        if _level(r) is not None:
+            entry = guard_state.setdefault(r["code"], {})
+            entry["last"] = _level(r)
+            entry.pop("carried", None)
+    computed_rates += held_rows
+    carried += held_rows
+    stale = note_carried(guard_state, [r["code"] for r in carried], now)
+    save_guard_state(store, guard_state)
+    if accepted:
+        print(f"::warning::price guard: {len(accepted)} held values accepted")
+    if stale:
+        print(f"::warning::price guard: {stale} codes carried over {STALE_CARRY_SECONDS // 60} minutes")
     ticker_stats = ({}, {})
     usd_prices = usd_ticker.fetch(session, ticker_stats)
     direct_rates = snapshot["rates"]
-    snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments), instruments)
+    taken = {r["code"] for r in direct_rates} | set(conflicts)
+    snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments, taken),
+                                    instruments)
     usd_ticker.annotate(snapshot["rates"], usd_prices)
     try:
         print(changed_rows_line(previous, snapshot["rates"], instruments))
@@ -1283,10 +1333,15 @@ def _publish(args) -> int:
         print(rate_checks.line(previous, direct_rates, age_seconds(previous["fetchedAt"]) if previous else None))
     except Exception:
         print("rates check: n/a")
+    snapshot = finite(snapshot)
     write(out / "v1" / "latest", snapshot)
     write(out / "v1" / "instruments", instruments)
     usdt_toman = next((r.get("price") for r in snapshot["rates"] if r["code"] == "usdt" and r["quote"] == "toman"), None)
-    markets = crypto_markets.build(usd_prices, ticker_stats, usdt_toman, utc_now_iso())
+    try:
+        markets = crypto_markets.build(usd_prices, ticker_stats, usdt_toman, utc_now_iso())
+    except (ValueError, OverflowError, ArithmeticError) as e:
+        print(f"markets: skipped: {type(e).__name__}")
+        markets = None
     if markets:
         try:
             markets = crypto_markets.with_caps(markets, os.environ.get("GHEYMAT_STATE_DIR"), session,

@@ -255,17 +255,12 @@ def test_wrong_last_price_recovers_once_both_sources_agree(monkeypatch, tmp_path
 
 
 @MODES
-def test_live_only_code_moving_more_than_3x_still_publishes(monkeypatch, tmp_path, mode):
-    rates = publish(monkeypatch, tmp_path, {"btc": 10.0}, {}, previous=CODES + ["btc"],
-                    codes=CODES + ["btc"], primary_codes=CODES, mode=mode)
-    assert level(rates, "btc") == round(base_level("btc") * 10)
-
-
-@MODES
-def test_primary_only_code_moving_more_than_3x_still_publishes(monkeypatch, tmp_path, mode):
-    rates = publish(monkeypatch, tmp_path, {}, {"eth": 10.0}, previous=CODES + ["eth"],
-                    codes=CODES, primary_codes=CODES + ["eth"], mode=mode)
-    assert level(rates, "eth") == round(base_level("eth") * 10)
+@pytest.mark.parametrize("code,live,primary", [("btc", {"btc": 10.0}, {}), ("eth", {}, {"eth": 10.0})])
+def test_single_source_code_moving_more_than_3x_is_held(monkeypatch, tmp_path, mode, code, live, primary):
+    codes = CODES + [code]
+    rates = publish(monkeypatch, tmp_path, live, primary, previous=codes, mode=mode,
+                    codes=codes if code == "btc" else CODES, primary_codes=CODES if code == "btc" else codes)
+    assert rates[code] == row(code)
 
 
 def guard_store(tmp_path):
@@ -327,7 +322,7 @@ def test_long_gap_restarts_the_timer():
     assert not held(state, 10.0, 1501)
 
 
-@pytest.mark.parametrize("factor,live", [(10.0, 10.0), (1.0, None)])
+@pytest.mark.parametrize("factor,live", [(10.0, 20.0), (1.0, None)])
 def test_two_sources_or_a_normal_reading_clear_the_timer(factor, live):
     state = {}
     assert held(state, 10.0, 0)
@@ -389,3 +384,115 @@ def test_no_key_writes_nothing_and_warns(monkeypatch, tmp_path, capsys):
     assert level(lone(monkeypatch, tmp_path, 10.0, previous=CODES, key=None), "usd") == base_level("usd")
     assert not guard_store(tmp_path)[0].exists()
     assert "price guard: state off" in capsys.readouterr().err
+
+
+def results_of(primary=None, live=None, code="usd"):
+    out = []
+    if primary is not None:
+        out.append(source("hansha", {code: primary}, [code]))
+    if live is not None:
+        out.append(source("bonbast", {code: live}, [code]))
+    return out
+
+
+def conflicts(state, previous, primary=None, live=None, now=0, accepted=None):
+    rows = {"usd": row("usd", previous)}
+    return mod.price_conflicts(results_of(primary, live), rows, INSTRUMENTS, state, now, accepted).get("usd")
+
+
+def test_accepted_lone_value_does_not_referee_the_returning_source():
+    state = {}
+    assert conflicts(state, 1.0, primary=1.0, live=1.01) is None
+    assert conflicts(state, 1.0, primary=10.0, now=100) == {"hansha"}
+    assert conflicts(state, 1.0, primary=10.0, now=700) == {"hansha"}
+    assert conflicts(state, 1.0, primary=10.0, now=1100) is None
+    assert conflicts(state, 10.0, primary=10.0, live=1.0, now=1200) == {"hansha"}
+    assert conflicts(state, 10.0, live=1.0, now=1300) is None
+
+
+@pytest.mark.parametrize("primary,expected", [(1.04, 1.04), (1.06, 1.0)])
+def test_confirmed_level_moves_only_when_sources_closely_agree(primary, expected):
+    state = {}
+    conflicts(state, 1.0, primary=primary, live=primary * (1.0 if expected != 1.0 else 1.06))
+    assert state["usd"]["confirmed"] == pytest.approx(base_level("usd") * expected, rel=1e-4)
+
+
+def test_empty_state_is_seeded_from_the_published_row():
+    state = {}
+    conflicts(state, 1.0, primary=10.0)
+    assert state["usd"]["confirmed"] == base_level("usd")
+
+
+def test_accepted_hold_is_counted():
+    state, accepted = {}, set()
+    for now in (0, 500, 900):
+        conflicts(state, 1.0, primary=10.0, now=now, accepted=accepted)
+    assert accepted == {"usd"}
+
+
+def test_carried_time_counts_only_consecutive_readings():
+    state = {}
+    times = [0, 600, 1200, 9000, 9600]
+    assert [mod.note_carried(state, ["usd"], t) for t in times] == [0, 0, 0, 0, 0]
+    assert mod.note_carried(state, ["usd"], 9700) == 1
+    assert mod.note_carried(state, ["usd"], 9800) == 0
+
+
+def test_warnings_carry_counts_only(monkeypatch, tmp_path, capsys):
+    lone(monkeypatch, tmp_path, 10.0, previous=CODES)
+    path, key = guard_store(tmp_path)
+    state = read_guard(tmp_path)
+    state["usd"]["carried"] = [1800, time.time() - 60]
+    path.write_text(importlib.import_module("headline_log").encrypt_row(key, state), encoding="ascii")
+    lone(monkeypatch, tmp_path, 10.0)
+    assert "::warning::price guard: 1 codes carried over 30 minutes" in capsys.readouterr().out
+    age_hold(tmp_path, "usd", 900)
+    lone(monkeypatch, tmp_path, 10.0)
+    assert "::warning::price guard: 1 held values accepted" in capsys.readouterr().out
+    assert "carried" not in read_guard(tmp_path)["usd"]
+
+
+def computed_row(factor=1.0, code="pln"):
+    ins = next(i for i in INSTRUMENTS if i["code"] == code)
+    return {"code": code, "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"], "buy": round(900 * factor),
+            "sell": round(1000 * factor), "price": None, "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"],
+            "computed": True, "buyRaw": 900 * factor, "sellRaw": 1000 * factor}
+
+
+@pytest.mark.parametrize("factor,published", [(10.0, 1.0), (2.0, 2.0)])
+def test_computed_row_more_than_3x_from_its_last_value_is_held(monkeypatch, tmp_path, factor, published):
+    run_main(monkeypatch, tmp_path, lambda order: [source("bonbast", {}), source("hansha", {})])
+    monkeypatch.setattr(mod, "fetch_computed_rates", lambda *a: [computed_row(factor)])
+    out = tmp_path / "out" / "v1"
+    out.mkdir(parents=True)
+    doc = {"fetchedAt": iso(9), "source": "hansha", "rates": [row(c) for c in CODES] + [computed_row()]}
+    (out / "latest").write_text(json.dumps(doc), encoding="utf-8")
+    assert mod.main() == 0
+    rates = {r["code"]: r for r in json.loads((out / "latest").read_text(encoding="utf-8"))["rates"]}
+    assert rates["pln"] == computed_row(published)
+
+
+def ticker_btc(monkeypatch):
+    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats: {"btc": 7.0})
+
+
+@MODES
+def test_ticker_fills_btc_only_when_no_direct_row_exists(monkeypatch, tmp_path, mode):
+    ticker_btc(monkeypatch)
+    rates = publish(monkeypatch, tmp_path, {}, {}, previous=CODES, mode=mode)
+    assert rates["btc"]["price"] == 7.0 and rates["btc"]["usdPrice"] == 7.0
+    assert set(rates["btc"]) == set(row("btc")) | {"usdPrice"}
+
+
+@MODES
+@pytest.mark.parametrize("previous", [CODES + ["btc"], CODES])
+def test_ticker_never_overrides_a_held_btc_row(monkeypatch, tmp_path, mode, previous):
+    ticker_btc(monkeypatch)
+    out = tmp_path / "state"
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(out))
+    rates = publish(monkeypatch, tmp_path, {"btc": 10.0}, {}, previous=previous, codes=CODES + ["btc"],
+                    primary_codes=CODES, mode=mode, key=KEY)
+    if "btc" in previous:
+        assert rates["btc"]["price"] == base_level("btc")
+    else:
+        assert rates["btc"]["price"] == base_level("btc") * 10
