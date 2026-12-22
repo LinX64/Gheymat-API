@@ -1160,6 +1160,11 @@ def _publish(args) -> int:
     markets = crypto_markets.build(usd_prices, ticker_stats, usdt_toman, utc_now_iso())
     if markets:
         write(out / crypto_markets.LOGICAL, markets)
+    try:
+        import gheymat_messages
+        gheymat_messages.publish(lambda logical, obj: write(out / logical, obj))
+    except Exception as e:
+        print(f"messages: skipped: {type(e).__name__}")
     (out / "privacy.html").write_text(PRIVACY_HTML, encoding="utf-8")
     (out / "support.html").write_text(SUPPORT_HTML, encoding="utf-8")
     print(f"latest: {len(snapshot['rates'])} rates ({' + '.join(str(v) for v in counts.values())} + {len(computed_rates)} computed), "

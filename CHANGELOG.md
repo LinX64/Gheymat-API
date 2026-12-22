@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `v1/messages`: sealed in-app messages (offer, new, notice) in English and Persian, published on every build from `tools/messages.json`.
 ## 1.10.0 (2026-12-22)
 
 Crypto data release. Clients unchanged (iOS 2.1.0, Android 2.1.1 on api.gheymatapp.com).
