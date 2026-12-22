@@ -12,6 +12,7 @@ sys.path.insert(0, str(TOOLS))
 SPEC = importlib.util.spec_from_file_location("forecast_track", TOOLS / "forecast_track.py")
 ft = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ft)
+import accuracy_report as ar
 
 MASTER = bytes(range(32))
 KEY_B64 = base64.b64encode(MASTER).decode()
@@ -116,11 +117,11 @@ def test_waits_while_no_close_reaches_the_target(tmp_path):
 def test_no_close_in_the_slack_window_is_finalised_and_never_retried(tmp_path):
     state = fresh_state(tmp_path)
     ft.record_forecast(state, make_doc())
-    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), ("2026-11-09", 101.0), ("2026-11-17", 120.0)))
+    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), ("2026-11-09", 101.0), ("2026-11-22", 120.0)))
     e = logged(state)
     assert e["actual"] is None and e["hit"] is None and e["actualDate"] is None and e["final"] is True
     state["changed"] = False
-    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), (TARGET, 105.0), ("2026-11-17", 120.0)))
+    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), (TARGET, 105.0), ("2026-11-22", 120.0)))
     assert logged(state)["actual"] is None and state["changed"] is False
     assert ft.own_track(state, "usd") == []
 
@@ -515,3 +516,149 @@ def test_a_failing_code_still_publishes_a_weekly_capped_track(tmp_path, monkeypa
     monkeypatch.setattr(ft, "resolve_pending", boom)
     track = ft.build_track(state, "usd", [{"date": "2026-04-20", "price": 100.0}], daily_previous(15), lambda *_: None)
     assert len(track) == 12 and all(date.fromisoformat(t["basisDate"]).weekday() == 5 for t in track)
+
+
+def points_of(*pairs):
+    return [{"date": d, "price": p} for d, p in pairs]
+
+
+def test_a_missing_close_is_waited_for(tmp_path):
+    state = fresh_state(tmp_path)
+    ft.record_forecast(state, make_doc())
+    state["changed"] = False
+    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), ("2026-11-17", 120.0)))
+    assert logged(state)["actual"] is None and not logged(state).get("final") and state["changed"] is False
+    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), (TARGET, 105.0), ("2026-11-17", 120.0)))
+    assert logged(state)["actual"] == 105.0 and state["changed"] is True
+
+
+def test_finalised_only_seven_days_after_the_target(tmp_path):
+    state = fresh_state(tmp_path)
+    ft.record_forecast(state, make_doc())
+    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), ("2026-11-21", 120.0)))
+    assert not logged(state).get("final")
+    ft.resolve_pending(state, "usd", series_of((BASIS, 100.0), ("2026-11-22", 120.0)))
+    assert logged(state)["final"] is True
+
+
+def test_score_code_scores_a_due_entry(tmp_path):
+    state = fresh_state(tmp_path)
+    ft.record_forecast(state, make_doc())
+    state["changed"] = False
+    ft.score_code(state, "usd", points_of((BASIS, 100.0), (TARGET, 105.0)))
+    assert logged(state)["actual"] == 105.0 and state["changed"] is True
+
+
+def test_score_code_builds_nothing_when_nothing_is_due(tmp_path, monkeypatch):
+    state = fresh_state(tmp_path)
+    ft.record_forecast(state, make_doc())
+    state["records"]["2026-11-01"] = {"date": "2026-11-01", "codes": None}
+    built, logs = [], []
+    monkeypatch.setattr(ft.fc, "Series", lambda *a: built.append(a))
+    ft.score_code(state, "usd", points_of((BASIS, 100.0), ("2026-11-14", 105.0)), logs.append)
+    ft.score_code(state, "eur", points_of((TARGET, 105.0)), logs.append)
+    ft.score_code(state, "usd", [], logs.append)
+    ft.score_code(None, "usd", points_of((TARGET, 105.0)), logs.append)
+    state["dead"] = True
+    ft.score_code(state, "usd", points_of((TARGET, 105.0)), logs.append)
+    assert built == [] and logs == []
+
+
+def test_score_code_swallows_a_failure_with_one_line(tmp_path):
+    state = fresh_state(tmp_path)
+    ft.record_forecast(state, make_doc())
+    logs = []
+    ft.score_code(state, "usd", points_of((TARGET, "x")), logs.append)
+    assert logs == ["ai: track skipped: TypeError"] and state["dead"] is False
+
+
+def test_basis_price_and_method_survive_a_reopen(tmp_path):
+    state = fresh_state(tmp_path)
+    ft.record_forecast(state, {**make_doc(), "method": "m1"})
+    ft.record_forecast(state, make_doc("eur"))
+    assert ft.flush(state) is True
+    again = fresh_state(tmp_path)
+    assert (logged(again)["basis"], logged(again)["method"]) == (100.0, "m1")
+    assert logged(again, "eur")["method"] is None
+    ft.resolve_pending(again, "usd", series_of((BASIS, 100.0), (TARGET, 105.0)))
+    assert [tuple(item) for item in ft.own_track(again, "usd")] == [ft.TRACK_KEYS]
+
+
+def test_a_record_without_basis_and_method_still_loads_and_scores(tmp_path):
+    write_log(tmp_path, [{"date": BASIS, "codes": {"usd": {
+        "target": TARGET, "low": 90.0, "likely": 100.0, "high": 110.0,
+        "actual": None, "actualDate": None, "hit": None}}}])
+    state = fresh_state(tmp_path)
+    ft.score_code(state, "usd", points_of((BASIS, 100.0), (TARGET, 105.0)))
+    assert ft.own_track(state, "usd") == [entry(BASIS, 105.0, True)]
+
+
+STATE_ENV = {"GHEYMAT_STATE_KEY": OTHER_B64}
+STATE_MASTER = bytes(range(1, 33))
+
+
+def pending(basis):
+    target = (date.fromisoformat(basis) + timedelta(days=7)).isoformat()
+    return {"date": basis, "codes": {"usd": {"target": target, "low": 90.0, "likely": 100.0, "high": 110.0,
+                                             "actual": None, "actualDate": None, "hit": None}}}
+
+
+def state_copy(folder, records, master=STATE_MASTER):
+    feed = folder / "feed"
+    feed.mkdir(parents=True)
+    write_log(feed, records, master)
+    env = {"GHEYMAT_STATE_KEY": base64.b64encode(master).decode(), "REPORT_OUT_DIR": str(folder / "out"),
+           "REPORT_PREV_DIR": str(folder / "none")}
+    ar.copy_log(feed, env, lambda *_: None)
+    return (folder / "out" / ar.COPY_FILE).read_bytes()
+
+
+def reopen(root):
+    return ft.open_state(root, lambda *_: None, STATE_ENV)
+
+
+def test_a_state_copy_replaces_a_missing_log(tmp_path):
+    records = [pending("2026-11-01"), pending(BASIS)]
+    (tmp_path / LOG_FILE).write_bytes(state_copy(tmp_path / "copy", records))
+    assert list(reopen(tmp_path)["records"].values()) == records
+
+
+def test_a_state_copy_is_merged_into_a_shrunk_log(tmp_path):
+    copy = state_copy(tmp_path / "copy", [pending("2026-11-01"), pending(BASIS)])
+    root = tmp_path / "root"
+    root.mkdir()
+    write_log(root, [pending("2026-11-09")], STATE_MASTER)
+    (root / (LOG_FILE + ".corrupt")).write_bytes(copy)
+    state = reopen(root)
+    assert sorted(state["records"]) == ["2026-11-01", BASIS, "2026-11-09"]
+    assert ft.flush(state) is True
+    assert not (root / (LOG_FILE + ".corrupt")).exists()
+    (tmp_path / "prev").mkdir()
+    (tmp_path / "prev" / ar.COPY_FILE).write_bytes(copy)
+    logs = []
+    ar.copy_log(root, {**STATE_ENV, "REPORT_PREV_DIR": str(tmp_path / "prev"),
+                       "REPORT_OUT_DIR": str(tmp_path / "out")}, logs.append)
+    assert logs == [] and (tmp_path / "out" / ar.COPY_FILE).exists()
+
+
+def test_a_state_copy_under_another_key_leaves_the_log_alone(tmp_path):
+    copy = state_copy(tmp_path / "copy", [pending("2026-11-01")], MASTER)
+    root = tmp_path / "root"
+    root.mkdir()
+    write_log(root, [pending(BASIS)], STATE_MASTER)
+    (root / (LOG_FILE + ".corrupt")).write_bytes(copy)
+    assert list(reopen(root)["records"]) == [BASIS]
+
+
+def test_an_entry_pending_in_the_copy_is_scored_again(tmp_path):
+    copy = state_copy(tmp_path / "copy", [pending(BASIS)])
+    root = tmp_path / "root"
+    root.mkdir()
+    done = pending(BASIS)
+    done["codes"]["usd"].update(actual=105.0, actualDate=TARGET, hit=True)
+    write_log(root, [done], STATE_MASTER)
+    (root / (LOG_FILE + ".corrupt")).write_bytes(copy)
+    state = reopen(root)
+    assert logged(state)["actual"] is None
+    ft.score_code(state, "usd", points_of((BASIS, 100.0), (TARGET, 105.0)))
+    assert logged(state)["actual"] == 105.0 and logged(state)["hit"] is True

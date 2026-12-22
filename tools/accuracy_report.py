@@ -14,11 +14,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
+from live_close import _price
 
 OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
 REPORT_FILE = "report.bin"
 REPORT_INFO = b"night-report"
+PREV_DIR = ".report-prev"
+COPY_FILE = "state.bin"
 KEY_LEN = 32
 NONCE_LEN = 12
 MIN_OPEN_GAP = 300
@@ -131,7 +134,7 @@ def _close(entry):
     except (TypeError, ValueError):
         return None
     price = sell if sell is not None else buy
-    return price if isinstance(price, (int, float)) and not isinstance(price, bool) else None
+    return price if _price(price) else None
 
 
 def quality(series: dict, today=None, gap_days=GAP_DAYS, jump=JUMP, run_limit=RUN_LIMIT) -> dict:
@@ -254,20 +257,15 @@ def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def track_stats(feed_dir, env) -> dict:
+def _track_totals(records: list, keep) -> dict:
     out = {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0,
-           "lowDays": 0, "score": None}
-    try:
-        import forecast_track
-        import gheymat_forecast as fc
-        import headline_log
-        keys = headline_log.state_keys(env, forecast_track.INFO)
-        path = Path(feed_dir) / forecast_track.FILE_NAME
-        if not keys or not path.is_file():
-            return out
-        records = forecast_track._decrypt(keys, path.read_bytes())
-    except Exception:
+           "lowDays": 0, "score": None, "unscorable": 0}
+    if not records:
         return out
+    import forecast_track
+    import gheymat_forecast as fc
+    newest = max(filter(None, (forecast_track._day(r.get("date")) for r in records)), default=None)
+    grace = timedelta(days=forecast_track.FINAL_AFTER_DAYS)
     by_date: dict = {}
     scores = []
     for record in records:
@@ -275,7 +273,14 @@ def track_stats(feed_dir, env) -> dict:
         if not isinstance(codes, dict):
             continue
         for code, entry in codes.items():
-            if not isinstance(entry, dict) or entry.get("actual") is None or not isinstance(entry.get("hit"), bool):
+            if not keep(code) or not isinstance(entry, dict):
+                continue
+            if entry.get("actual") is None:
+                target = forecast_track._day(entry.get("target"))
+                overdue = target is not None and newest is not None and target + grace < newest
+                out["unscorable"] += bool(entry.get("final") or overdue)
+                continue
+            if not isinstance(entry.get("hit"), bool):
                 continue
             above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
             below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
@@ -298,6 +303,24 @@ def track_stats(feed_dir, env) -> dict:
     if out["scored"]:
         out["rate"] = out["hits"] / out["scored"]
     return out
+
+
+def track_stats(feed_dir, env) -> dict:
+    records: list = []
+    crypto: set = set()
+    try:
+        import forecast_track
+        import headline_log
+        keys = headline_log.state_keys(env, forecast_track.INFO)
+        path = Path(feed_dir) / forecast_track.FILE_NAME
+        if keys and path.is_file():
+            rows = json.loads(Path(__file__).with_name("instruments.json").read_text(encoding="utf-8"))
+            crypto = {row["code"] for row in rows if row.get("kind") == "crypto"}
+            records = forecast_track._decrypt(keys, path.read_bytes())
+    except Exception:
+        records = []
+    return {**_track_totals(records, lambda code: code not in crypto),
+            "crypto": _track_totals(records, lambda code: code in crypto)}
 
 
 def live_closes(feed_dir, env) -> dict:
@@ -485,6 +508,41 @@ def _emit(env, **values) -> None:
         pass
 
 
+def _log_extent(path: Path, keys) -> tuple[str, int] | None:
+    import forecast_track
+    try:
+        records = forecast_track._decrypt(keys, path.read_bytes())
+    except Exception:
+        return None
+    if not records:
+        return None
+    return (min(r["date"] for r in records),
+            sum(len(r["codes"]) for r in records if isinstance(r.get("codes"), dict)))
+
+
+def copy_log(feed_dir, env, log) -> None:
+    try:
+        import forecast_track
+        import headline_log
+        keys = headline_log.state_keys({headline_log.STATE_ENV: env.get(headline_log.STATE_ENV) or ""},
+                                       forecast_track.INFO)
+        if not keys:
+            return
+        live = Path(feed_dir) / forecast_track.FILE_NAME
+        previous = Path(env.get("REPORT_PREV_DIR", PREV_DIR)) / COPY_FILE
+        before = _log_extent(previous, keys)
+        now = _log_extent(live, keys)
+        behind = before is not None and (now is None or now[0] > before[0] or now[1] < before[1])
+        if behind or (before is None and previous.exists()):
+            log("::warning::state copy is behind the last one")
+        if behind or now is None:
+            return
+        _write_atomic(Path(env.get("REPORT_OUT_DIR", OUT_DIR)) / COPY_FILE, live.read_bytes())
+        _emit(env, copy=True)
+    except Exception as e:
+        log(f"report: state copy failed ({type(e).__name__})")
+
+
 def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
           crypto: dict | None) -> tuple[dict, dict]:
     codes = sorted(daily["codes"])
@@ -540,6 +598,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     feed_dir = env.get("REPORT_FEED_DIR", FEED_DIR)
+    copy_log(feed_dir, env, log)
     pub = (env.get("GHEYMAT_OWNER_PUBKEY") or "").strip()
     if pub and not valid_public_key(pub):
         log("report: skipped (invalid key)")

@@ -16,14 +16,7 @@ from gheymat_seal import Sealer, load_published
 RECENT_SKILL_WEEKS = 52
 
 
-def points_from_daily(series: dict) -> list[dict]:
-    points = []
-    for day in sorted(series):
-        buy, sell = series[day]
-        price = sell if sell is not None else buy
-        if price:
-            points.append({"date": day, "price": float(price)})
-    return points
+points_from_daily = gheymat_ai.points_from_series
 
 
 def diagnose(points: list[dict], today: date, method: str = fc.DEFAULT_METHOD) -> dict:

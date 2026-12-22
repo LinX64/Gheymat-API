@@ -15,6 +15,7 @@ import news_archive
 import news_icons
 import news_summary
 import signal_shadow
+from live_close import _price
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 BUDGET_SECONDS = 120.0
@@ -65,7 +66,7 @@ def points_from_series(series: dict) -> list[dict]:
     for day in sorted(series):
         buy, sell = series[day]
         price = sell if sell is not None else buy
-        if price:
+        if _price(price):
             points.append({"date": day, "price": float(price)})
     return points
 
@@ -152,15 +153,17 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         if is_crypto and crypto_started is None:
             crypto_started = clock()
         limit = CRYPTO_BUDGET_SECONDS if is_crypto else budget_seconds
-        if clock() - (crypto_started if is_crypto else started) > limit:
-            withheld[code] = "budget"
-            continue
+        over = clock() - (crypto_started if is_crypto else started) > limit
         if is_crypto:
             points = [{"date": p["date"], "price": p["price"]}
                       for p in (load_doc(f"v1/history/{code}") or {}).get("points", [])
                       if "date" in p and "price" in p]
         else:
             points = points_from_series(daily["codes"][code])
+        forecast_track.score_code(track_state, code, points, log)
+        if over:
+            withheld[code] = "budget"
+            continue
         if not points:
             continue
         if is_crypto and points[-1]["price"] < CRYPTO_MIN_PRICE:
@@ -180,8 +183,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             if confidence is not None and confidence != previous.get("confidence"):
                 reused = {**previous, "confidence": confidence}
             write_doc(logical, reused)
-            if not is_crypto:
-                forecast_track.record_forecast(track_state, reused, log)
+            forecast_track.record_forecast(track_state, reused, log)
             published.append(code)
             resealed += 1
             continue
@@ -194,8 +196,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         confidence = forecast_confidence.safe_confidence(doc, (live_prices or {}).get(code), previous, log)
         doc["confidence"] = confidence if confidence is not None else {"level": "normal", "reasons": []}
         write_doc(logical, doc)
-        if not is_crypto:
-            forecast_track.record_forecast(track_state, doc, log)
+        forecast_track.record_forecast(track_state, doc, log)
         published.append(code)
         rebuilt += 1
     forecast_track.flush(track_state, log)
