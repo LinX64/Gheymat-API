@@ -198,3 +198,30 @@ def test_full_set_runs_fast():
     result = re_.evaluate(codes, END, time.perf_counter, time.perf_counter() + 60)
     assert time.perf_counter() - started < 10
     assert result["partial"] is False and len(result["codes"]) == 33
+
+
+def since_counts(monkeypatch, points):
+    monkeypatch.setattr(re_, "RANGE_SINCE", END - timedelta(days=10))
+    return re_.evaluate({"alpha": daily(points)}, END, lambda: 0.0, 1.0)
+
+
+def test_only_finished_forecasts_are_tallied(monkeypatch):
+    points = closes(days=1500)
+    result = since_counts(monkeypatch, points)
+    assert result["since"]["r0"]["n"] == 4
+    unfinished = [r for r in re_.replay(fc.Series(points), END - timedelta(days=10), END)
+                  if r["date"] > END - timedelta(days=fc.HORIZON_DAYS)]
+    assert unfinished
+
+
+def test_a_missing_target_close_does_not_drop_a_finished_forecast(monkeypatch):
+    points = [(d, p) for d, p in closes(days=1500) if d != END - timedelta(days=2)]
+    assert since_counts(monkeypatch, points)["since"]["r0"]["n"] == 4
+
+
+def test_after_flat_excludes_unfinished_forecasts(monkeypatch):
+    points = closes(days=1500)
+    points[-7:] = [(d, points[-7][1]) for d, _ in points[-7:]]
+    rows = re_.replay(fc.Series(points), END - timedelta(days=10), END)
+    assert any(r["flat"] and r["date"] > END - timedelta(days=fc.HORIZON_DAYS) for r in rows)
+    assert since_counts(monkeypatch, points)["afterFlat"]["n"] == 0
