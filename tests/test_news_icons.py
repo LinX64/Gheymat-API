@@ -45,6 +45,9 @@ class Http:
     def __init__(self, pages):
         self.pages, self.gets = pages, []
 
+    def mount(self, prefix, adapter):
+        pass
+
     def get(self, url, headers=None, timeout=None, stream=None, allow_redirects=None):
         assert allow_redirects is False and stream is True
         self.gets.append(url)

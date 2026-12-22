@@ -46,22 +46,38 @@ def resolve_host(host: str) -> list[str]:
     return [info[4][0] for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
 
 
-def public_url(url: str, resolve) -> bool:
+class PinnedAdapter(requests.adapters.HTTPAdapter):
+    def __init__(self, address: str):
+        self.address = address
+        super().__init__()
+
+    def build_connection_pool_key_attributes(self, request, verify, cert=None):
+        host, pool = super().build_connection_pool_key_attributes(request, verify, cert)
+        pool.update(server_hostname=host["host"], assert_hostname=host["host"])
+        return {**host, "host": self.address}, pool
+
+
+def public_address(url: str, resolve) -> str | None:
     try:
         parts = urlsplit(url)
         if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443):
-            return False
+            return None
         addresses = [ipaddress.ip_address(a) for a in resolve(parts.hostname)]
     except (OSError, ValueError, TypeError, UnicodeError):
-        return False
-    return bool(addresses) and all(a.is_global and not a.is_multicast for a in addresses)
+        return None
+    if not addresses or not all(a.is_global and not a.is_multicast for a in addresses):
+        return None
+    return str(min(addresses, key=lambda a: a.version))
 
 
 def download(url: str, http, resolve, clock, deadline: float, cap: int, truncate: bool = False):
     for _ in range(MAX_REDIRECTS + 1):
-        if clock() > deadline or not public_url(url, resolve):
+        address = None if clock() > deadline else public_address(url, resolve)
+        if address is None:
             return None
-        resp = http.get(url, headers={"User-Agent": USER_AGENT}, timeout=(3, 4), stream=True, allow_redirects=False)
+        http.mount("https://", PinnedAdapter(address))
+        headers = {"User-Agent": USER_AGENT, "Host": urlsplit(requests.Request("GET", url).prepare().url).hostname}
+        resp = http.get(url, headers=headers, timeout=(3, 4), stream=True, allow_redirects=False)
         try:
             if resp.status_code in (301, 302, 303, 307, 308):
                 url = urljoin(url, resp.headers.get("location") or "")
@@ -107,7 +123,9 @@ class IconLinks(HTMLParser):
 
 
 def fetch_icon(host: str, http=None, resolve=resolve_host, clock=time.monotonic) -> bytes | None:
-    http = http or requests.Session()
+    if http is None:
+        http = requests.Session()
+        http.trust_env = False
     deadline = clock() + HOST_SECONDS
     home = f"https://{host}/"
 
