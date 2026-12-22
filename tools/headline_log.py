@@ -17,7 +17,8 @@ MAX_ROWS = 2000
 INFO = b"headline-log"
 NONCE_LEN = 12
 KEY_LEN = 32
-FIELDS = ("id", "first_seen", "title", "category", "model_effect", "model_confidence", "model", "ranking_version")
+FIELDS = ("id", "first_seen", "title", "category", "model_effect", "model_confidence", "model", "ranking_version",
+          "description", "summary_en", "summary_fa")
 
 
 class LogError(Exception):

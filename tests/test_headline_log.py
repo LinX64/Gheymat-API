@@ -20,7 +20,8 @@ NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
 
 def row(i, title=None, effect="usd_up", conf="high"):
     return {"id": f"{i:016x}", "title": title or f"Headline number {i}", "category": "general", "model_effect": effect,
-            "model_confidence": conf, "model": "m", "ranking_version": 1}
+            "model_confidence": conf, "model": "m", "ranking_version": 1,
+            "description": f"Body text {i}", "summary_en": f"English line {i}", "summary_fa": "خلاصه"}
 
 
 def env_for(tmp_path, key=KEY):
@@ -49,11 +50,28 @@ def test_round_trip_export(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
     labels, preds = tmp_path / "l.jsonl", tmp_path / "p.jsonl"
     assert export.main(["--state-dir", str(tmp_path), "--out", str(labels), "--predictions", str(preds)]) == 0
-    assert "1 without a model effect" in capsys.readouterr().out
+    assert "exported 2 rows, 2 predictions, 1 without a model effect, 0 without text" in capsys.readouterr().out
     got = [json.loads(x) for x in labels.read_text().splitlines()]
-    assert [g["effect"] for g in got] == ["", "", ""] and got[0]["title"] == "Headline number 1"
-    assert set(got[0]) == {"id", "title", "category", "model_effect", "model_confidence", "effect"}
+    assert [g["effect"] for g in got] == ["", ""] and got[0]["title"] == "Headline number 1"
+    assert set(got[0]) == {"id", "title", "category", "description", "summary_en", "summary_fa", "effect"}
+    assert (got[0]["description"], got[0]["summary_en"], got[0]["summary_fa"]) == ("Body text 1", "English line 1", "خلاصه")
     assert len(news_eval.load_predictions(preds)) == 2
+
+
+def test_rows_without_text_still_decrypt_and_are_skipped_on_export(tmp_path, monkeypatch, capsys):
+    k = key_of()
+    old = {key: value for key, value in row(1).items() if key not in ("description", "summary_en", "summary_fa")}
+    (tmp_path / hl.FILE_NAME).write_text(hl.encrypt_row(k, {**old, "first_seen": "2026-11-01T00:00:00Z"}) + "\n")
+    hl.append(tmp_path, [{**row(2), "description": ""}], k, NOW)
+    assert [r["id"] for r in hl.read_rows(tmp_path, k)] == [row(1)["id"], row(2)["id"]]
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
+    labels, preds = tmp_path / "l.jsonl", tmp_path / "p.jsonl"
+    assert export.main(["--state-dir", str(tmp_path), "--out", str(labels), "--predictions", str(preds)]) == 0
+    assert "exported 1 rows, 1 predictions, 0 without a model effect, 1 without text" in capsys.readouterr().out
+    (got,) = [json.loads(x) for x in labels.read_text().splitlines()]
+    assert got["id"] == row(2)["id"] and got["description"] == ""
+    labels.write_text(json.dumps({**got, "effect": "usd_up"}) + "\n")
+    assert news_eval.evaluate(labels, preds)["n"] == 1
 
 
 def test_dedupe_across_appends(tmp_path):
@@ -71,7 +89,9 @@ def test_cap_drops_oldest(tmp_path):
 
 
 def test_ciphertext_only_at_rest(tmp_path):
-    hl.append(tmp_path, [row(1, title="Secret headline words")], key_of(), NOW)
+    secret = {**row(1, title="Secret headline words"), "description": "Secret body", "summary_en": "Secret line",
+              "summary_fa": "خلاصه"}
+    hl.append(tmp_path, [secret], key_of(), NOW)
     raw = (tmp_path / hl.FILE_NAME).read_bytes()
     assert b"Secret" not in raw and b"headline" not in raw.lower().replace(b"headline-log", b"")
     assert not list(tmp_path.glob("*.tmp"))
@@ -146,8 +166,25 @@ def test_hook_captures_shadow_without_changing_result():
     (c,) = news.CAPTURED
     assert c["model_effect"] == "usd_up" and c["model_confidence"] == "high" and c["category"] == "markets"
     assert c["model"] == news.MODEL and c["ranking_version"] == news.RANKING_VERSION
-    assert set(c) == {"id", "title", "category", "model_effect", "model_confidence", "model", "ranking_version"}
+    assert set(c) == set(hl.FIELDS) - {"first_seen"}
     assert len(c["id"]) == 16 and "http" not in json.dumps(c)
+
+
+def test_hook_captures_the_text_sent_and_the_summaries_returned():
+    long = "word " * 200
+    (parsed,) = news.parse_feed(f"<rss><channel><item><title>T</title><link>https://a.example/1</link>"
+                                f"<description>&lt;b&gt;{long}&lt;/b&gt;</description></item></channel></rss>".encode())
+    sent = []
+
+    class Http:
+        def post(self, url, **kwargs):
+            sent.append(kwargs["json"]["messages"][0]["content"])
+            return type("R", (), {"status_code": 200, "json": lambda self: payload()})()
+
+    news.summarize(Http(), "k", {**ITEM, "desc": parsed["desc"]})
+    (c,) = news.CAPTURED
+    assert len(c["description"]) == news.TEXT_MAX and f"Description: {c['description']}\n" in sent[0]
+    assert (c["summary_en"], c["summary_fa"]) == ("Dollar climbs.", "دلار بالا رفت.")
 
 
 def test_hook_keeps_raw_low_confidence_and_unclear():
