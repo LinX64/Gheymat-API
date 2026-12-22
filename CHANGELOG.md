@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- A price that is wildly different between primary and live is checked against the last published value and no longer published when wrong.
+- Prices more than 3x apart are checked against the last published value: the side nearer it is published, the last row is kept when neither is near, and a single source more than 3x away from it keeps the last row.
 - The encrypted news log keeps the context needed for blind labelling; rows logged earlier are left out of the export.
 - Crypto market data: optional rank, market cap and supply, refreshed once a day.
 - Crypto daily history has a fallback when the usual fetch returns nothing.

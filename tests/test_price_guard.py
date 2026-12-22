@@ -38,14 +38,18 @@ def source(name, factors, codes=CODES):
 
 
 def publish(monkeypatch, tmp_path, live, primary, previous=CODES, mode="live-first", codes=CODES,
-            min_direct=1, args=(), expected=0, primary_codes=None):
+            min_direct=1, args=(), expected=0, primary_codes=None, calls=None):
     monkeypatch.setenv("GHEYMAT_ORDER", mode)
-    by = {"bonbast": source("bonbast", live, codes), "hansha": source("hansha", primary, primary_codes or codes)}
-    run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order], args, min_direct)
+    by = {"bonbast": source("bonbast", live, codes)}
+    if primary is not None:
+        by["hansha"] = source("hansha", primary, codes if primary_codes is None else primary_codes)
+    ran = run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order if n in by], args, min_direct)
+    if calls is not None:
+        calls.append(ran)
     out = tmp_path / "out" / "v1"
     if previous:
         out.mkdir(parents=True, exist_ok=True)
-        doc = {"fetchedAt": iso(9), "rates": [row(c) for c in previous]}
+        doc = {"fetchedAt": iso(9), "source": "hansha", "rates": [row(c) for c in previous]}
         (out / "latest").write_text(json.dumps(doc), encoding="utf-8")
     assert mod.main() == expected
     if expected:
@@ -203,3 +207,58 @@ def test_kept_row_is_not_recorded_as_a_close(monkeypatch, tmp_path):
     assert {"usd", "gram"} <= set(rates)
     assert "eur" in closes and not {"usd", "gram"} & set(closes)
     assert "eur" in day and "usd" not in day
+
+
+@MODES
+def test_live_wild_while_primary_is_missing_keeps_the_last_row_then_recovers(monkeypatch, tmp_path, mode):
+    rates = publish(monkeypatch, tmp_path, {"usd": 10.0}, None, mode=mode)
+    assert level(rates, "usd") == base_level("usd")
+    assert not (tmp_path / "out" / "v1" / "intraday" / "usd").exists()
+    rates = publish(monkeypatch, tmp_path, {"usd": 10.0}, {}, previous=None, mode=mode)
+    assert level(rates, "usd") == base_level("usd")
+
+
+@MODES
+def test_all_live_codes_wild_while_primary_is_missing_keep_the_last_rows_then_recover(monkeypatch, tmp_path, mode):
+    live = {c: 10.0 for c in CODES}
+    rates = publish(monkeypatch, tmp_path, live, None, mode=mode)
+    assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
+    assert json.loads((tmp_path / "out" / "v1" / "latest").read_text(encoding="utf-8"))["source"] == "hansha"
+    assert not any((tmp_path / "out" / "v1" / "intraday" / c).exists() for c in CODES)
+    rates = publish(monkeypatch, tmp_path, live, {}, previous=None, mode=mode)
+    assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
+
+
+def test_primary_wild_for_two_iterations_after_a_divergence_block_keeps_the_last_row(monkeypatch, tmp_path):
+    monkeypatch.setenv("GHEYMAT_LIVE_STATE", str(tmp_path / "live-state.json"))
+    calls = []
+    publish(monkeypatch, tmp_path, {c: 100.0 for c in CODES[:5]}, {}, calls=calls)
+    assert mod._LIVE_RUN["kind"] == "diverge"
+    for _ in range(2):
+        rates = publish(monkeypatch, tmp_path, {}, {"usd": 0.1}, previous=None, calls=calls)
+        assert level(rates, "usd") == base_level("usd")
+    assert all(mod.LIVE_NAME not in call["collect"][0] for call in calls[1:])
+
+
+@MODES
+def test_wrong_last_price_recovers_once_both_sources_agree(monkeypatch, tmp_path, mode):
+    out = tmp_path / "out" / "v1"
+    out.mkdir(parents=True)
+    wrong = [row(c, 10.0 if c == "usd" else 1.0) for c in CODES]
+    (out / "latest").write_text(json.dumps({"fetchedAt": iso(9), "source": "hansha", "rates": wrong}), encoding="utf-8")
+    rates = publish(monkeypatch, tmp_path, {"usd": 1.0}, {"usd": 1.0}, previous=None, mode=mode)
+    assert level(rates, "usd") == base_level("usd")
+
+
+@MODES
+def test_live_only_code_moving_more_than_3x_still_publishes(monkeypatch, tmp_path, mode):
+    rates = publish(monkeypatch, tmp_path, {"btc": 10.0}, {}, previous=CODES + ["btc"],
+                    codes=CODES + ["btc"], primary_codes=CODES, mode=mode)
+    assert level(rates, "btc") == round(base_level("btc") * 10)
+
+
+@MODES
+def test_primary_only_code_moving_more_than_3x_still_publishes(monkeypatch, tmp_path, mode):
+    rates = publish(monkeypatch, tmp_path, {}, {"eth": 10.0}, previous=CODES + ["eth"],
+                    codes=CODES, primary_codes=CODES + ["eth"], mode=mode)
+    assert level(rates, "eth") == round(base_level("eth") * 10)

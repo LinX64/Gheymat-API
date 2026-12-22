@@ -439,15 +439,24 @@ def _wild(a: float, b: float) -> bool:
     return max(a, b) > WILD_FACTOR * min(a, b)
 
 
-def price_conflicts(results: list[dict], previous: dict) -> dict[str, set[str]]:
+def _shared_codes(instruments: list[dict]) -> set[str]:
+    live = {i["code"] for i in instruments if i.get("bonbast_key") and not i.get("computed")}
+    primary = {i["code"] for i in instruments if i.get("quote") == "toman" and not i.get("computed")}
+    return live & primary
+
+
+def price_conflicts(results: list[dict], previous: dict, instruments: list[dict]) -> dict[str, set[str]]:
     rows = {s["source"]: {r["code"]: r for r in s["rates"]} for s in results}
-    live, primary = rows.get(LIVE_NAME, {}), rows.get(PRIMARY_NAME, {})
     drops = {}
-    for code in live.keys() & primary.keys():
-        levels = {LIVE_NAME: _level(live[code]), PRIMARY_NAME: _level(primary[code])}
-        if None in levels.values() or not _wild(*levels.values()):
+    for code in _shared_codes(instruments):
+        levels = {n: _level(rows[n][code]) for n in (LIVE_NAME, PRIMARY_NAME) if code in rows.get(n, {})}
+        if not levels or None in levels.values():
             continue
         last = _level(previous.get(code))
+        if len(levels) == 2 and not _wild(*levels.values()):
+            continue
+        if len(levels) == 1 and (last is None or not _wild(*levels.values(), last)):
+            continue
         near = {n: v for n, v in levels.items() if last is not None and not _wild(v, last)}
         keep = min(near, key=lambda n: max(near[n], last) / min(near[n], last)) if near else None
         drops[code] = set(levels) - {keep}
@@ -1130,7 +1139,7 @@ def _publish(args) -> int:
         last_rows = {r["code"]: r for r in previous["rates"]}
     except Exception:
         pass
-    conflicts = price_conflicts(results, last_rows)
+    conflicts = price_conflicts(results, last_rows, instruments)
     if live_first:
         live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
         results, _ = apply_live_first_guards(results, now, instruments, live_kept)
@@ -1155,6 +1164,8 @@ def _publish(args) -> int:
     present = {r["code"] for r in snapshot["rates"]}
     carried = [last_rows[c] for c in conflicts if c not in present and c in last_rows]
     snapshot["rates"] = merge_rates(snapshot["rates"], carried, instruments)
+    if carried and snapshot["source"] == "none":
+        snapshot["source"] = previous["source"]
     if len(snapshot["rates"]) < MIN_DIRECT:
         print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
         return 2
