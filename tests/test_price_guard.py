@@ -1,3 +1,4 @@
+import base64
 import importlib
 import json
 import time
@@ -7,6 +8,7 @@ import pytest
 from test_live_first import INSTRUMENTS, NOW, clean_env, iso, mod, run_main
 
 CODES = ["usd", "eur", "gbp", "chf", "cad", "aud", "jpy"]
+KEY = base64.b64encode(b"k" * 32).decode("ascii")
 
 
 @pytest.fixture(autouse=True)
@@ -38,12 +40,14 @@ def source(name, factors, codes=CODES):
 
 
 def publish(monkeypatch, tmp_path, live, primary, previous=CODES, mode="live-first", codes=CODES,
-            min_direct=1, args=(), expected=0, primary_codes=None, calls=None):
+            min_direct=1, args=(), expected=0, primary_codes=None, calls=None, key=None):
     monkeypatch.setenv("GHEYMAT_ORDER", mode)
     by = {"bonbast": source("bonbast", live, codes)}
     if primary is not None:
         by["hansha"] = source("hansha", primary, codes if primary_codes is None else primary_codes)
     ran = run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order if n in by], args, min_direct)
+    if key:
+        monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", key)
     if calls is not None:
         calls.append(ran)
     out = tmp_path / "out" / "v1"
@@ -262,3 +266,120 @@ def test_primary_only_code_moving_more_than_3x_still_publishes(monkeypatch, tmp_
     rates = publish(monkeypatch, tmp_path, {}, {"eth": 10.0}, previous=CODES + ["eth"],
                     codes=CODES, primary_codes=CODES + ["eth"], mode=mode)
     assert level(rates, "eth") == round(base_level("eth") * 10)
+
+
+def guard_store(tmp_path):
+    headline_log = importlib.import_module("headline_log")
+    return tmp_path / "state" / mod.GUARD_FILE, headline_log.derive(base64.b64decode(KEY), mod.GUARD_INFO)
+
+
+def read_guard(tmp_path):
+    path, key = guard_store(tmp_path)
+    return importlib.import_module("headline_log").decrypt_row(key, path.read_text(encoding="ascii"))
+
+
+def age_hold(tmp_path, code, seconds):
+    path, key = guard_store(tmp_path)
+    state = read_guard(tmp_path)
+    value, since, _ = state[code]["hold"]
+    state[code]["hold"] = [value, since - seconds, time.time()]
+    path.write_text(importlib.import_module("headline_log").encrypt_row(key, state), encoding="ascii")
+
+
+def lone(monkeypatch, tmp_path, factor, **kwargs):
+    kwargs.setdefault("previous", None)
+    kwargs.setdefault("key", KEY)
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "state"))
+    if factor is None:
+        return publish(monkeypatch, tmp_path, {}, None, codes=CODES[1:], **kwargs)
+    return publish(monkeypatch, tmp_path, {"usd": factor}, None, **kwargs)
+
+
+def held(state, factor, now, live=None):
+    results = [source("hansha", {"usd": factor}, ["usd"])]
+    if live is not None:
+        results.append(source("bonbast", {"usd": live}, ["usd"]))
+    return "usd" in mod.price_conflicts(results, {"usd": row("usd")}, INSTRUMENTS, state, now)
+
+
+def test_consistent_move_over_3x_is_accepted_after_15_minutes_and_not_before():
+    state = {}
+    assert all(held(state, 10.0, t) for t in (0, 300, 600, 899))
+    assert not held(state, 10.0, 900)
+    assert not held(state, 10.0, 960)
+
+
+def test_small_drift_between_readings_keeps_the_timer():
+    state = {}
+    assert held(state, 10.0, 0) and held(state, 10.4, 450)
+    assert not held(state, 10.8, 900)
+
+
+def test_inconsistent_reading_restarts_the_timer():
+    state = {}
+    assert held(state, 10.0, 0) and held(state, 10.6, 300) and held(state, 10.6, 900)
+    assert not held(state, 10.6, 1200)
+
+
+def test_long_gap_restarts_the_timer():
+    state = {}
+    assert held(state, 10.0, 0) and held(state, 10.0, 601) and held(state, 10.0, 1200)
+    assert not held(state, 10.0, 1501)
+
+
+@pytest.mark.parametrize("factor,live", [(10.0, 10.0), (1.0, None)])
+def test_two_sources_or_a_normal_reading_clear_the_timer(factor, live):
+    state = {}
+    assert held(state, 10.0, 0)
+    held(state, factor, 300, live)
+    assert "hold" not in state["usd"]
+    assert held(state, 10.0, 900)
+
+
+def test_missing_code_then_wrong_then_corrected_lone_source(monkeypatch, tmp_path):
+    lone(monkeypatch, tmp_path, 1.0, previous=CODES)
+    assert "usd" not in lone(monkeypatch, tmp_path, None)
+    assert "usd" not in lone(monkeypatch, tmp_path, 10.0)
+    assert level(lone(monkeypatch, tmp_path, 1.0), "usd") == base_level("usd")
+
+
+def test_held_value_survives_reload_and_is_then_published(monkeypatch, tmp_path):
+    assert level(lone(monkeypatch, tmp_path, 10.0, previous=CODES), "usd") == base_level("usd")
+    age_hold(tmp_path, "usd", 900)
+    assert level(lone(monkeypatch, tmp_path, 10.0), "usd") == base_level("usd") * 10
+    assert read_guard(tmp_path)["usd"]["last"] == base_level("usd") * 10
+
+
+@pytest.mark.parametrize("age", [0, 900])
+def test_hold_survives_a_refused_publish(monkeypatch, tmp_path, age):
+    lone(monkeypatch, tmp_path, 10.0, previous=CODES)
+    age_hold(tmp_path, "usd", age)
+    before = read_guard(tmp_path)["usd"]["hold"][1]
+    lone(monkeypatch, tmp_path, 10.0, min_direct=100, expected=2)
+    assert read_guard(tmp_path)["usd"]["hold"][:2] == [base_level("usd") * 10, before]
+    assert read_guard(tmp_path)["usd"].get("last") != base_level("usd") * 10
+
+
+def test_state_is_not_clear_text_on_disk(monkeypatch, tmp_path, capsys):
+    lone(monkeypatch, tmp_path, 10.0, previous=CODES)
+    path = guard_store(tmp_path)[0]
+    raw = path.read_bytes()
+    assert not any(t in raw for t in (b"usd", b"hold", b"last", str(base_level("usd")).encode()))
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    assert "usd" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", [b"junk", b"\xff\xfe", b""])
+def test_corrupt_state_file_is_tolerated(monkeypatch, tmp_path, capsys, content):
+    path = guard_store(tmp_path)[0]
+    path.parent.mkdir()
+    path.write_bytes(content)
+    assert level(lone(monkeypatch, tmp_path, 10.0, previous=CODES), "usd") == base_level("usd")
+    assert "price guard: state" in capsys.readouterr().err
+    assert read_guard(tmp_path)["usd"]["hold"]
+
+
+def test_no_key_writes_nothing_and_warns(monkeypatch, tmp_path, capsys):
+    assert level(lone(monkeypatch, tmp_path, 10.0, previous=CODES, key=None), "usd") == base_level("usd")
+    assert not guard_store(tmp_path)[0].exists()
+    assert "price guard: state off" in capsys.readouterr().err

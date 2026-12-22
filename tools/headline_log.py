@@ -37,8 +37,8 @@ def master_key(env=None) -> bytes | None:
     return raw if len(raw) == KEY_LEN else None
 
 
-def derive(master: bytes) -> bytes:
-    return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=INFO).derive(master)
+def derive(master: bytes, info: bytes = INFO) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=info).derive(master)
 
 
 def log_path(state_dir) -> Path:

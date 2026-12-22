@@ -22,6 +22,7 @@ import crypto_markets
 import endpoints
 import gheymat_ai
 import gheymat_news
+import headline_log
 import news_icons
 import news_summary
 import live_guard
@@ -425,6 +426,10 @@ DIVERGE_CODES = 5
 DIVERGE_PCT = 0.03
 REPLACE_PCT = 0.05
 WILD_FACTOR = 3
+HOLD_SECONDS = 900
+HOLD_GAP_SECONDS = 600
+GUARD_FILE = "price-guard.enc"
+GUARD_INFO = b"price-guard"
 
 
 def _sell_of(r: dict):
@@ -447,18 +452,58 @@ def _shared_codes(instruments: list[dict]) -> set[str]:
     return live & primary
 
 
-def price_conflicts(results: list[dict], previous: dict, instruments: list[dict]) -> dict[str, set[str]]:
+def load_guard_state() -> tuple[tuple[Path, bytes] | None, dict]:
+    state_dir = os.environ.get("GHEYMAT_STATE_DIR")
+    if not state_dir:
+        return None, {}
+    master = headline_log.master_key()
+    if master is None:
+        print("price guard: state off (no key)", file=sys.stderr)
+        return None, {}
+    path, key = Path(state_dir) / GUARD_FILE, headline_log.derive(master, GUARD_INFO)
+    try:
+        return (path, key), headline_log.decrypt_row(key, path.read_text(encoding="ascii"))
+    except (OSError, UnicodeDecodeError, headline_log.LogError) as e:
+        print(f"price guard: state empty ({type(e).__name__})", file=sys.stderr)
+        return (path, key), {}
+
+
+def save_guard_state(store: tuple[Path, bytes] | None, state: dict) -> None:
+    if store is None:
+        return
+    path, key = store
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(headline_log.encrypt_row(key, state), encoding="ascii")
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"price guard: state not saved ({type(e).__name__})", file=sys.stderr)
+
+
+def price_conflicts(results: list[dict], previous: dict, instruments: list[dict],
+                    state: dict, now: float) -> dict[str, set[str]]:
     rows = {s["source"]: {r["code"]: r for r in s["rates"]} for s in results}
     drops = {}
     for code in _shared_codes(instruments):
         levels = {n: _level(rows[n][code]) for n in (LIVE_NAME, PRIMARY_NAME) if code in rows.get(n, {})}
         if not levels or None in levels.values():
             continue
-        last = _level(previous.get(code))
+        entry = state.get(code, {})
+        last = _level(previous.get(code)) or entry.get("last")
+        hold = entry.pop("hold", None)
         if len(levels) == 2 and not _wild(*levels.values()):
             continue
         if len(levels) == 1 and (last is None or not _wild(*levels.values(), last)):
             continue
+        if len(levels) == 1:
+            (value,) = levels.values()
+            steady = hold is not None and now - hold[2] <= HOLD_GAP_SECONDS \
+                and abs(value - hold[0]) <= REPLACE_PCT * hold[0]
+            since = hold[1] if steady else now
+            state.setdefault(code, {})["hold"] = [value, since, now]
+            if now - since >= HOLD_SECONDS:
+                continue
         near = {n: v for n, v in levels.items() if last is not None and not _wild(v, last)}
         keep = min(near, key=lambda n: max(near[n], last) / min(near[n], last)) if near else None
         drops[code] = set(levels) - {keep}
@@ -1170,7 +1215,9 @@ def _publish(args) -> int:
         last_rows = {r["code"]: r for r in previous["rates"]}
     except Exception:
         pass
-    conflicts = price_conflicts(results, last_rows, instruments)
+    store, guard_state = load_guard_state()
+    conflicts = price_conflicts(results, last_rows, instruments, guard_state, now)
+    save_guard_state(store, guard_state)
     if live_first:
         live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
         results, _ = apply_live_first_guards(results, now, instruments, live_kept)
@@ -1192,6 +1239,7 @@ def _publish(args) -> int:
         results = [dict(s, rates=[r for r in s["rates"] if s["source"] not in conflicts.get(r["code"], ())])
                    for s in results]
     snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
+    passed = {r["code"]: _level(r) for r in snapshot["rates"] if r["code"] in _shared_codes(instruments)}
     present = {r["code"] for r in snapshot["rates"]}
     carried = [last_rows[c] for c in conflicts if c not in present and c in last_rows]
     snapshot["rates"] = merge_rates(snapshot["rates"], carried, instruments)
@@ -1206,6 +1254,10 @@ def _publish(args) -> int:
     if shrank is not None:
         print(f"archive state shrank from {shrank[0]} to {shrank[1]} days; refusing to publish", file=sys.stderr)
         return 3
+    for code, value in passed.items():
+        if value is not None:
+            guard_state.setdefault(code, {})["last"] = value
+    save_guard_state(store, guard_state)
     try:
         pivot_row = None
         if not quiet and "eur" not in conflicts:
