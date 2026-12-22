@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.10.0 (2026-12-22)
+
+Crypto data release. Clients unchanged (iOS 2.1.0, Android 2.1.1 on api.gheymatapp.com).
+
 ### Added
 - `v1/crypto/markets`: USD and toman price, 24h change, high, low and volume (one exchange feed, not the whole market) per crypto code.
 - Next-week estimates for crypto codes with enough price history, listed in `forecastCodes`.
