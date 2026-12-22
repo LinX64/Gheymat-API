@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- News items can carry an optional `stateMedia` flag, set per feed in the private feed list.
+
 ## 1.11.0 (2026-12-22)
 
 Data and news release. No client changes needed.
