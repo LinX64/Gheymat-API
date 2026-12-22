@@ -44,7 +44,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.open == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 7
     permissions:
       contents: write
       actions: write
@@ -145,3 +145,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh cache list --key feed-state- --sort created_at --order desc --limit 100 --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete
+
+      - name: Instagram price story
+        if: success() && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          python tools/price_story_post.py && exit 0
+          title="Instagram price story failing"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq length)
+          [ "$open" != 0 ] || gh issue create --title "$title" --body "The price story could not be posted. If the Instagram token was revoked, make a new one and update the INSTAGRAM_TOKEN secret. Close this issue when it works again."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
