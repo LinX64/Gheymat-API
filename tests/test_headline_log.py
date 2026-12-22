@@ -159,8 +159,8 @@ def payload(effect="usd_up", confidence="high"):
     return {"stop_reason": "end_turn", "content": [{"type": "text", "text": body}]}
 
 
-def test_hook_captures_shadow_without_changing_result():
-    assert news.TAGS_ENABLED is False
+def test_hook_captures_shadow_without_changing_result(monkeypatch):
+    monkeypatch.setattr(news, "TAGS_ENABLED", False)
     got = news.parse_output(payload(), dict(ITEM))
     assert got == {"en": "Dollar climbs.", "fa": "دلار بالا رفت.", "effect": None, "shadowEffect": "usd_up"}
     (c,) = news.CAPTURED
