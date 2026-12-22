@@ -465,7 +465,7 @@ def test_market_caps_failure_keeps_prices_and_markets(monkeypatch, tmp_path, cap
     monkeypatch.setattr(mod.crypto_markets, "build", lambda *args: {"fetchedAt": "t", "coins": []})
     monkeypatch.setattr(mod.crypto_markets, "with_caps", boom)
     assert mod.main() == 0
-    assert (tmp_path / "out" / "v1" / "latest.json").exists()
-    assert (tmp_path / "out" / f"{mod.crypto_markets.LOGICAL}.json").exists()
+    assert (tmp_path / "out" / "v1" / "latest").exists()
+    assert (tmp_path / "out" / mod.crypto_markets.LOGICAL).exists()
     printed = capsys.readouterr().out
     assert "market-cap: skipped: OSError" in printed and "secret detail" not in printed
