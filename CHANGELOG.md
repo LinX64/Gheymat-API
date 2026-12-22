@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+
+## 1.11.0 (2026-12-22)
+
+Data and news release. No client changes needed.
+
 - The encrypted news log keeps the context needed for blind labelling; rows logged earlier are left out of the export.
 - Crypto market data: optional rank, market cap and supply, refreshed once a day.
 - Crypto daily history has a fallback when the usual fetch returns nothing.
