@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Crypto market data: optional rank, market cap and supply, refreshed once a day.
+- Crypto daily history has a fallback when the usual fetch returns nothing.
+- News reads an additional optional feed list and allows up to 80 feeds.
+- The daily report checks crypto history quality.
+- CI prints Python line coverage.
 
 ## 1.10.0 (2026-12-22)
 
