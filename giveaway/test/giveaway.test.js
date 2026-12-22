@@ -1,6 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import worker, { TEXTS, authorize, dispatch, generateCode, makeTelegram, safeEqual } from "../index.js";
+import worker, { TEXTS, addPrizes, authorize, dispatch, generateCode, makeTelegram, safeEqual } from "../index.js";
 
 class FakeStorage {
   constructor() {
@@ -8,6 +8,7 @@ class FakeStorage {
   }
 
   async get(key) {
+    if (Array.isArray(key) && key.length > 128) throw new Error("too many keys");
     if (Array.isArray(key)) return new Map(key.filter((name) => this.map.has(name)).map((name) => [name, this.map.get(name)]));
     return this.map.has(key) ? structuredClone(this.map.get(key)) : undefined;
   }
@@ -181,6 +182,13 @@ test("pool appends, dedupes and counts", async () => {
   assert.deepEqual(await second.json(), { ios: 3, android: 1 });
   const status = await call(deps, "GET", "/pool", { headers: bearer(deps.env.ADMIN_SECRET) });
   assert.deepEqual(await status.json(), { ios: 3, android: 1, given: 0 });
+});
+
+test("pool loads more codes than one storage read allows", async () => {
+  const storage = new FakeStorage();
+  const codes = Array.from({ length: 300 }, (_, index) => `CODE${index}`);
+  const counts = await addPrizes(storage, { ios: codes, android: [] });
+  assert.equal(counts.ios, 300);
 });
 
 test("pool rejects malformed bodies", async () => {

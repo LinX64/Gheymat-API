@@ -626,10 +626,12 @@ def test_short_gram_history_gives_no_record():
 def test_crypto_codes_forecast_from_their_history_without_touching_cards_or_counts():
     store = Store()
     store.write("v1/history/btc", {"code": "btc", "points": tf.walk(seed=7)})
-    store.write("v1/history/doge", {"code": "doge", "points": [{**p, "price": p["price"] / 1e9} for p in tf.walk(seed=7)]})
+    store.write("v1/history/doge", {"code": "doge", "points": [{**p, "price": p["price"] / 1e6} for p in tf.walk(seed=7)]})
+    store.write("v1/history/shib", {"code": "shib", "points": [{**p, "price": p["price"] / 1e10} for p in tf.walk(seed=7)]})
     daily = daily_from({"usd": tf.walk(seed=7)})
-    summary = ai.publish(daily, store.write, store.load, NOW, crypto_codes=("btc", "doge", "sol"))
+    summary = ai.publish(daily, store.write, store.load, NOW, crypto_codes=("btc", "doge", "shib", "sol"))
     assert summary["published"] == ["usd", "btc", "doge"]
+    assert summary["withheld"]["shib"] == "below-display-precision"
     brief = store.docs["v1/ai/brief"]
     assert brief["forecastCodes"] == ["usd", "btc", "doge"]
     assert brief["cards"] == [{"kind": "forecast", "code": "usd"}]

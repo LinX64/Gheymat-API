@@ -17,6 +17,7 @@ import signal_shadow
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 BUDGET_SECONDS = 120.0
 CRYPTO_BUDGET_SECONDS = 60.0
+CRYPTO_MIN_PRICE = 0.01
 BRIEF_NEWS_CARDS = 3
 CARD_PRIORITY = ("usd", "eur", "gram", "emami", "gbp", "aed", "try", "usdt", "btc")
 SHARP_MOVE = 0.03
@@ -140,6 +141,9 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         else:
             points = points_from_series(daily["codes"][code])
         if not points:
+            continue
+        if is_crypto and points[-1]["price"] < CRYPTO_MIN_PRICE:
+            withheld[code] = "below-display-precision"
             continue
         if not is_crypto:
             changes[code] = last_change(points)
