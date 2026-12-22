@@ -557,9 +557,10 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
     return {"en": en, "fa": fa, "effect": effect, "shadowEffect": shadow}
 
 
-def summarize(http, key: str, item: dict, capture: list | None = None) -> tuple[dict | None, int, int]:
+def summarize(http, key: str, item: dict, capture: list | None = None,
+              model: str = MODEL) -> tuple[dict | None, int, int]:
     body = {
-        "model": MODEL,
+        "model": model,
         "max_tokens": 1024,
         "system": SYSTEM,
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
