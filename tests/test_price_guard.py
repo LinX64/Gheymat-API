@@ -1,0 +1,157 @@
+import json
+import time
+
+import pytest
+
+from test_live_first import INSTRUMENTS, NOW, clean_env, iso, live_guard, mod, run_main
+from test_sources import bonbast_snapshot, hansha_rows
+
+CODES = ["usd", "eur", "gbp", "chf", "cad", "aud", "jpy"]
+
+
+@pytest.fixture(autouse=True)
+def no_ticker(monkeypatch):
+    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats: {})
+    monkeypatch.setattr(mod, "SEALER", None)
+
+
+def base_level(code):
+    return 100000 + CODES.index(code) * 1000 if code in CODES else 500000
+
+
+def row(code, factor=1.0):
+    ins = next(i for i in INSTRUMENTS if i["code"] == code)
+    out = {"code": code, "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
+           "buy": None, "sell": None, "price": None, "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"],
+           "computed": False, "buyRaw": None, "sellRaw": None}
+    level = round(base_level(code) * factor)
+    if ins["kind"] == "currency":
+        out["buy"], out["sell"] = level - 10, level
+    else:
+        out["price"] = float(level)
+    return out
+
+
+def source(name, factors, codes=CODES):
+    return {"source": name, "rates": [row(c, factors.get(c, 1.0)) for c in codes],
+            "fetchedAt": iso(1), "sourceModified": iso(1)}
+
+
+def publish(monkeypatch, tmp_path, live, primary, previous=CODES, mode="live-first", codes=CODES):
+    monkeypatch.setenv("GHEYMAT_ORDER", mode)
+    by = {"bonbast": source("bonbast", live, codes), "hansha": source("hansha", primary, codes)}
+    run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order])
+    out = tmp_path / "out" / "v1"
+    if previous:
+        out.mkdir(parents=True, exist_ok=True)
+        doc = {"fetchedAt": iso(9), "rates": [row(c) for c in previous]}
+        (out / "latest").write_text(json.dumps(doc), encoding="utf-8")
+    assert mod.main() == 0
+    return {r["code"]: r for r in json.loads((out / "latest").read_text(encoding="utf-8"))["rates"]}
+
+
+def level(rates, code):
+    return rates[code]["sell"] or rates[code]["price"]
+
+
+MODES = pytest.mark.parametrize("mode", ["live-first", "default"])
+
+
+@MODES
+@pytest.mark.parametrize("factor", [0.1, 0.01, 10.0])
+def test_primary_unit_error_publishes_the_value_near_the_last_one(monkeypatch, tmp_path, mode, factor):
+    rates = publish(monkeypatch, tmp_path, {}, {"usd": factor, "gbp": factor}, mode=mode)
+    assert level(rates, "usd") == base_level("usd")
+    assert level(rates, "gbp") == base_level("gbp")
+
+
+@MODES
+def test_live_unit_error_publishes_the_primary_value(monkeypatch, tmp_path, mode):
+    rates = publish(monkeypatch, tmp_path, {"usd": 0.1, "gbp": 10.0}, {}, mode=mode)
+    assert level(rates, "usd") == base_level("usd")
+    assert level(rates, "gbp") == base_level("gbp")
+
+
+@MODES
+def test_price_only_row_is_guarded(monkeypatch, tmp_path, mode):
+    codes = CODES + ["gram"]
+    rates = publish(monkeypatch, tmp_path, {}, {"gram": 0.1}, previous=codes, mode=mode, codes=codes)
+    assert level(rates, "gram") == base_level("gram")
+
+
+@MODES
+def test_five_wild_codes_do_not_block_the_live_source(monkeypatch, tmp_path, mode):
+    wild = {c: 0.1 for c in CODES[:6]}
+    rates = publish(monkeypatch, tmp_path, {"jpy": 1.01}, wild, mode=mode)
+    assert [level(rates, c) for c in CODES[:6]] == [base_level(c) for c in CODES[:6]]
+    if mode == "live-first":
+        assert level(rates, "jpy") == round(base_level("jpy") * 1.01)
+        assert mod._LIVE_RUN["kind"] is None
+
+
+@MODES
+def test_neither_near_the_last_value_keeps_the_previous_row(monkeypatch, tmp_path, mode):
+    rates = publish(monkeypatch, tmp_path, {"usd": 100.0}, {"usd": 10.0}, mode=mode)
+    assert rates["usd"] == row("usd")
+    assert list(rates) == [i["code"] for i in INSTRUMENTS if i["code"] in CODES]
+
+
+@MODES
+@pytest.mark.parametrize("previous", [None, CODES[1:]])
+def test_no_previous_value_omits_the_code(monkeypatch, tmp_path, mode, previous):
+    rates = publish(monkeypatch, tmp_path, {}, {"usd": 0.1}, previous=previous, mode=mode)
+    assert "usd" not in rates and level(rates, "eur") == base_level("eur")
+
+
+def test_dropped_live_source_does_not_let_the_wild_primary_row_through(monkeypatch, tmp_path):
+    moved = {c: 1.04 for c in CODES[1:6]}
+    rates = publish(monkeypatch, tmp_path, moved, {"usd": 0.1})
+    assert mod._LIVE_RUN["kind"] == "diverge"
+    assert rates["usd"] == row("usd")
+
+
+@pytest.mark.parametrize("gap", [1.03, 1.06, 2.9])
+def test_ordinary_gaps_are_unchanged(monkeypatch, tmp_path, gap):
+    rates = publish(monkeypatch, tmp_path, {"usd": gap}, {}, mode="default")
+    assert level(rates, "usd") == base_level("usd")
+    rates = publish(monkeypatch, tmp_path, {"usd": gap}, {})
+    assert level(rates, "usd") == (round(base_level("usd") * gap) if gap < 1.05 else base_level("usd"))
+
+
+@MODES
+def test_wild_eur_is_not_refetched_for_cross_rates(monkeypatch, tmp_path, mode):
+    pivots = []
+    monkeypatch.setenv("GHEYMAT_ORDER", mode)
+    by = {"bonbast": source("bonbast", {"eur": 10.0}), "hansha": source("hansha", {})}
+    calls = run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order])
+    monkeypatch.setattr(mod, "fetch_computed_rates", lambda s, rates, i: pivots.append(level({"eur": rates[0]}, "eur")) or [])
+    out = tmp_path / "out" / "v1"
+    out.mkdir(parents=True)
+    (out / "latest").write_text(json.dumps({"fetchedAt": iso(9), "rates": [row(c) for c in CODES]}), encoding="utf-8")
+    assert mod.main() == 0
+    assert pivots == [base_level("eur")]
+    assert len(calls["collect"]) == 1
+
+
+def test_carried_row_adds_no_intraday_point_and_does_not_age_the_feed(monkeypatch, tmp_path):
+    stamps = []
+    for _ in range(2):
+        publish(monkeypatch, tmp_path, {"usd": 100.0}, {"usd": 10.0}, previous=None if stamps else CODES)
+        stamps.append(json.loads((tmp_path / "out" / "v1" / "latest").read_text(encoding="utf-8"))["fetchedAt"])
+        time.sleep(1.1)
+    assert stamps[1] >= stamps[0] > iso(5)
+    assert not (tmp_path / "out" / "v1" / "intraday" / "usd").exists()
+    assert (tmp_path / "out" / "v1" / "intraday" / "eur").exists()
+
+
+def test_frozen_check_still_hashes_the_original_rows(monkeypatch):
+    seen = []
+
+    def fake(state, fp, mark, now):
+        seen.append((fp, mark))
+        return False, state
+    monkeypatch.setattr(mod.live_guard, "frozen_check", fake)
+    live, primary = source("bonbast", {}), source("hansha", {"usd": 0.1})
+    results, replaced = mod.apply_live_first_guards([live, primary], NOW, None, {"usd"})
+    assert replaced == 0 and results[0] is live
+    assert seen == [(mod.rates_fingerprint(live["rates"]), mod.core_fingerprint(primary, INSTRUMENTS))]

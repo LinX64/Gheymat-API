@@ -422,6 +422,7 @@ def combine_sources(results: list[dict], instruments: list[dict],
 DIVERGE_CODES = 5
 DIVERGE_PCT = 0.03
 REPLACE_PCT = 0.05
+WILD_FACTOR = 3
 
 
 def _sell_of(r: dict):
@@ -434,12 +435,31 @@ def _shared_usable(r: dict | None) -> bool:
         and not isinstance(r.get("buy"), bool)
 
 
-def check_divergence(live: dict, primary: dict) -> tuple[dict | None, int]:
+def _wild(a: float, b: float) -> bool:
+    return max(a, b) > WILD_FACTOR * min(a, b)
+
+
+def price_conflicts(results: list[dict], previous: dict) -> dict[str, set[str]]:
+    rows = {s["source"]: {r["code"]: r for r in s["rates"]} for s in results}
+    live, primary = rows.get(LIVE_NAME, {}), rows.get(PRIMARY_NAME, {})
+    drops = {}
+    for code in live.keys() & primary.keys():
+        levels = {LIVE_NAME: _level(live[code]), PRIMARY_NAME: _level(primary[code])}
+        if None in levels.values() or not _wild(*levels.values()):
+            continue
+        last = _level(previous.get(code))
+        near = {n: v for n, v in levels.items() if last is not None and not _wild(v, last)}
+        keep = min(near, key=lambda n: max(near[n], last) / min(near[n], last)) if near else None
+        drops[code] = set(levels) - {keep}
+    return drops
+
+
+def check_divergence(live: dict, primary: dict, skip=frozenset()) -> tuple[dict | None, int]:
     mine = {r["code"]: r for r in primary["rates"]}
     far, replace = 0, set()
     for r in live["rates"]:
         other = mine.get(r["code"])
-        if not (_shared_usable(r) and _shared_usable(other)):
+        if r["code"] in skip or not (_shared_usable(r) and _shared_usable(other)):
             continue
         diff = abs(_sell_of(r) - _sell_of(other)) / _sell_of(other)
         if diff >= DIVERGE_PCT:
@@ -473,13 +493,13 @@ def core_fingerprint(primary: dict, instruments: list[dict]) -> str:
 
 
 def apply_live_first_guards(results: list[dict], now: float,
-                            instruments: list[dict] | None = None) -> tuple[list[dict], int]:
+                            instruments: list[dict] | None = None, skip=frozenset()) -> tuple[list[dict], int]:
     global _LIVE_STATE
     live = next((s for s in results if s["source"] == LIVE_NAME), None)
     primary = next((s for s in results if s["source"] == PRIMARY_NAME), None)
     if live is None or primary is None:
         return results, 0
-    checked, replaced = check_divergence(live, primary)
+    checked, replaced = check_divergence(live, primary, skip)
     if checked is None:
         _note_block("diverge", None, now)
         _LIVE_RUN.update(outcome="blocked", kind="diverge")
@@ -1104,8 +1124,15 @@ def _publish(args) -> int:
     now = time.time()
     quiet = live_first_active(now) and live_guard.is_quiet(_LIVE_STATE, now)
     results, live_first = collect_planned(session, instruments, now, quiet)
+    previous, last_rows = None, {}
+    try:
+        previous = load_published(out, "v1/latest", SEALER)
+        last_rows = {r["code"]: r for r in previous["rates"]}
+    except Exception:
+        pass
+    conflicts = price_conflicts(results, last_rows)
     if live_first:
-        results, _ = apply_live_first_guards(results, now, instruments)
+        results, _ = apply_live_first_guards(results, now, instruments, set(conflicts))
     else:
         pair = {x["source"]: x for x in results}
         if LIVE_NAME in pair and PRIMARY_NAME in pair:
@@ -1119,10 +1146,17 @@ def _publish(args) -> int:
         print(live_guard.status_line(_LIVE_RUN["outcome"], _LIVE_RUN["kind"]))
     elif quiet:
         print(live_guard.status_line("quiet"))
+    if conflicts:
+        print(f"price guard: {len(conflicts)} codes", file=sys.stderr)
+        results = [dict(s, rates=[r for r in s["rates"] if s["source"] not in conflicts.get(r["code"], ())])
+                   for s in results]
     snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
     if len(snapshot["rates"]) < MIN_DIRECT:
         print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
         return 2
+    present = {r["code"] for r in snapshot["rates"]}
+    carried = [last_rows[c] for c in conflicts if c not in present and c in last_rows]
+    snapshot["rates"] = merge_rates(snapshot["rates"], carried, instruments)
     fingerprint = rates_fingerprint(snapshot["rates"])
     daily = load_daily(out)
     shrank = archive_shrank(out, daily)
@@ -1131,10 +1165,10 @@ def _publish(args) -> int:
         return 3
     try:
         pivot_row = None
-        if not quiet:
+        if not quiet and "eur" not in conflicts:
             pivot_row = cross_rate_pivot(session, results, instruments, time.time())
-            if pivot_row is None:
-                pivot_row = next((r for r in snapshot["rates"] if r["code"] == "eur"), None)
+        if not quiet and pivot_row is None:
+            pivot_row = next((r for r in snapshot["rates"] if r["code"] == "eur"), None)
         computed_rates = [] if pivot_row is None else fetch_computed_rates(session, [pivot_row], instruments)
     except (ValueError, OverflowError, ArithmeticError) as e:
         print(f"converter: unexpected error computing cross-rates: {e}", file=sys.stderr)
@@ -1144,9 +1178,7 @@ def _publish(args) -> int:
     direct_rates = snapshot["rates"]
     snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments), instruments)
     usd_ticker.annotate(snapshot["rates"], usd_prices)
-    previous = None
     try:
-        previous = load_published(out, "v1/latest", SEALER)
         print(changed_rows_line(previous, snapshot["rates"], instruments))
     except Exception:
         print("Changed rows: n/a")
@@ -1172,7 +1204,8 @@ def _publish(args) -> int:
     print(f"latest: {len(snapshot['rates'])} rates ({' + '.join(str(v) for v in counts.values())} + {len(computed_rates)} computed), "
           f"observed {snapshot['fetchedAt']}, "
           f"fp {fingerprint}")
-    print(f"intraday: {append_intraday(out, snapshot, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
+    sampled = dict(snapshot, rates=[r for r in snapshot["rates"] if r not in carried])
+    print(f"intraday: {append_intraday(out, sampled, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
     if args.history or args.backfill:
         dates = recent_missing_dates(daily, 7) if args.history else []
         if args.backfill and not quiet:
