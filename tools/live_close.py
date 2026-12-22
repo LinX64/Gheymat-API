@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import math
 import os
@@ -12,8 +10,6 @@ FILE_NAME = "live-close.bin"
 ENV_KEY = "GHEYMAT_PAYLOAD_KEY"
 ENV_STATE = "GHEYMAT_STATE_DIR"
 INFO = b"live-close"
-NONCE_LEN = 12
-KEY_LEN = 32
 MAX_DAYS = 1096
 
 _warned = False
@@ -23,38 +19,23 @@ class StoreError(Exception):
     pass
 
 
-def derive_key(env) -> bytes | None:
-    text = (env or {}).get(ENV_KEY)
-    if not text:
-        return None
-    try:
-        raw = base64.b64decode(text, validate=True)
-    except (binascii.Error, ValueError, TypeError):
-        return None
-    if len(raw) != KEY_LEN:
-        return None
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-    return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=INFO).derive(raw)
+def derive_key(env) -> tuple[bytes, ...] | None:
+    import headline_log
+    return headline_log.state_keys(env or {}, INFO) or None
 
 
 def _price(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
 
 
-def _encrypt(key: bytes, data: dict) -> bytes:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    nonce = os.urandom(NONCE_LEN)
-    plain = json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    return base64.b64encode(nonce + AESGCM(key).encrypt(nonce, plain, None))
+def _encrypt(key, data: dict) -> bytes:
+    import headline_log
+    return headline_log.seal(key, json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8"))
 
 
-def _decrypt(key: bytes, raw: bytes) -> dict:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    blob = base64.b64decode(raw.strip(), validate=True)
-    if len(blob) <= NONCE_LEN:
-        raise StoreError("short")
-    data = json.loads(AESGCM(key).decrypt(blob[:NONCE_LEN], blob[NONCE_LEN:], None))
+def _decrypt(key, raw: bytes) -> dict:
+    import headline_log
+    data = json.loads(headline_log.unseal(key, raw))
     if not isinstance(data, dict):
         raise StoreError("shape")
     for day, codes in data.items():
@@ -110,6 +91,14 @@ def _write_atomic(path: Path, key: bytes, data: dict) -> None:
         raise
 
 
+def _current(path: Path, key) -> bool:
+    import headline_log
+    try:
+        return headline_log.is_current(key, path.read_bytes())
+    except OSError:
+        return False
+
+
 def record(directory, day, prices, key, log=print) -> bool:
     if key is None or not isinstance(day, str) or not day or not isinstance(prices, dict):
         return False
@@ -124,7 +113,7 @@ def record(directory, day, prices, key, log=print) -> bool:
     current = data.get(day, {})
     merged = dict(current)
     merged.update(fresh)
-    if day in data and merged == current and not restored:
+    if day in data and merged == current and not restored and _current(path, key):
         return False
     data[day] = merged
     if len(data) > MAX_DAYS:

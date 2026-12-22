@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 import os
 import tempfile
@@ -13,7 +12,6 @@ import gheymat_forecast as fc
 NAME = "forecast-log"
 FILE_NAME = "forecast-log.bin"
 INFO = b"forecast-log"
-NONCE_LEN = 12
 KEY_LEN = 32
 TRACK_LIMIT = 12
 WEEK_START = 5
@@ -28,19 +26,15 @@ def _derive(master: bytes) -> bytes:
     return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=INFO).derive(master)
 
 
-def _encrypt(key: bytes, records: list[dict]) -> bytes:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    nonce = os.urandom(NONCE_LEN)
+def _encrypt(key, records: list[dict]) -> bytes:
+    import headline_log
     plain = json.dumps(records, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    return base64.b64encode(nonce + AESGCM(key).encrypt(nonce, plain, None))
+    return headline_log.seal(key, plain)
 
 
-def _decrypt(key: bytes, raw: bytes) -> list[dict]:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    blob = base64.b64decode(raw.strip(), validate=True)
-    if len(blob) <= NONCE_LEN:
-        raise ValueError("short")
-    data = json.loads(AESGCM(key).decrypt(blob[:NONCE_LEN], blob[NONCE_LEN:], None))
+def _decrypt(key, raw: bytes) -> list[dict]:
+    import headline_log
+    data = json.loads(headline_log.unseal(key, raw))
     if not isinstance(data, list) or not all(isinstance(r, dict) and isinstance(r.get("date"), str) for r in data):
         raise ValueError("shape")
     return data
@@ -108,13 +102,12 @@ def open_state(root, log=print, env=None) -> dict | None:
         return None
     try:
         import headline_log
-        master = headline_log.master_key(env)
-        if master is None:
+        key = headline_log.state_keys(env, INFO)
+        if not key:
             if not _warned:
                 _warned = True
                 log("ai: track off (no key)")
             return None
-        key = _derive(master)
         path = Path(root) / FILE_NAME
         records: list[dict] = []
         changed = False
@@ -127,7 +120,7 @@ def open_state(root, log=print, env=None) -> dict | None:
             if found is None:
                 return None
             records, drop_backup = found
-            changed = drop_backup
+            changed = drop_backup or not headline_log.is_current(key, path.read_bytes())
             _remove_plain(root, log)
         elif has_plain:
             imported = _read_plain(plain)

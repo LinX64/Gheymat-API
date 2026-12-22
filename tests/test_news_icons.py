@@ -11,10 +11,16 @@ import pytest
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import gheymat_news as news
+import headline_log
 import news_days
 import news_icons as icons
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def payload_key(monkeypatch):
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", base64.b64encode(bytes(range(32))).decode())
 
 
 def png(size=64, side=32):
@@ -144,8 +150,9 @@ def test_news_publish_and_reseal_carry_icons(tmp_path):
     days = news_days.update(store.write, store.load, str(tmp_path), store.load(news.LOGICAL), NOW)
     key = icons.key_of("https://a.example/x")
     assert days["icons"] == {key: base64.b64encode(png()).decode()} and days["days"][0]["items"][0]["icon"] == key
-    stored = (tmp_path / "archive" / "news_days.json").read_text()
-    assert "icon" not in stored
+    sealed = tmp_path / "archive" / news_days.SEALED_FILE
+    stored = headline_log.read_sealed(sealed, headline_log.state_keys(None, news_days.INFO))
+    assert "icon" not in json.dumps(stored)
     again = news_days.update(store.write, store.load, str(tmp_path), None, NOW + timedelta(hours=1))
     assert again == days
 

@@ -1516,3 +1516,21 @@ def test_only_the_snapshot_build_gets_the_market_caps_key():
     loop.serve()
     holders = {call[0] for call in env.calls if len(call) > 2 and isinstance(call[2], dict) and call[2].get("MARKET_CAPS_KEY")}
     assert holders == {"prices", "slow"}
+
+
+def test_state_key_reaches_only_the_snapshot():
+    loop, env = make(3, GHEYMAT_STATE_KEY="stk")
+    loop.run()
+    snapshots = env.envs("prices") + env.envs("slow")
+    assert snapshots and all(e["GHEYMAT_STATE_KEY"] == "stk" for e in snapshots)
+    for kind in ("npm", "create", "deploy", "assemble"):
+        assert all("GHEYMAT_STATE_KEY" not in e for e in env.envs(kind)), kind
+    assert "::add-mask::stk" in env.lines
+    assert not any("GHEYMAT_STATE_KEY" in line and "::warning::" in line for line in env.lines)
+
+
+@pytest.mark.parametrize("value", ["", None])
+def test_missing_state_key_warns_once(value):
+    loop, env = make(20, **({} if value is None else {"GHEYMAT_STATE_KEY": value}))
+    loop.run()
+    assert sum(line.startswith("::warning::") and "GHEYMAT_STATE_KEY" in line for line in env.lines) == 1

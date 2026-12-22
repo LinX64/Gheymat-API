@@ -29,12 +29,12 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--predictions", required=True)
     args = ap.parse_args(argv)
-    master = headline_log.master_key(os.environ)
-    if master is None:
+    keys = headline_log.state_keys(os.environ)
+    if not keys:
         print("error: GHEYMAT_PAYLOAD_KEY missing or invalid", file=sys.stderr)
         return 2
     try:
-        rows = headline_log.read_rows(args.state_dir, headline_log.derive(master))
+        rows = headline_log.read_rows(args.state_dir, keys)
     except (headline_log.LogError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
