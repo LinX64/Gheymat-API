@@ -453,3 +453,19 @@ def test_default_mode_keeps_a_point_per_build_for_a_live_filled_row(monkeypatch,
     assert mod.main() == 0
     assert mod.main() == 0
     assert len(_points(tmp_path / "out", "ounce")) == 2
+
+
+def test_market_caps_failure_keeps_prices_and_markets(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("GHEYMAT_ORDER", "live-first")
+    run_main(monkeypatch, tmp_path, both)
+
+    def boom(*args):
+        raise OSError("secret detail")
+
+    monkeypatch.setattr(mod.crypto_markets, "build", lambda *args: {"fetchedAt": "t", "coins": []})
+    monkeypatch.setattr(mod.crypto_markets, "with_caps", boom)
+    assert mod.main() == 0
+    assert (tmp_path / "out" / "v1" / "latest.json").exists()
+    assert (tmp_path / "out" / f"{mod.crypto_markets.LOGICAL}.json").exists()
+    printed = capsys.readouterr().out
+    assert "market-cap: skipped: OSError" in printed and "secret detail" not in printed
