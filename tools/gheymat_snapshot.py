@@ -1077,6 +1077,27 @@ def news_only(out: Path) -> int:
     return 0
 
 
+def notify(out: Path) -> int:
+    global SEALER
+    SEALER = Sealer.from_env()
+    state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
+    snapshot = load_published(out, "v1/latest", SEALER)
+    try:
+        import live_notify
+        live_notify.run(os.environ, state_dir, snapshot["rates"], load_daily(out),
+                        gheymat_ai.default_today().isoformat(), snapshot["fetchedAt"],
+                        load_doc=lambda logical: load_published(out, logical, SEALER))
+    except Exception:
+        pass
+    try:
+        import telegram_rates
+        telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(timezone.utc),
+                           observed_at=snapshot["fetchedAt"])
+    except Exception:
+        pass
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="dist")
@@ -1088,7 +1109,10 @@ def main() -> int:
     ap.add_argument("--mark", action="store_true", help="print the primary source's newest observation time and exit")
     ap.add_argument("--defer-news", action="store_true", help="re-seal the published news without refreshing it")
     ap.add_argument("--news-only", action="store_true", help="refresh only the news document in --out and exit")
+    ap.add_argument("--notify", action="store_true", help="send the messages for the documents already in --out and exit")
     args = ap.parse_args()
+    if args.notify:
+        return notify(Path(args.out))
     if args.mark:
         mark = hansha_mark(fetch_hansha(requests.Session()))
         if mark is None:
@@ -1257,19 +1281,6 @@ def _publish(args) -> int:
         "converter": {"fetchedAt": utc_now_iso() if computed_rates else None,
                       "ageSeconds": 0.0 if computed_rates else None, "stale": not bool(computed_rates)},
     })
-    try:
-        import live_notify
-        live_notify.run(os.environ, state_dir, snapshot["rates"], daily,
-                        gheymat_ai.default_today().isoformat(), snapshot["fetchedAt"],
-                        load_doc=lambda logical: load_published(out, logical, SEALER))
-    except Exception:
-        pass
-    try:
-        import telegram_rates
-        telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(timezone.utc),
-                           observed_at=snapshot["fetchedAt"])
-    except Exception:
-        pass
     return 0
 
 

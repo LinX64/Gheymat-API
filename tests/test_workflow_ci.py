@@ -1,6 +1,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
 
@@ -9,8 +11,43 @@ def test_pytest_step_prints_python_coverage_with_an_exact_pin():
     match = re.search(r"- name: Tests \(.*Python only\)\n(.*?)(?=\n      - name:)", TEXT, re.S)
     assert match
     step = match.group(1)
-    assert re.search(r"pip install -q pytest-cov==\d+\.\d+\.\d+\n", step)
     assert "pytest -q --cov=tools --cov-report=term\n" in step + "\n"
     assert "COVERAGE_CORE: sysmon\n" in step
     assert "fail-under" not in step
-    assert "pytest-cov" not in (ROOT / "requirements.txt").read_text()
+    assert "pytest" not in (ROOT / "requirements.txt").read_text()
+    assert re.search(r"^pytest-cov==\d+\.\d+\.\d+", (ROOT / "requirements-dev.txt").read_text(), re.M)
+
+
+@pytest.mark.parametrize("name", ["requirements", "requirements-sources", "requirements-dev"])
+def test_every_python_dependency_is_pinned_and_hashed(name):
+    lock = (ROOT / f"{name}.txt").read_text()
+    entries = re.split(r"\n(?=[A-Za-z0-9])", "\n" + lock)[1:]
+    assert entries
+    for entry in entries:
+        assert re.match(r"[A-Za-z0-9_.-]+==[^ ]+", entry) and "--hash=sha256:" in entry, entry
+    for line in (ROOT / f"{name}.in").read_text().split("\n"):
+        if line and not line.startswith("-"):
+            assert "==" in line and re.search(rf"^{re.escape(line)} ", lock, re.M), line
+
+
+def test_installs_require_hashes():
+    action = (ROOT / ".github/actions/setup-python-deps/action.yml").read_text()
+    assert "pip install -q --require-hashes --only-binary :all: -r requirements.txt\n" in action + "\n"
+    assert "pip install -q --require-hashes -r requirements.txt -r requirements-sources.txt -r requirements-dev.txt\n" in TEXT
+
+
+def test_pull_requests_install_and_start_the_deploy_tool():
+    step = re.search(r"- name: Deploy tool\n(.*?)(?=\n      - name:|\n  [a-z-]+:\n)", TEXT, re.S).group(1)
+    assert "npm ci --ignore-scripts --prefix tools/wrangler\n" in step
+    assert "tools/wrangler/node_modules/.bin/wrangler --version" in step
+
+
+def test_publish_workflow_limits():
+    publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
+    job = publish[publish.index("\n  publish:"):]
+    assert "\n    timeout-minutes: 5\n" in job
+    story = job[job.index("- name: Instagram price story"):]
+    assert "timeout-minutes: 1\n" in story
+    for path in ("requirements.txt", "tools/**"):
+        assert f"      - '{path}'\n" in publish
+    assert "hashFiles('tools/wrangler/package-lock.json')" in publish

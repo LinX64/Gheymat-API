@@ -12,6 +12,7 @@ on:
     paths:
       - 'tools/**'
       - 'requirements.txt'
+      - 'requirements-sources.txt'
       - '.github/workflows/gheymat-latest.yml'
       - '.github/actions/**'
 
@@ -44,7 +45,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.open == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 7
+    timeout-minutes: 5
     permissions:
       contents: write
       actions: write
@@ -72,7 +73,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
-          key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/publish_loop.py') }}
+          key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
           restore-keys: packages-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Run loop
@@ -136,7 +137,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
-          key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/publish_loop.py') }}
+          key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
 
       - name: Drop old feed state
         if: always() && github.ref == 'refs/heads/master'
@@ -149,7 +150,7 @@ jobs:
       - name: Instagram price story
         if: success() && github.ref == 'refs/heads/master'
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 1
         run: |
           python tools/price_story_post.py && exit 0
           title="Instagram price story failing"

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Publisher hardening: hash-locked dependencies, price messages sent after the deploy, and time limits on the story step.
 - Telegram price posts go out at most once every 6 hours, so app posts stay visible.
 - The pinned Telegram welcome post leads with the AI explanation, alerts and the download buttons.
 - News items can carry an optional `stateMedia` flag, set per feed in the private feed list.
