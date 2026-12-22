@@ -52,6 +52,14 @@ POSTS = [
     ("تومن یا ریال؟ 🔁", "هر کدوم که راحت‌تری؛ از تنظیمات واحد رو عوض کن. زبان اپ هم فارسی یا انگلیسیه، به انتخاب خودت."),
 ]
 
+COMPARE_POST = """«قیمت» در مقایسه با مثقال، الان‌چند و چند 🔍
+یه جدول کنار هم: برآورد هفتهٔ بعد با هوش مصنوعی، خلاصهٔ خبر، تاریخچه از ۱۳۹۷، ویجت، اپل واچ و مک، بدون تبلیغ.
+👈 https://gheymatapp.com/fa/compare
+
+Gheymat AI vs Mesghal, Alanchand and Chand 🔍
+One side-by-side table: AI next-week estimate, news brief, history since 2018, widgets, Apple Watch and Mac, no ads.
+👉 https://gheymatapp.com/compare"""
+
 RATING_POST = ("«قیمت» به کارت اومده؟ 🙏", "یه نظر کوتاه بنویس که بقیه هم پیداش کنن. همین چند کلمه کلی کمک می‌کنه.")
 SLOT_BY_WEEKDAY = {0: 0, 2: 1, 5: 2}
 
@@ -115,6 +123,10 @@ def rating_post():
     if android_live():
         rows.append(button("⭐️ نظر در گوگل پلی", PLAY_SHORT))
     return {"text": html_post(title, [body], "#قیمت"), "buttons": rows}
+
+
+def compare_post():
+    return {"text": COMPARE_POST, "buttons": []}
 
 
 def load_releases(path=RELEASES):
@@ -374,6 +386,7 @@ NEEDS = {
     "welcome": ["can_post_messages", "can_edit_messages"],
     "post": ["can_post_messages"],
     "release": ["can_post_messages"],
+    "compare": ["can_post_messages"],
 }
 
 
@@ -427,6 +440,9 @@ def main():
     elif mode == "post":
         message = send(scheduled_post(datetime.date.today()))
         print(f"posted message {message['message_id']}")
+    elif mode == "compare":
+        message = send(compare_post())
+        print(f"posted compare (message {message['message_id']})")
     elif mode == "release":
         today = datetime.datetime.now(datetime.timezone.utc).date()
         ios, android = store_releases()

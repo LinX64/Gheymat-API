@@ -8,12 +8,20 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 
 import cadence
+import fcm_hint
 import publish_loop as pl
 
 T0 = 1_000_000
 TOKEN = "tok-SECRET-123"
 LIVE = "/state/live.json"
 STORE_KEYS = ("FEED_STORE_KEY_ID", "FEED_STORE_SECRET", "FEED_STORE_BUCKET")
+
+
+@pytest.fixture(autouse=True)
+def hint_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fcm_hint, "run", lambda *args, **kwargs: calls.append((args, kwargs)) or "skipped")
+    return calls
 
 
 class FakeEnv:
@@ -1469,3 +1477,31 @@ def test_loop_started_inside_slot_keeps_serving_past_slot_end():
     assert env.t > slot_end
     assert cadence.in_window(env.t) is False
     assert max(env.times("prices") + env.times("slow")) > slot_end
+
+
+def test_hint_sent_only_after_app_publish(hint_calls):
+    loop, env, code = serve(3)
+    assert code == 0
+    assert hint_calls
+
+    hint_calls.clear()
+    loop, env = make(120)
+    env.script["prices"] = 3
+    env.script["slow"] = 3
+    loop.run()
+    assert hint_calls == []
+
+
+def test_hint_skipped_when_little_time_left(hint_calls):
+    loop, env = make(3, PUBLISH_HARD_SECONDS="600")
+    loop.hard = env.now() + pl.CHAIN_RESERVE + 5
+    loop.send_hint()
+    assert hint_calls == []
+    assert any("fcm-hint: skipped" in line for line in env.lines)
+
+
+def test_mask_hides_private_key_from_parsed_secret():
+    secret = json.dumps({"private_key": "PRIVATE-KEY-BYTES", "project_id": "p"})
+    loop, env = make(3, FCM_SERVICE_ACCOUNT=secret)
+    assert loop.mask("x PRIVATE-KEY-BYTES y") == "x *** y"
+    assert loop.mask(f"x {secret} y") == "x *** y"

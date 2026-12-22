@@ -33,6 +33,9 @@ jobs:
       - name: Scheduler tests
         run: node --test scheduler/test/*.test.js
 
+      - name: Giveaway tests
+        run: node --test giveaway/test/*.test.js
+
   api-pro-worker:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
