@@ -211,16 +211,20 @@ def crypto_history_scan(pages: Path, daily: dict, today) -> dict:
     rows = json.loads(Path(__file__).with_name("instruments.json").read_text(encoding="utf-8"))
     codes: dict = {}
     missing = []
+    unreadable = []
     for row in rows:
         if row.get("kind") != "crypto":
             continue
         code = row["code"]
         doc = gheymat_seal.load_published(pages, f"v1/history/{code}", sealer)
+        if doc is None:
+            missing.append(code)
+            continue
         try:
             codes[code] = crypto_quality(code, row["quote"], doc["points"], daily, today)
         except Exception:
-            missing.append(code)
-    return {"codes": codes, "missing": missing}
+            unreadable.append(code)
+    return {"codes": codes, "missing": missing, "unreadable": unreadable}
 
 
 def cross_check(daily_codes: dict, live: dict) -> dict:
@@ -575,6 +579,7 @@ def run(env, now: float, log, clock) -> int:
     if crypto is not None:
         found = crypto["codes"].values()
         log(f"report: crypto codes={len(found)} missing={len(crypto['missing'])} "
+            f"unreadable={len(crypto['unreadable'])} "
             f"quality_issues={sum(q['issues'] for q in found)} "
             f"quality_recent={sum(q['recentIssues'] for q in found)} "
             f"stale={sum(q['stale'] for q in found)} short={sum(q['short'] for q in found)}")

@@ -326,7 +326,7 @@ ALLOWED = re.compile(
     + r"|report: range after-flat n=\d+ inside=\d+|report: range skipped=\d+|report: range partial"
     r"|report: checks quality_recent=\d+ archive_compared=\d+ archive_over1=\d+ archive_over3=\d+ "
     r"live_days=\d+ live_low_days=\d+|report: withheld( [a-z-]+=\d+)+"
-    r"|report: crypto codes=\d+ missing=\d+ quality_issues=\d+ quality_recent=\d+ stale=\d+ short=\d+")
+    r"|report: crypto codes=\d+ missing=\d+ unreadable=\d+ quality_issues=\d+ quality_recent=\d+ stale=\d+ short=\d+")
 
 
 def daily_of(codes):
@@ -364,6 +364,7 @@ def test_report_round_trip_and_clean_logs(monkeypatch, tmp_path):
     body = json.loads(night_export.decrypt_report(private.read_bytes(), sealed))
     assert set(body["codes"]) == {"alpha", "beta"}
     assert body["partial"] is False and body["archiveVsLive"]["compared"] == 1
+    assert body["cryptoHistory"]["codes"] == {} and "btc" in body["cryptoHistory"]["missing"]
     assert "alpha" not in sealed.decode()
     text = "\n".join(logs)
     assert "alpha" not in text and "beta" not in text
@@ -908,7 +909,7 @@ def test_crypto_section_is_separate_and_counts_only(monkeypatch, tmp_path):
     logs = crypto_run(monkeypatch, tmp_path, {"btc": points([10, 30]), "eth": points([1000, 1001], TODAY)})
     total = sum(1 for i in json.loads((Path(ar.__file__).parent / "instruments.json").read_text())
                 if i["kind"] == "crypto")
-    assert f"report: crypto codes=2 missing={total - 2} quality_issues=1 quality_recent=1 stale=1 short=2" in logs
+    assert f"report: crypto codes=2 missing={total - 2} unreadable=0 quality_issues=1 quality_recent=1 stale=1 short=2" in logs
     assert any(line.startswith("report: codes=1 passing=1 quality_issues=0 ") for line in logs)
 
 
@@ -917,3 +918,10 @@ def test_crypto_failure_keeps_the_main_report(monkeypatch, tmp_path):
     logs = crypto_run(monkeypatch, tmp_path, {})
     assert "report: crypto history failed (ZeroDivisionError)" in logs
     assert any(line.startswith("report: codes=1 ") for line in logs)
+
+
+def test_crypto_corrupt_document_is_unreadable_not_missing(monkeypatch, tmp_path):
+    logs = crypto_run(monkeypatch, tmp_path, {"btc": points(["x", "y"], TODAY)})
+    total = sum(1 for i in json.loads((Path(ar.__file__).parent / "instruments.json").read_text())
+                if i["kind"] == "crypto")
+    assert any(line.startswith(f"report: crypto codes=0 missing={total - 1} unreadable=1 ") for line in logs)
