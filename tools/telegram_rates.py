@@ -8,7 +8,7 @@ from pathlib import Path
 import telegram_channel
 
 STATE_FILE = "telegram-rates.json"
-MIN_GAP_SECONDS = 290
+MIN_GAP_SECONDS = 6 * 60 * 60
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 CODES = (
     ("usd", "💵 دلار"),
