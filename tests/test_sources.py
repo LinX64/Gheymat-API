@@ -441,3 +441,10 @@ def test_long_history_is_scaled_to_our_unit(tmp_path):
     jpy = json.loads((tmp_path / "v1" / "longhistory" / "jpy").read_text(encoding="utf-8"))
     usd = json.loads((tmp_path / "v1" / "longhistory" / "usd").read_text(encoding="utf-8"))
     assert jpy["points"][0]["price"] == 1505.0 and usd["points"][0]["price"] == 150.5
+
+
+def test_messages_document_published_without_ai(tmp_path, monkeypatch):
+    _run_main(tmp_path, monkeypatch, {})
+    import gheymat_messages
+    source = json.loads(gheymat_messages.SOURCE.read_text(encoding="utf-8"))
+    assert _read(tmp_path, "v1/messages") == gheymat_messages.build(source)

@@ -207,3 +207,115 @@ def test_a_long_history_fully_covered_by_daily_points_is_emptied():
     store = {"v1/longhistory/btc": {"points": [{"date": "2025-12-28", "price": 1.0}]}}
     run_deep(DeepSess(Resp(deep_payload([(D1 - 86400 * 120, 90), (D1, 100.5), (D2, 110)]))), store)
     assert store["v1/longhistory/btc"]["points"] == []
+
+
+def candle_rows(rows):
+    return {"code": "0", "data": [[str(ts * 1000), "1", "2", "0", str(close), "1", "1", "1", "1"] for ts, close in rows]}
+
+
+FALLBACK = candle_rows([(D3, 120), (D2, 110), (D1, 100)])
+EMPTY = {"error": [], "result": {}}
+
+
+class FallbackSess:
+    def __init__(self, fallback, primary=EMPTY):
+        self.fallback, self.primary, self.fallback_calls = fallback, primary, []
+
+    def get(self, url, params=None, timeout=None):
+        if url == ch.endpoints.CANDLES_SECOND:
+            self.fallback_calls.append(params)
+            return Resp(self.fallback)
+        if url == ch.endpoints.CANDLES_DEEP:
+            return Resp(deep_payload([]))
+        return Resp(self.primary)
+
+
+def run_fallback(sess, store, live, insts=BTC):
+    return ch.run(sess, insts, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0, live=live)
+
+
+def stored(*points):
+    return {"v1/history/btc": {"points": [{"date": d, "price": p, "buy": None, "sell": None} for d, p in points],
+                               "deep": True}}
+
+
+def test_fallback_fills_an_empty_primary_with_utc_day_candles():
+    store, sess = {}, FallbackSess(FALLBACK)
+    assert run_fallback(sess, store, {"btc": 125.0}) == 1
+    assert [p["price"] for p in store["v1/history/btc"]["points"]] == [100, 110, 120]
+    assert [(c["instId"], c["bar"]) for c in sess.fallback_calls] == [("BTC-USDT", "1Dutc")]
+
+
+def test_fallback_is_not_used_when_the_primary_answers():
+    sess = FallbackSess(FALLBACK, primary=KRAKEN)
+    assert run_fallback(sess, {}, {"btc": 120.0}) == 1
+    assert sess.fallback_calls == []
+
+
+def test_both_sources_empty_writes_nothing():
+    store = {}
+    assert run_fallback(FallbackSess({"code": "0", "data": []}), store, {"btc": 120.0}) == 0
+    assert store == {}
+
+
+def test_fallback_that_disagrees_with_stored_points_is_rejected_even_if_live_matches():
+    store = stored(("2026-01-01", 10.0), ("2026-01-02", 11.0))
+    before = dict(store)
+    assert run_fallback(FallbackSess(FALLBACK), store, {"btc": 120.0}) == 0
+    assert store == before
+
+
+def test_fallback_that_agrees_with_stored_points_extends_them():
+    store = stored(("2026-01-01", 100.0))
+    assert run_fallback(FallbackSess(FALLBACK), store, None) == 1
+    assert [p["price"] for p in store["v1/history/btc"]["points"]] == [100.0, 110, 120]
+
+
+def test_fallback_without_overlap_needs_a_matching_live_price_and_a_recent_close():
+    for live in (None, {}, {"btc": 12.0}):
+        store = {}
+        assert run_fallback(FallbackSess(FALLBACK), store, live) == 0 and store == {}
+    assert run_fallback(FallbackSess(candle_rows([(D1, 100)])), {}, {"btc": 100.0}) == 0
+
+
+def test_fallback_compares_usd_closes_with_the_live_price_for_toman_quotes():
+    insts = [{"code": "btc", "kind": "crypto", "quote": "toman"}]
+    store = {}
+    assert run_fallback(FallbackSess(FALLBACK), store, {"btc": 120.0}, insts) == 1
+    assert store["v1/history/btc"]["points"][-1]["price"] == 123600.0
+
+
+def test_fallback_never_applies_to_usdt():
+    sess = FallbackSess(FALLBACK)
+    assert run_fallback(sess, {}, {"usdt": 1.0}, [{"code": "usdt", "kind": "crypto", "quote": "usd"}]) == 0
+    assert sess.fallback_calls == []
+
+
+def test_fallback_attempts_are_capped_during_a_full_primary_outage():
+    insts = [{"code": c, "kind": "crypto", "quote": "usd"} for c in ("btc", "eth", "sol", "ada", "xrp")]
+    sess = FallbackSess({"code": "0", "data": []})
+    run_fallback(sess, {}, {}, insts)
+    assert len(sess.fallback_calls) == ch.FALLBACK_PER_RUN == 3
+
+
+def test_later_coins_get_the_fallback_on_a_following_run():
+    insts = [{"code": c, "kind": "crypto", "quote": "usd"} for c in ("btc", "eth", "sol", "ada")]
+
+    class Partial(FallbackSess):
+        def get(self, url, params=None, timeout=None):
+            resp = super().get(url, params, timeout)
+            if url == ch.endpoints.CANDLES_SECOND and params["instId"] != "ADA-USDT":
+                return Resp({"code": "0", "data": []})
+            return resp
+
+    store, sess = {}, Partial(FALLBACK)
+
+    def attempt(start):
+        sess.fallback_calls.clear()
+        ch.run(sess, insts, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0,
+               live={"ada": 120.0}, start=start)
+        return [c["instId"] for c in sess.fallback_calls]
+
+    assert attempt(0) == ["BTC-USDT", "ETH-USDT", "SOL-USDT"] and store == {}
+    assert attempt(7) == ["ADA-USDT", "BTC-USDT", "ETH-USDT"]
+    assert "v1/history/ada" in store
