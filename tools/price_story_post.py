@@ -15,6 +15,7 @@ SLOT_LENGTH = timedelta(hours=1)
 POLLS = 6
 POLL_SECONDS = 5
 DEADLINE_SECONDS = 25
+REQUEST_SECONDS = 8
 
 
 class StoryError(Exception):
@@ -41,7 +42,7 @@ def slot_start(now):
 def call(http, method, path, token, **kwargs):
     try:
         response = http.request(method, f"{GRAPH}/{path}", headers={"Authorization": f"Bearer {token}"},
-                                timeout=20, **kwargs)
+                                timeout=REQUEST_SECONDS, **kwargs)
         body = response.json()
     except (requests.RequestException, ValueError) as e:
         raise StoryError(f"{path}: {type(e).__name__}") from None
@@ -80,7 +81,7 @@ def run(token, now, http, sleep=time.sleep):
     if start is None:
         return "outside the posting times"
     image = f"{SITE}/social/rates-{now:%Y%m%d%H}.jpg"
-    found = http.head(image, timeout=20)
+    found = http.head(image, timeout=REQUEST_SECONDS)
     if found.status_code != 200 or not found.headers.get("Content-Type", "").startswith("image/jpeg"):
         return "no fresh price picture"
     stories = retried(lambda: call(http, "GET", f"{ACCOUNT}/stories", token, params={"fields": "timestamp"}), sleep)

@@ -126,3 +126,7 @@ def test_the_whole_run_has_a_deadline_that_a_retry_cannot_swallow(monkeypatch, c
 
 def test_the_deadline_leaves_room_for_the_alert_step():
     assert post.DEADLINE_SECONDS == 25
+
+
+def test_one_hung_request_leaves_time_for_the_retry():
+    assert post.REQUEST_SECONDS * 2 < post.DEADLINE_SECONDS
