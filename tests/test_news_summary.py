@@ -1,3 +1,4 @@
+import base64
 import json
 import pathlib
 import sys
@@ -14,7 +15,13 @@ import gheymat_news as news
 import news_summary as summary
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
-ENV = {"ANTHROPIC_API_KEY": "test-key"}
+ENV = {"ANTHROPIC_API_KEY": "test-key",
+       "GHEYMAT_PAYLOAD_KEY": base64.b64encode(bytes(range(32))).decode()}
+
+
+@pytest.fixture(autouse=True)
+def payload_key(monkeypatch):
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", base64.b64encode(bytes(range(32))).decode())
 
 
 def story(i, title, source="Source A", state=False):
@@ -130,7 +137,7 @@ def test_a_failed_attempt_is_not_retried_for_three_hours_and_the_old_summary_las
 
 def publish_brief(tmp_path, store, now=NOW):
     ai.publish({"start": "2012-10-09", "codes": {}}, store.write, store.load, now, archive_root=str(tmp_path),
-               log=lambda *_: None, env={})
+               log=lambda *_: None, env=ENV)
     return store.docs["v1/ai/brief"]
 
 
@@ -195,7 +202,7 @@ def test_code_needs_the_whole_word(tmp_path, en, fa, code, kept):
 
 @pytest.mark.parametrize("points", [None, [], "x", ["x"], {"en": "x"}, [{"icon": ["x"]}]])
 def test_a_malformed_stored_summary_never_fails_the_brief(tmp_path, points):
-    (tmp_path / summary.STATE_FILE).write_text(json.dumps(
+    (tmp_path / summary.LEGACY_FILE).write_text(json.dumps(
         {"summary": {"generatedAt": "2026-11-09T11:00:00Z", "points": points}}))
     brief = publish_brief(tmp_path, Store())
     assert brief["en"] and "summary" not in brief

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import math
 import os
@@ -16,8 +14,6 @@ ENV_KEY = "GHEYMAT_PAYLOAD_KEY"
 ENV_STATE = "GHEYMAT_STATE_DIR"
 DAY_FILE = "lead-day.bin"
 INFO = b"lead-samples"
-NONCE_LEN = 12
-KEY_LEN = 32
 MAX_SOURCES = 6
 REQUEST_TIMEOUT = 5.0
 TOTAL_BUDGET = 10.0
@@ -111,19 +107,9 @@ def load_config(env) -> list[dict] | None:
     return kept or None
 
 
-def derive_key(env) -> bytes | None:
-    text = (env or {}).get(ENV_KEY)
-    if not text:
-        return None
-    try:
-        raw = base64.b64decode(text, validate=True)
-    except (binascii.Error, ValueError, TypeError):
-        return None
-    if len(raw) != KEY_LEN:
-        return None
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-    return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=INFO).derive(raw)
+def derive_key(env) -> tuple[bytes, ...] | None:
+    import headline_log
+    return headline_log.state_keys(env or {}, INFO) or None
 
 
 def _dig(obj, path):
@@ -325,25 +311,16 @@ def sample(env, now, log=print, http=None, reference=None) -> list[dict]:
 
 
 def _encrypt(key, rec) -> str:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    nonce = os.urandom(NONCE_LEN)
-    plain = json.dumps(rec, separators=(",", ":")).encode("utf-8")
-    return base64.b64encode(nonce + AESGCM(key).encrypt(nonce, plain, None)).decode("ascii")
+    import headline_log
+    return headline_log.encrypt_row(key, rec)
 
 
 def _decrypt(key, line) -> dict:
-    from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import headline_log
     try:
-        blob = base64.b64decode(line.strip(), validate=True)
-        if len(blob) <= NONCE_LEN:
-            raise ValueError("short")
-        obj = json.loads(AESGCM(key).decrypt(blob[:NONCE_LEN], blob[NONCE_LEN:], None))
-    except (binascii.Error, ValueError, InvalidTag) as e:
+        return headline_log.decrypt_row(key, line)
+    except headline_log.LogError as e:
         raise StoreError("unreadable") from e
-    if not isinstance(obj, dict):
-        raise StoreError("unreadable")
-    return obj
 
 
 def _records(path: Path, key) -> list[dict]:

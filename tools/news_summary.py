@@ -1,19 +1,22 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 import re
 import unicodedata
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import requests
 
 import gheymat_news as news
+import headline_log
 import news_icons
 
-STATE_FILE = "news_summary.json"
+STATE_FILE = "news_summary.bin"
+LEGACY_FILE = "news_summary.json"
+INFO = b"news-summary"
 MIN_INTERVAL = timedelta(hours=3)
 MAX_AGE = timedelta(hours=12)
 MAX_STORIES = 12
@@ -57,24 +60,31 @@ MENTIONS = {code: re.compile("|".join(
     for code, terms in {"usd": ("dollar", "دلار"), "gram": ("gold", "طلا"), "eur": ("euro", "یورو")}.items()}
 
 
-def read_state(state_dir) -> dict:
+def read_state(state_dir, env=None) -> dict:
     if not state_dir:
         return {}
+    keys = headline_log.state_keys(env, INFO)
+    path, legacy = Path(state_dir) / STATE_FILE, Path(state_dir) / LEGACY_FILE
     try:
-        with open(os.path.join(state_dir, STATE_FILE), encoding="utf-8") as handle:
-            state = json.load(handle)
+        if keys and path.is_file():
+            state = headline_log.read_sealed(path, keys)
+            legacy.unlink(missing_ok=True)
+        else:
+            state = json.loads(legacy.read_text(encoding="utf-8"))
+            if isinstance(state, dict):
+                write_state(state_dir, state, env)
         return state if isinstance(state, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, headline_log.LogError):
         return {}
 
 
-def write_state(state_dir, state: dict) -> bool:
+def write_state(state_dir, state: dict, env=None) -> bool:
+    keys = headline_log.state_keys(env, INFO)
+    if not keys:
+        return False
     try:
-        os.makedirs(state_dir, exist_ok=True)
-        target = os.path.join(state_dir, STATE_FILE)
-        with open(target + ".tmp", "w", encoding="utf-8") as handle:
-            json.dump(state, handle, ensure_ascii=False)
-        os.replace(target + ".tmp", target)
+        headline_log.write_sealed(Path(state_dir) / STATE_FILE, keys, state)
+        (Path(state_dir) / LEGACY_FILE).unlink(missing_ok=True)
         return True
     except OSError:
         return False
@@ -85,8 +95,8 @@ def within(stamp, now: datetime, limit: timedelta) -> bool:
     return when is not None and now - when < limit
 
 
-def current(state_dir, now: datetime, fallback=None) -> dict | None:
-    for doc in (read_state(state_dir).get("summary"), fallback):
+def current(state_dir, now: datetime, fallback=None, env=None) -> dict | None:
+    for doc in (read_state(state_dir, env).get("summary"), fallback):
         points = doc.get("points") if isinstance(doc, dict) else None
         if isinstance(points, list) and points and all(isinstance(p, dict) for p in points) and within(
                 doc.get("generatedAt"), now, MAX_AGE):
@@ -164,15 +174,15 @@ def ask(http, key: str, stories: list[dict]):
 def update(state_dir, stories: list[dict], now: datetime, env, http=None, log=print) -> None:
     key = env.get("ANTHROPIC_API_KEY")
     stories = stories[:MAX_STORIES]
+    state = read_state(state_dir, env)
     if not state_dir or not key or not stories:
         return
-    state = read_state(state_dir)
     ids = "|".join(sorted(s["id"] for s in stories))
-    mark = hmac.new(key.encode("utf-8"), b"news-summary:" + ids.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    mark = hashlib.sha256(ids.encode("utf-8")).hexdigest()[:32]
     if state.get("stories") == mark or within(state.get("attemptedAt"), now, MIN_INTERVAL):
         return
     state["attemptedAt"] = news.iso(now)
-    if not write_state(state_dir, state):
+    if not write_state(state_dir, state, env):
         return
     try:
         session = http or requests.Session()
@@ -183,5 +193,5 @@ def update(state_dir, stories: list[dict], now: datetime, env, http=None, log=pr
     if doc is None:
         log("news: summary rejected")
         return
-    write_state(state_dir, {**state, "stories": mark, "summary": doc})
+    write_state(state_dir, {**state, "stories": mark, "summary": doc}, env)
     log(f"news: summary published ({len(doc['points'])} points)")

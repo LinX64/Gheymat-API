@@ -1,15 +1,24 @@
+import base64
 import json
 import pathlib
 import sys
 from datetime import datetime, timezone
 
+import pytest
+
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import archive_store
 import gheymat_seal as gs
+import headline_log
 import news_days as nd
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def payload_key(monkeypatch):
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", base64.b64encode(bytes(range(32))).decode())
 
 
 def item(i, at, **kw):
@@ -76,7 +85,8 @@ def test_update_accumulates_and_keeps_generated_at(tmp_path):
     grown = nd.update(disk.write, disk.load, str(tmp_path), news2, later, log=lambda *_: None)
     assert grown["generatedAt"] == "2026-11-18T13:00:00Z"
     assert [d["day"] for d in grown["days"]] == ["2026-11-19", "2026-11-18"]
-    assert len(archive_store.load(str(tmp_path), nd.NAME)) == 2
+    sealed = tmp_path / "archive" / nd.SEALED_FILE
+    assert len(headline_log.read_sealed(sealed, headline_log.state_keys(None, nd.INFO))) == 2
 
 
 def test_update_seeds_from_published_when_state_missing(tmp_path):

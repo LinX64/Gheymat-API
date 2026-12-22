@@ -46,6 +46,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
           MODEL: ${{ inputs.model }}
         run: python tools/news_compare.py --model "$MODEL" --state-dir .feed-state --out .news-out/news.bin

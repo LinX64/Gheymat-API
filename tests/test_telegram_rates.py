@@ -231,3 +231,20 @@ def test_gold_from_price_field_and_downward_moves(tmp_path):
     big = [dict(r, price=6760000) if r["code"] == "gram" else r for r in rates]
     assert go(tmp_path, send, rates=big, now=NOW.replace(hour=17, minute=30))
     assert len(send.texts) == 2
+
+
+def test_notify_mode_sends_from_the_published_documents(tmp_path, monkeypatch):
+    import gheymat_snapshot as snap
+    import live_notify
+
+    calls = []
+    docs = {"v1/latest": {"rates": RATES, "fetchedAt": "2026-12-09T09:58:00Z"}}
+    monkeypatch.setattr(snap, "load_published", lambda out, logical, sealer: docs.get(logical))
+    monkeypatch.setattr(snap.Sealer, "from_env", classmethod(lambda cls: None))
+    monkeypatch.setattr(live_notify, "run", lambda env, state, rates, daily, today, as_of, **kwargs:
+                        calls.append(("live", rates, as_of)))
+    monkeypatch.setattr(tr, "run", lambda env, state, rates, now, **kwargs:
+                        calls.append(("channel", rates, kwargs["observed_at"])))
+    monkeypatch.setattr(sys, "argv", ["x", "--out", str(tmp_path), "--notify"])
+    assert snap.main() == 0
+    assert calls == [("live", RATES, "2026-12-09T09:58:00Z"), ("channel", RATES, "2026-12-09T09:58:00Z")]
