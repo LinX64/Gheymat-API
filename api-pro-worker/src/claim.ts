@@ -1,7 +1,8 @@
 import { decodeBase64, encodeBase64 } from "./b64";
 import type { Env } from "./env";
-import { getRecord, isTier, keyStatusFor, newKey, nextStatus, putRecord, sha256Hex, type KeyRecord, type Tier } from "./keys";
-import { constantTimeEqual, retrieveSession, retrieveSubscription, StripeError } from "./stripe";
+import { isTier, newKey, sha256Hex, type KeyRecord, type Tier } from "./keys";
+import { constantTimeEqual, retrieveSession, StripeError } from "./stripe";
+import { syncSubscription, type Held } from "./subscription";
 
 export interface ClaimOutcome {
   status: number;
@@ -64,21 +65,30 @@ export class ClaimSession {
   }
 
   async fetch(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname === "/register") {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/register") {
       const { claimHash } = (await request.json()) as { claimHash: string };
       await this.register(claimHash);
       return Response.json({ registered: true });
     }
+    if (pathname === "/sync") {
+      const { subscription, issue } = (await request.json()) as { subscription: string; issue?: Held };
+      return Response.json(await this.queue(() => syncSubscription(this.env, this.state.storage, subscription, issue)));
+    }
     const { sessionId, nonce } = (await request.json()) as { sessionId: string; nonce: string };
-    const run = this.tail.then(() => this.claim(sessionId, nonce));
-    this.tail = run.catch(() => undefined);
-    const outcome = await run;
+    const outcome = await this.queue(() => this.claim(sessionId, nonce));
     return Response.json(outcome.body, { status: outcome.status });
   }
 
   async alarm(): Promise<void> {
     await this.state.storage.delete("pending");
     await this.state.storage.delete("registered");
+  }
+
+  private queue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(task);
+    this.tail = run.catch(() => undefined);
+    return run;
   }
 
   private async register(claimHash: string): Promise<void> {
@@ -98,10 +108,7 @@ export class ClaimSession {
       } catch {
         return { status: 503, body: { error: "data_unavailable" } };
       }
-      if (!pending.settled) {
-        const failure = await this.settle(pending, key);
-        if (failure) return failure;
-      }
+      if (!pending.settled) return this.settle(pending, key);
       return { status: 200, body: { key, plan: pending.plan } };
     }
     if (await this.state.storage.get<boolean>("claimed")) return { status: 410, body: { error: "already_claimed" } };
@@ -138,39 +145,24 @@ export class ClaimSession {
     await this.state.storage.put("pending", issued);
     await this.state.storage.put("claimed", true);
     await this.state.storage.setAlarm(Date.now() + PENDING_TTL_MS);
-    const failure = await this.settle(issued, key);
-    if (failure) return failure;
-    return { status: 200, body: { key, plan: issued.plan } };
+    return this.settle(issued, key);
   }
 
-  private async settle(pending: Pending, key: string): Promise<ClaimOutcome | null> {
-    const hash = await sha256Hex(key);
-    const prior = await this.env.KEYS.get(`sub:${pending.subscription}`);
-    if (prior !== null && prior !== hash) {
-      const old = await getRecord(this.env, prior);
-      if (old && old.status !== "revoked") await putRecord(this.env, prior, { ...old, status: "revoked" });
-    }
-    const existing = await getRecord(this.env, hash);
-    const record: KeyRecord = existing ?? {
-      plan: pending.plan,
-      status: "active",
-      stripeCustomer: pending.customer,
-      stripeSubscription: pending.subscription,
-      created: Math.floor(Date.now() / 1000),
+  private async settle(pending: Pending, key: string): Promise<ClaimOutcome> {
+    const issue: Held = {
+      hash: await sha256Hex(key),
+      record: {
+        plan: pending.plan,
+        status: "active",
+        stripeCustomer: pending.customer,
+        stripeSubscription: pending.subscription,
+        created: Math.floor(Date.now() / 1000),
+      },
     };
-    if (!existing) await putRecord(this.env, hash, record);
-    await this.env.KEYS.put(`sub:${pending.subscription}`, hash);
-    let status;
-    try {
-      status = (await retrieveSubscription(this.env, pending.subscription)).status;
-    } catch {
-      return { status: 503, body: { error: "data_unavailable" } };
-    }
-    if (typeof status !== "string") return { status: 503, body: { error: "data_unavailable" } };
-    const wanted = nextStatus(record.status, keyStatusFor(status));
-    if (wanted !== record.status) await putRecord(this.env, hash, { ...record, status: wanted });
-    await this.state.storage.put("pending", { ...pending, settled: true });
-    return null;
+    const record = await callSync(this.env.CLAIM, pending.subscription, issue).catch(() => null);
+    if (!record) return { status: 503, body: { error: "data_unavailable" } };
+    await this.state.storage.put("pending", { ...pending, plan: record.plan, settled: true });
+    return { status: 200, body: { key, plan: record.plan } };
   }
 }
 
@@ -182,4 +174,11 @@ export async function callClaim(ns: DurableObjectNamespace, sessionId: string, n
 export async function callRegister(ns: DurableObjectNamespace, sessionId: string, claimHash: string): Promise<Response> {
   const stub = ns.get(ns.idFromName(sessionId));
   return stub.fetch("https://claim.internal/register", { method: "POST", body: JSON.stringify({ claimHash }) });
+}
+
+export async function callSync(ns: DurableObjectNamespace, subscription: string, issue?: Held): Promise<KeyRecord | null> {
+  const stub = ns.get(ns.idFromName(`sub:${subscription}`));
+  const res = await stub.fetch("https://claim.internal/sync", { method: "POST", body: JSON.stringify({ subscription, issue }) });
+  if (!res.ok) throw new Error("subscription sync failed");
+  return (await res.json()) as KeyRecord | null;
 }
