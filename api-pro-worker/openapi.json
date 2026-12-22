@@ -817,7 +817,7 @@
         }
       },
       "NotFound": {
-        "description": "The code is not in the feed, or it does not match the code format.",
+        "description": "The code is not in the feed, or it does not match the code format. A code in the accepted format costs one request from the daily limit.",
         "content": {
           "application/json": {
             "schema": {
@@ -847,6 +847,9 @@
           },
           "X-RateLimit-Reset": {
             "$ref": "#/components/headers/XRateLimitReset"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
           }
         }
       },

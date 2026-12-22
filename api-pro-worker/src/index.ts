@@ -196,7 +196,7 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
     if (error instanceof FeedUnavailable) return fail(503, "data_unavailable", quota);
     throw error;
   }
-  if ("error" in served) return fail(served.status, served.error, quota);
+  if ("error" in served && served.status !== 404) return fail(served.status, served.error, quota);
 
   const counter = await callDaily(env.DAILY, auth.hash, utcDay(now), limit);
   if (!counter.ok) {
@@ -206,7 +206,9 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
       "retry-after": String(Math.max(1, Number(reset) - Math.floor(now / 1000))),
     });
   }
-  return json(200, served.body, { ...quota, "x-ratelimit-remaining": String(counter.remaining) });
+  const counted = { ...quota, "x-ratelimit-remaining": String(counter.remaining) };
+  if ("error" in served) return fail(served.status, served.error, counted);
+  return json(200, served.body, counted);
 }
 
 async function serve(
@@ -227,7 +229,11 @@ async function serve(
   if (!rate) return { status: 404, error: "unknown_code" };
   if (resource === "rates") return { body: { updatedAt, stale, rate } };
   const logical = resource === "history" ? `v1/history/${code}` : `v1/ai/forecast/${code}`;
-  const feed = await loadFeed(env, logical, deps.cache, now);
+  const feed = await loadFeed(env, logical, deps.cache, now).catch((error) => {
+    if (error instanceof FeedNotFound) return null;
+    throw error;
+  });
+  if (feed === null) return { status: 404, error: "unknown_code" };
   const shaped = resource === "history" ? shapeHistory(code as string, feed.doc, parseDays(days)) : shapeForecast(code as string, feed.doc);
   if (shaped === null) return { status: 503, error: "data_unavailable" };
   return { body: { ...shaped, updatedAt: isoFromIssued(feed.issued), stale: isStale(feed.issued, now) } };
