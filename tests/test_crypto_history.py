@@ -182,6 +182,7 @@ def test_tiny_prices_keep_six_significant_digits_and_replace_rounded_ones():
 
 def test_an_unsupported_pair_counts_as_answered():
     assert ch.parse_deep({"code": "400100", "msg": "Unsupported trading pair"}) == []
+    assert ch.parse_deep({"code": "400100", "msg": "Incorrect candlestick type."}) is None
     assert ch.parse_deep({"code": "429000"}) is None
 
 

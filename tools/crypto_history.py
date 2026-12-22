@@ -78,7 +78,7 @@ def parse_okx(payload) -> list[tuple[str, float]]:
 
 def parse_deep(payload) -> list[tuple[str, float]] | None:
     try:
-        if payload["code"] == "400100":
+        if payload["code"] == "400100" and "Unsupported trading pair" in str(payload.get("msg")):
             return []
         if payload["code"] != "200000":
             return None
