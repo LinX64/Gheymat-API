@@ -169,3 +169,22 @@ def test_history_files_skip_a_day_without_values(tmp_path, monkeypatch):
     mod.write_history_files(tmp_path, {"codes": {"usd": {"2026-01-01": [None, None], "2026-01-02": [1, 2]}}})
     doc = json.loads((tmp_path / "v1" / "history" / "usd").read_text(encoding="utf-8"))
     assert [p["date"] for p in doc["points"]] == ["2026-01-02"]
+
+
+BAD_CLOSES = [-1, 0, float("nan"), float("inf"), float("-inf"), True, "x", None]
+
+
+def closes_with(bad):
+    return {"2026-01-01": [5, 6], "2026-01-02": [None, None] if bad is None else [5, bad], "2026-01-03": [5, 7.5]}
+
+
+def history_points(tmp_path, monkeypatch, series):
+    monkeypatch.setattr(mod, "SEALER", None)
+    mod.write_history_files(tmp_path, {"codes": {"usd": series}})
+    return json.loads((tmp_path / "v1" / "history" / "usd").read_text(encoding="utf-8"))["points"]
+
+
+@pytest.mark.parametrize("bad", BAD_CLOSES)
+def test_history_files_drop_an_invalid_close(tmp_path, monkeypatch, bad):
+    points = history_points(tmp_path, monkeypatch, closes_with(bad))
+    assert [(p["date"], p["price"]) for p in points] == [("2026-01-01", 6.0), ("2026-01-03", 7.5)]
