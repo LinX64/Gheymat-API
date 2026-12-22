@@ -30,7 +30,7 @@ jobs:
       - name: Tests (line coverage of tools/, Python only)
         env:
           COVERAGE_CORE: sysmon
-        run: pytest -q --cov=tools --cov-report=term
+        run: pytest -q --cov=tools --cov-report=term --cov-fail-under=94
 
       - name: Deploy tool
         run: |
