@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- `v1/crypto/markets`: USD and toman price, 24h change, high, low and volume (one exchange feed, not the whole market) per crypto code.
+- Next-week estimates for crypto codes with enough price history, listed in `forecastCodes`.
+- Crypto daily history reaches up to 1500 days; sub-dollar prices keep six significant digits.
 - 11 optional crypto rows quoted in dollars (sol, doge, ton, trx, ada, link, dot, avax, atom, xlm, sui), priced from one USD ticker call per iteration. They are absent when the call fails and never count toward the publish floor.
 - Optional `usdPrice` on crypto rows with a USD ticker price, and `tomanPrice` on dollar-quoted crypto rows (dollar price times the feed's own Tether toman price). Existing fields are unchanged.
 - 13 computed currencies from the converter table: GEL, UZS, TJS, KZT, PHP, VND, PKR, BDT, RON, BGN, ISK, BRL, ARS.

@@ -184,7 +184,14 @@ def merge(primary: dict[str, float], second: dict[str, float], third: dict[str, 
     return prices
 
 
-def fetch(session) -> dict[str, float]:
+def keeping_stats(payload, parse_prices, parser: str, stats, slot: int):
+    if stats is not None:
+        import crypto_markets
+        stats[slot].update(getattr(crypto_markets, parser)(payload))
+    return parse_prices(payload)
+
+
+def fetch(session, stats: tuple[dict, dict] | None = None) -> dict[str, float]:
     deadline = time.monotonic() + TIMEOUT
 
     def remaining():
@@ -192,8 +199,8 @@ def fetch(session) -> dict[str, float]:
 
     jobs = (
         lambda: primary_prices(session, deadline),
-        lambda: parse_second(get_json(session, SECOND_URL, remaining())),
-        lambda: parse_third(get_json(session, THIRD_URL, remaining())),
+        lambda: keeping_stats(get_json(session, SECOND_URL, remaining()), parse_second, "parse_second", stats, 0),
+        lambda: keeping_stats(get_json(session, THIRD_URL, remaining()), parse_third, "parse_third", stats, 1),
     )
     pool = ThreadPoolExecutor(max_workers=SOURCES)
     futures = [pool.submit(job) for job in jobs]

@@ -269,7 +269,7 @@ def _run_main(tmp_path, monkeypatch, prices):
     sources = [mod.build_hansha_snapshot(rows, INSTRUMENTS), bonbast_snapshot()]
     monkeypatch.setattr(mod, "collect_sources", lambda session, instruments, order: sources)
     monkeypatch.setattr(mod, "fetch_computed_rates", lambda session, rates, instruments: [])
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session: prices)
+    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, *_: prices)
     monkeypatch.setattr(mod, "MIN_DIRECT", 1)
     for name in ("SEALER", "PLAIN_ALSO", "_DIST_ROOT"):
         monkeypatch.setattr(mod, name, getattr(mod, name))
