@@ -154,7 +154,7 @@ def test_history_step_failure_does_not_stop_the_publish(monkeypatch, tmp_path):
         raise OverflowError()
     monkeypatch.setattr(mod.crypto_history, "run", boom)
     assert mod.main() == 0
-    assert (tmp_path / "out" / "v1" / "latest").exists() and (tmp_path / "out" / "v1" / "health").exists()
+    assert (tmp_path / "out" / "v1" / "latest").exists() and (tmp_path / "out" / "health").exists()
 
 
 def test_toman_price_overflow_is_left_out():
