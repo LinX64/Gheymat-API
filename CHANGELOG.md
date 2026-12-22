@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Telegram price posts go out at most once every 6 hours, so app posts stay visible.
+- The pinned Telegram welcome post leads with the AI explanation, alerts and the download buttons.
+
 ## 1.11.0 (2026-12-22)
 
 Data and news release. No client changes needed.
