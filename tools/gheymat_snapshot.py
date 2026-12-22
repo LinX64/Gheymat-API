@@ -1159,8 +1159,8 @@ def _publish(args) -> int:
     usdt_toman = next((r.get("price") for r in snapshot["rates"] if r["code"] == "usdt" and r["quote"] == "toman"), None)
     markets = crypto_markets.build(usd_prices, ticker_stats, usdt_toman, utc_now_iso())
     if markets:
-        markets = crypto_markets.with_caps(markets, load_published(out, crypto_markets.LOGICAL, SEALER), session,
-                                           os.environ.get("COINCAP_API_KEY", ""), time.time())
+        markets = crypto_markets.with_caps(markets, os.environ.get("GHEYMAT_STATE_DIR"), session,
+                                           os.environ.get("MARKET_CAPS_KEY", ""), time.time())
         write(out / crypto_markets.LOGICAL, markets)
     (out / "privacy.html").write_text(PRIVACY_HTML, encoding="utf-8")
     (out / "support.html").write_text(SUPPORT_HTML, encoding="utf-8")

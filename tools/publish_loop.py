@@ -78,7 +78,7 @@ APP_SECRETS = (
     "GHEYMAT_AI_SOURCES",
     "GHEYMAT_AI_SOURCES_EXTRA",
     "GHEYMAT_AI_SOURCES_MORE",
-    "COINCAP_API_KEY",
+    "MARKET_CAPS_KEY",
     "LIVE_NOTIFY_SECRET",
     "FCM_SERVICE_ACCOUNT",
     "TELEGRAM_BOT_TOKEN",
@@ -373,13 +373,13 @@ class Loop:
 
     def child_env(self, *dropped, **extra):
         child = dict(self.environ)
-        for key in (*STORE_SECRETS, *dropped):
+        for key in (*STORE_SECRETS, "MARKET_CAPS_KEY", *dropped):
             child.pop(key, None)
         child.update(extra)
         return child
 
-    def run_visible(self, argv, timeout=None):
-        code, output = self.env.run(argv, env=self.child_env(), timeout=self.bounded(timeout))
+    def run_visible(self, argv, timeout=None, **extra):
+        code, output = self.env.run(argv, env=self.child_env(**extra), timeout=self.bounded(timeout))
         for line in output.splitlines():
             self.say(line)
         return code
@@ -580,19 +580,21 @@ class Loop:
         if slow and left is not None and left < SLOW_MIN_SECONDS:
             slow = False
         code = 0
+        caps = {"MARKET_CAPS_KEY": self.environ.get("MARKET_CAPS_KEY", "")}
         if slow:
             backfill = self.environ.get("BACKFILL") or "12"
             code = self.run_visible(
                 self.snapshot_argv("--history", "--ai", "--defer-news", "--backfill", backfill, "--pace", "3"),
                 timeout=None if left is None else max(1, left - ITERATION_MIN),
+                **caps,
             )
             if code not in (0, 2, 3):
                 self.say(f"::warning::#{self.iteration} slow lane failed (code {code}), publishing prices only")
                 slow = False
                 self.slow_after = now + SLOW_LANE_BACKOFF
-                code = self.run_visible(self.snapshot_argv())
+                code = self.run_visible(self.snapshot_argv(), **caps)
         else:
-            code = self.run_visible(self.snapshot_argv())
+            code = self.run_visible(self.snapshot_argv(), **caps)
         if code == 0:
             code = 0 if self.run_visible([self.python, VERIFY, "dist"]) == 0 else 90
         return code, slow
@@ -600,7 +602,7 @@ class Loop:
     def assemble_site(self):
         log = []
         self.env.rmtree("site")
-        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "COINCAP_API_KEY",
+        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY",
                           "FCM_SERVICE_ACCOUNT")
         scrub_verify = scrub_assemble + ("GHEYMAT_SIGNING_KEY",)
         steps = (
@@ -623,7 +625,7 @@ class Loop:
                 "GHEYMAT_AI_SOURCES",
                 "GHEYMAT_AI_SOURCES_EXTRA",
                 "GHEYMAT_AI_SOURCES_MORE",
-                "COINCAP_API_KEY",
+                "MARKET_CAPS_KEY",
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
                 "LIVE_NOTIFY_SECRET",

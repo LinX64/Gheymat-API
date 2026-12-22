@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import requests
 
 import endpoints
@@ -9,6 +12,7 @@ LOGICAL = "v1/crypto/markets"
 CAPS_SECONDS = 86400
 CAPS_TIMEOUT = 5.0
 CAPS_GAP = 0.2
+CAPS_FILE = "market_caps.json"
 CAPS_FIELDS = ("rank", "marketCapUsd", "supply")
 
 
@@ -93,16 +97,20 @@ def fetch_caps(session, key: str, prices: dict) -> dict:
         return {}
 
 
-def with_caps(doc: dict, previous, session, key: str, now: float) -> dict:
+def with_caps(doc: dict, state_dir, session, key: str, now: float) -> dict:
+    if not state_dir:
+        return doc
+    path = Path(state_dir) / CAPS_FILE
     try:
-        at = float(previous["capsAt"])
-        old = {c["code"]: {k: c[k] for k in CAPS_FIELDS if k in c} for c in previous["coins"]}
-    except (KeyError, TypeError, ValueError):
-        at, old = None, {}
+        state = json.loads(path.read_text(encoding="utf-8"))
+        at, caps = float(state["at"]), dict(state["caps"])
+    except (OSError, ValueError, KeyError, TypeError):
+        at, caps = None, {}
     if key and (at is None or now - at >= CAPS_SECONDS):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"at": now, "caps": caps}), encoding="utf-8")
         fresh = fetch_caps(session, key, {c["code"]: c["usdPrice"] for c in doc["coins"]})
         print(f"market-cap: {len(fresh)} codes" if fresh else "market-cap: unavailable")
-        at, old = now, fresh or old
-    if at is None:
-        return doc
-    return {**doc, "capsAt": at, "coins": [{**c, **old.get(c["code"], {})} for c in doc["coins"]]}
+        caps = {**caps, **fresh}
+        path.write_text(json.dumps({"at": now, "caps": caps}), encoding="utf-8")
+    return {**doc, "coins": [{**c, **caps.get(c["code"], {})} for c in doc["coins"]]}
