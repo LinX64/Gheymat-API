@@ -3,9 +3,11 @@ name: Checks
 on:
   pull_request:
     branches: [develop, master]
+  push:
+    branches: [develop]
 
 concurrency:
-  group: checks-${{ github.event.pull_request.number }}
+  group: checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
