@@ -12,6 +12,7 @@ sys.path.insert(0, str(TOOLS))
 SPEC = importlib.util.spec_from_file_location("forecast_track", TOOLS / "forecast_track.py")
 ft = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ft)
+import accuracy_report as ar
 
 MASTER = bytes(range(32))
 KEY_B64 = base64.b64encode(MASTER).decode()
@@ -590,3 +591,74 @@ def test_a_record_without_basis_and_method_still_loads_and_scores(tmp_path):
     state = fresh_state(tmp_path)
     ft.score_code(state, "usd", points_of((BASIS, 100.0), (TARGET, 105.0)))
     assert ft.own_track(state, "usd") == [entry(BASIS, 105.0, True)]
+
+
+STATE_ENV = {"GHEYMAT_STATE_KEY": OTHER_B64}
+STATE_MASTER = bytes(range(1, 33))
+
+
+def pending(basis):
+    target = (date.fromisoformat(basis) + timedelta(days=7)).isoformat()
+    return {"date": basis, "codes": {"usd": {"target": target, "low": 90.0, "likely": 100.0, "high": 110.0,
+                                             "actual": None, "actualDate": None, "hit": None}}}
+
+
+def state_copy(folder, records, master=STATE_MASTER):
+    feed = folder / "feed"
+    feed.mkdir(parents=True)
+    write_log(feed, records, master)
+    env = {"GHEYMAT_STATE_KEY": base64.b64encode(master).decode(), "REPORT_OUT_DIR": str(folder / "out"),
+           "REPORT_PREV_DIR": str(folder / "none")}
+    ar.copy_log(feed, env, lambda *_: None)
+    return (folder / "out" / ar.COPY_FILE).read_bytes()
+
+
+def reopen(root):
+    return ft.open_state(root, lambda *_: None, STATE_ENV)
+
+
+def test_a_state_copy_replaces_a_missing_log(tmp_path):
+    records = [pending("2026-11-01"), pending(BASIS)]
+    (tmp_path / LOG_FILE).write_bytes(state_copy(tmp_path / "copy", records))
+    assert list(reopen(tmp_path)["records"].values()) == records
+
+
+def test_a_state_copy_is_merged_into_a_shrunk_log(tmp_path):
+    copy = state_copy(tmp_path / "copy", [pending("2026-11-01"), pending(BASIS)])
+    root = tmp_path / "root"
+    root.mkdir()
+    write_log(root, [pending("2026-11-09")], STATE_MASTER)
+    (root / (LOG_FILE + ".corrupt")).write_bytes(copy)
+    state = reopen(root)
+    assert sorted(state["records"]) == ["2026-11-01", BASIS, "2026-11-09"]
+    assert ft.flush(state) is True
+    assert not (root / (LOG_FILE + ".corrupt")).exists()
+    (tmp_path / "prev").mkdir()
+    (tmp_path / "prev" / ar.COPY_FILE).write_bytes(copy)
+    logs = []
+    ar.copy_log(root, {**STATE_ENV, "REPORT_PREV_DIR": str(tmp_path / "prev"),
+                       "REPORT_OUT_DIR": str(tmp_path / "out")}, logs.append)
+    assert logs == [] and (tmp_path / "out" / ar.COPY_FILE).exists()
+
+
+def test_a_state_copy_under_another_key_leaves_the_log_alone(tmp_path):
+    copy = state_copy(tmp_path / "copy", [pending("2026-11-01")], MASTER)
+    root = tmp_path / "root"
+    root.mkdir()
+    write_log(root, [pending(BASIS)], STATE_MASTER)
+    (root / (LOG_FILE + ".corrupt")).write_bytes(copy)
+    assert list(reopen(root)["records"]) == [BASIS]
+
+
+def test_an_entry_pending_in_the_copy_is_scored_again(tmp_path):
+    copy = state_copy(tmp_path / "copy", [pending(BASIS)])
+    root = tmp_path / "root"
+    root.mkdir()
+    done = pending(BASIS)
+    done["codes"]["usd"].update(actual=105.0, actualDate=TARGET, hit=True)
+    write_log(root, [done], STATE_MASTER)
+    (root / (LOG_FILE + ".corrupt")).write_bytes(copy)
+    state = reopen(root)
+    assert logged(state)["actual"] is None
+    ft.score_code(state, "usd", points_of((BASIS, 100.0), (TARGET, 105.0)))
+    assert logged(state)["actual"] == 105.0 and logged(state)["hit"] is True

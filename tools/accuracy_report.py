@@ -20,6 +20,8 @@ OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
 REPORT_FILE = "report.bin"
 REPORT_INFO = b"night-report"
+PREV_DIR = ".report-prev"
+COPY_FILE = "state.bin"
 KEY_LEN = 32
 NONCE_LEN = 12
 MIN_OPEN_GAP = 300
@@ -506,6 +508,41 @@ def _emit(env, **values) -> None:
         pass
 
 
+def _log_extent(path: Path, keys) -> tuple[str, int] | None:
+    import forecast_track
+    try:
+        records = forecast_track._decrypt(keys, path.read_bytes())
+    except Exception:
+        return None
+    if not records:
+        return None
+    return (min(r["date"] for r in records),
+            sum(len(r["codes"]) for r in records if isinstance(r.get("codes"), dict)))
+
+
+def copy_log(feed_dir, env, log) -> None:
+    try:
+        import forecast_track
+        import headline_log
+        keys = headline_log.state_keys({headline_log.STATE_ENV: env.get(headline_log.STATE_ENV) or ""},
+                                       forecast_track.INFO)
+        if not keys:
+            return
+        live = Path(feed_dir) / forecast_track.FILE_NAME
+        previous = Path(env.get("REPORT_PREV_DIR", PREV_DIR)) / COPY_FILE
+        before = _log_extent(previous, keys)
+        now = _log_extent(live, keys)
+        behind = before is not None and (now is None or now[0] > before[0] or now[1] < before[1])
+        if behind or (before is None and previous.exists()):
+            log("::warning::state copy is behind the last one")
+        if behind or now is None:
+            return
+        _write_atomic(Path(env.get("REPORT_OUT_DIR", OUT_DIR)) / COPY_FILE, live.read_bytes())
+        _emit(env, copy=True)
+    except Exception as e:
+        log(f"report: state copy failed ({type(e).__name__})")
+
+
 def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
           crypto: dict | None) -> tuple[dict, dict]:
     codes = sorted(daily["codes"])
@@ -561,6 +598,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     feed_dir = env.get("REPORT_FEED_DIR", FEED_DIR)
+    copy_log(feed_dir, env, log)
     pub = (env.get("GHEYMAT_OWNER_PUBKEY") or "").strip()
     if pub and not valid_public_key(pub):
         log("report: skipped (invalid key)")

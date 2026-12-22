@@ -7,6 +7,10 @@ on:
         description: 'Backfill 40 archive days instead of 12 in this run'
         type: boolean
         default: false
+      state_run:
+        description: 'Run id whose state copy to bring back'
+        type: string
+        default: ''
   push:
     branches: [master]
     paths:
@@ -67,6 +71,22 @@ jobs:
             .feed-state
           key: feed-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: feed-state-
+
+      - name: Bring back state copy
+        if: inputs.state_run != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          STATE_RUN: ${{ inputs.state_run }}
+        run: |
+          gh run download "$STATE_RUN" -n state-copy -D "$RUNNER_TEMP/state-copy"
+          mkdir -p .feed-state
+          target=.feed-state/forecast-log.bin
+          if [ -e "$target" ]; then
+            [ ! -e "$target.corrupt" ] || mv "$target.corrupt" "$target.corrupt.$(date +%s)"
+            target="$target.corrupt"
+          fi
+          cp "$RUNNER_TEMP/state-copy/state.bin" "$target"
 
       - name: Restore package downloads
         id: packages

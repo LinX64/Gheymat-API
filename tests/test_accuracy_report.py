@@ -998,3 +998,81 @@ def test_crypto_unopenable_documents_are_unreadable_not_missing(monkeypatch, tmp
     assert set(out["codes"]) == {"btc"}
     assert sorted(out["unreadable"]) == ["eth", "ton", "usdt"]
     assert "sol" in out["missing"] and not set(out["missing"]) & {"btc", "eth", "ton", "usdt"}
+
+
+STATE = base64.b64encode(bytes(range(1, 33))).decode()
+WARNING = "::warning::state copy is behind the last one"
+
+
+def log_bytes(records, key=STATE):
+    return forecast_track._encrypt(forecast_track._derive(base64.b64decode(key)), records)
+
+
+def days(*dates, codes=("usd", "eur")):
+    return [{"date": d, "codes": {c: {} for c in codes}} for d in dates]
+
+
+def copy_env(tmp_path, live=None, previous=None, state=STATE):
+    for folder, name, raw in (("feed", forecast_track.FILE_NAME, live), ("prev", ar.COPY_FILE, previous)):
+        if raw is not None:
+            (tmp_path / folder).mkdir(exist_ok=True)
+            (tmp_path / folder / name).write_bytes(raw)
+    return {"GHEYMAT_STATE_KEY": state, "GHEYMAT_PAYLOAD_KEY": KEY, "REPORT_PREV_DIR": str(tmp_path / "prev"),
+            "REPORT_OUT_DIR": str(tmp_path / "out"), "GITHUB_OUTPUT": str(tmp_path / "o")}
+
+
+def run_copy(tmp_path, env):
+    logs = []
+    ar.copy_log(tmp_path / "feed", env, logs.append)
+    copy = tmp_path / "out" / ar.COPY_FILE
+    output = read_out(tmp_path / "o") if (tmp_path / "o").exists() else {}
+    return logs, copy.read_bytes() if copy.exists() else None, output
+
+
+def test_the_first_state_copy_is_the_log_unchanged(tmp_path):
+    live = log_bytes(days("2026-01-01"))
+    assert run_copy(tmp_path, copy_env(tmp_path, live)) == ([], live, {"copy": "true"})
+
+
+@pytest.mark.parametrize("dates", [("2026-01-01", "2026-01-02"), ("2026-01-01", "2026-01-02", "2026-01-03")])
+def test_a_log_that_has_not_lost_anything_is_copied_silently(tmp_path, dates):
+    live = log_bytes(days(*dates))
+    env = copy_env(tmp_path, live, log_bytes(days("2026-01-01", "2026-01-02")))
+    assert run_copy(tmp_path, env) == ([], live, {"copy": "true"})
+
+
+@pytest.mark.parametrize("live", [
+    log_bytes(days("2026-01-02", "2026-01-03", "2026-01-04")),
+    log_bytes(days("2026-01-01", "2026-01-02", codes=("usd",))),
+    None,
+    b"not a log",
+], ids=["later-start", "fewer-entries", "missing", "unreadable"])
+def test_a_log_behind_the_last_copy_warns_and_is_not_copied(tmp_path, live):
+    env = copy_env(tmp_path, live, log_bytes(days("2026-01-01", "2026-01-02")))
+    assert run_copy(tmp_path, env) == ([WARNING], None, {})
+
+
+def test_an_unreadable_last_copy_warns_and_the_log_is_still_copied(tmp_path):
+    live = log_bytes(days("2026-01-01"))
+    env = copy_env(tmp_path, live, log_bytes(days("2026-01-01"), key=KEY))
+    assert run_copy(tmp_path, env) == ([WARNING], live, {"copy": "true"})
+
+
+@pytest.mark.parametrize("state,log_key", [("", KEY), ("not-a-key", STATE), (STATE, KEY)])
+def test_nothing_is_copied_without_a_log_under_the_state_key(tmp_path, state, log_key):
+    env = copy_env(tmp_path, log_bytes(days("2026-01-01"), key=log_key), state=state)
+    assert run_copy(tmp_path, env) == ([], None, {})
+
+
+def test_the_state_copy_does_not_depend_on_history(monkeypatch, tmp_path):
+    monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: None)
+    env = {**copy_env(tmp_path, log_bytes(days("2026-01-01"))), "REPORT_FEED_DIR": str(tmp_path / "feed")}
+    assert ar.run(env, CLOSED, lambda *_: None, lambda: 0.0) == 0
+    assert (tmp_path / "out" / ar.COPY_FILE).exists()
+    assert read_out(tmp_path / "o") == {"copy": "true", "report": "false", "evaluated": "false"}
+
+
+def test_no_state_copy_when_the_window_is_close(tmp_path):
+    env = {**copy_env(tmp_path, log_bytes(days("2026-01-01"))), "REPORT_FEED_DIR": str(tmp_path / "feed")}
+    assert ar.run(env, NEAR_OPEN, lambda *_: None, lambda: 0.0) == 0
+    assert not (tmp_path / "out").exists()

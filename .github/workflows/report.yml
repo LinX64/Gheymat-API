@@ -98,6 +98,17 @@ jobs:
           key: feed-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: feed-state-
 
+      - name: Last state copy
+        id: previous
+        if: steps.check.outputs.skip == 'false'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run=$(timeout 15 gh api "repos/$GH_REPO/actions/artifacts?name=state-copy&per_page=100" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "master" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          [ -z "$run" ] || timeout 15 gh run download "$run" -n state-copy -D .report-prev
+
       - name: Build report
         id: run
         if: steps.check.outputs.skip == 'false'
@@ -124,6 +135,18 @@ jobs:
           name: ${{ steps.check.outputs.name }}
           path: .report-out/report.bin
           retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
+          include-hidden-files: true
+
+      - name: Keep state copy
+        if: steps.run.outputs.copy == 'true' && steps.previous.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: state-copy
+          path: .report-out/state.bin
+          retention-days: 90
           overwrite: true
           if-no-files-found: ignore
           include-hidden-files: true

@@ -1,5 +1,15 @@
+import base64
+import os
 import re
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import forecast_track
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github/workflows"
 TEXT = (WORKFLOWS / "report.yml").read_text()
@@ -108,3 +118,71 @@ def test_warning_depends_on_evaluation_not_export():
     warn = body.split("- name: Warn when nothing was produced")[1].split("- name: Upload report")[0]
     assert "if: always() && steps.check.outputs.skip == 'false' && steps.run.outputs.evaluated != 'true'" in warn
     assert "REPORT_KEYED" not in TEXT
+
+
+def step(text, name):
+    return text.split(f"- name: {name}\n")[1].split("- name: ")[0]
+
+
+def test_the_state_copy_is_kept_only_after_a_checked_lookup():
+    body = job("report")
+    keep = step(body, "Keep state copy")
+    assert re.search(r"actions/upload-artifact@[0-9a-f]{40} ", keep)
+    assert "retention-days: 90" in keep and "name: state-copy" in keep and "path: .report-out/state.bin" in keep
+    assert "steps.run.outputs.copy == 'true' && steps.previous.outcome == 'success'" in keep
+    assert body.index("- name: Last state copy") < body.index("- name: Build report")
+    lookup = step(body, "Last state copy")
+    assert "id: previous" in lookup and 'head_branch == "master"' in lookup and "head_repository_id" in lookup
+    assert lookup.count("timeout 15 gh ") == 2
+
+
+def test_the_state_copy_is_brought_back_before_the_loop():
+    order = [PUBLISH.index(f"- name: {n}") for n in ("Restore feed state", "Bring back state copy", "Run loop")]
+    assert order == sorted(order)
+    back = step(PUBLISH, "Bring back state copy")
+    assert "if: inputs.state_run != ''" in back and "STATE_RUN: ${{ inputs.state_run }}" in back
+    assert PUBLISH.count("inputs.state_run") == 2
+    assert "${{" not in back.split("run: |\n")[1]
+
+
+KEY = bytes(range(32))
+
+
+def log_of(day):
+    return forecast_track._encrypt(forecast_track._derive(KEY), [{"date": day, "codes": {}}])
+
+
+def bring_back(tmp_path, copy):
+    stub = tmp_path / "bin" / "gh"
+    stub.parent.mkdir()
+    stub.write_text('#!/bin/sh\nwhile [ "$1" != "-D" ]; do shift; done\nmkdir -p "$2"\ncp "$COPY" "$2/state.bin"\n')
+    stub.chmod(0o755)
+    (tmp_path / "copy.bin").write_bytes(copy)
+    script = textwrap.dedent(step(PUBLISH, "Bring back state copy").split("run: |\n")[1])
+    env = {**os.environ, "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}", "COPY": str(tmp_path / "copy.bin"),
+           "RUNNER_TEMP": str(tmp_path / "runner"), "STATE_RUN": "1", "GH_REPO": "o/r"}
+    subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, check=True)
+
+
+@pytest.mark.parametrize("live,unreadable,target", [
+    (None, None, "forecast-log.bin"),
+    (log_of("2026-11-09"), None, "forecast-log.bin.corrupt"),
+    (log_of("2026-11-09"), b"unreadable", "forecast-log.bin.corrupt"),
+], ids=["no-log", "log", "log-and-old-backup"])
+def test_the_restore_step_never_overwrites_state(tmp_path, live, unreadable, target):
+    feed = tmp_path / ".feed-state"
+    feed.mkdir()
+    if live is not None:
+        (feed / "forecast-log.bin").write_bytes(live)
+    if unreadable is not None:
+        (feed / "forecast-log.bin.corrupt").write_bytes(unreadable)
+    copy = log_of("2026-11-01")
+    bring_back(tmp_path, copy)
+    assert (feed / target).read_bytes() == copy
+    if live is not None:
+        assert (feed / "forecast-log.bin").read_bytes() == live
+    aside = [p.read_bytes() for p in feed.glob("forecast-log.bin.corrupt.*")]
+    assert aside == ([] if unreadable is None else [unreadable])
+    state = forecast_track.open_state(feed, lambda *_: None,
+                                      {"GHEYMAT_STATE_KEY": base64.b64encode(KEY).decode()})
+    assert sorted(state["records"]) == ["2026-11-01"] + ([] if live is None else ["2026-11-09"])
