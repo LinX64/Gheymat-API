@@ -336,6 +336,12 @@ def test_two_sources_or_a_normal_reading_clear_the_timer(factor, live):
     assert held(state, 10.0, 900)
 
 
+def test_stored_level_does_not_referee_two_sources():
+    results = [source("hansha", {"usd": 10.0}, ["usd"]), source("bonbast", {}, ["usd"])]
+    state = {"usd": {"last": base_level("usd")}}
+    assert mod.price_conflicts(results, {}, INSTRUMENTS, state, 0)["usd"] == {"hansha", "bonbast"}
+
+
 def test_missing_code_then_wrong_then_corrected_lone_source(monkeypatch, tmp_path):
     lone(monkeypatch, tmp_path, 1.0, previous=CODES)
     assert "usd" not in lone(monkeypatch, tmp_path, None)

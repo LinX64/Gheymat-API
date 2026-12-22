@@ -490,7 +490,9 @@ def price_conflicts(results: list[dict], previous: dict, instruments: list[dict]
         if not levels or None in levels.values():
             continue
         entry = state.get(code, {})
-        last = _level(previous.get(code)) or entry.get("last")
+        last = _level(previous.get(code))
+        if last is None and len(levels) == 1:
+            last = entry.get("last")
         hold = entry.pop("hold", None)
         if len(levels) == 2 and not _wild(*levels.values()):
             continue
