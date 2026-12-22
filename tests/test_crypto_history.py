@@ -178,3 +178,26 @@ def test_tiny_prices_keep_six_significant_digits_and_replace_rounded_ones():
     old = [{"date": "2026-01-02", "price": 0.000012}]
     assert ch.sharpen(old, pts)[0]["price"] == 0.0000123457
     assert ch.sharpen([{"date": "2026-01-02", "price": 0.5}], pts)[0]["price"] == 0.5
+
+
+def test_deepening_is_spread_over_runs(monkeypatch):
+    monkeypatch.setattr(ch, "DEEP_PER_RUN", 1)
+    insts = BTC + [{"code": "sol", "kind": "crypto", "quote": "usd"}]
+    store, sess = {}, DeepSess(Resp(deep_payload([])))
+    ch.run(sess, insts, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0)
+    assert sess.deep_calls == 1 and "deep" not in store["v1/history/sol"]
+    ch.run(sess, insts, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0)
+    assert sess.deep_calls == 2 and store["v1/history/sol"]["deep"] is True
+
+
+def test_a_failing_deep_source_is_left_alone_after_two_tries():
+    insts = [{"code": c, "kind": "crypto", "quote": "usd"} for c in ("btc", "sol", "ada", "xrp")]
+    store, sess = {}, DeepSess(Resp({}, bad=True))
+    ch.run(sess, insts, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0)
+    assert sess.deep_calls == 2
+
+
+def test_a_long_history_fully_covered_by_daily_points_is_emptied():
+    store = {"v1/longhistory/btc": {"points": [{"date": "2025-12-28", "price": 1.0}]}}
+    run_deep(DeepSess(Resp(deep_payload([(D1 - 86400 * 120, 90), (D1, 100.5), (D2, 110)]))), store)
+    assert store["v1/longhistory/btc"]["points"] == []

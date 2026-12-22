@@ -696,6 +696,17 @@ def live_prices_for(rates: list[dict], daily: dict) -> dict:
     return prices
 
 
+def crypto_prices_for(rates: list[dict]) -> dict:
+    prices = {}
+    for r in rates:
+        if r.get("kind") != "crypto":
+            continue
+        price = r.get("sell") if r.get("quote") == "toman" else r.get("price")
+        if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
+            prices[r["code"]] = float(price)
+    return prices
+
+
 def save_daily(out: Path, daily: dict) -> None:
     write(out / "v1" / "daily.json", daily)
 
@@ -1171,7 +1182,7 @@ def _publish(args) -> int:
                             lambda logical: load_published(out, logical, SEALER),
                             signals_http=requests.Session(), archive_root=out,
                             refresh_news=not args.defer_news,
-                            live_prices=live_prices,
+                            live_prices={**crypto_prices_for(snapshot["rates"]), **live_prices},
                             crypto_codes=[i["code"] for i in instruments if i["kind"] == "crypto"])
         if os.environ.get("GHEYMAT_STATE_DIR"):
             try:

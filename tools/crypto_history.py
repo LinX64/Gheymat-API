@@ -48,6 +48,8 @@ OKX_PAGES = 10
 FRESH_DAYS = 1
 DEEP_DAYS = 1500
 SPLICE_TOLERANCE = 0.03
+DEEP_PER_RUN = 10
+DEEP_FAILURES = 2
 
 
 def _date(ts: float) -> str:
@@ -188,13 +190,15 @@ def is_fresh(existing, today: str) -> bool:
 
 def run(session, instruments, daily, load, write, today: str | None = None, pace: float = 0.5) -> int:
     today = today or datetime.now(timezone.utc).date().isoformat()
-    written = 0
+    written, deep_left, failures = 0, DEEP_PER_RUN, 0
     for inst in instruments:
         code, quote = inst["code"], inst["quote"]
         if inst.get("kind") != "crypto" or (code not in PAIRS and code not in OKX_IDS):
             continue
         old = load(f"v1/history/{code}")
-        if is_fresh(old, today) and "deep" in old:
+        deep = bool((old or {}).get("deep"))
+        may_deepen = not deep and code != "usdt" and deep_left > 0 and failures < DEEP_FAILURES
+        if is_fresh(old, today) and ("deep" in old or not may_deepen):
             continue
         weekly = []
         if code in PAIRS:
@@ -206,19 +210,23 @@ def run(session, instruments, daily, load, write, today: str | None = None, pace
         if not points:
             continue
         points = merge_points(sharpen((old or {}).get("points") or [], points), points)
-        deep = bool((old or {}).get("deep"))
-        if not deep and code != "usdt":
+        if may_deepen:
+            deep_left -= 1
             rows = fetch_deep(session, code, today, pace)
             deep = rows is not None
+            failures = 0 if deep else failures + 1
             older = to_points(rows or [], quote, daily, today)
             if agrees(points, older):
                 points = merge_points(points, older)
-        write(f"v1/history/{code}", {"code": code, "days": len(points), "points": points, "deep": deep})
+        doc = {"code": code, "days": len(points), "points": points}
+        if may_deepen or "deep" in (old or {}) or code == "usdt":
+            doc["deep"] = deep
+        write(f"v1/history/{code}", doc)
         long_old = load(f"v1/longhistory/{code}")
         coarse = weekly_points(weekly, quote, daily, points[0]["date"])
         coarse = merge_points((long_old or {}).get("points"), coarse)
         coarse = [p for p in coarse if p["date"] < points[0]["date"]]
-        if coarse:
+        if coarse or long_old:
             write(f"v1/longhistory/{code}", {"code": code, "days": len(coarse), "points": coarse, "source": "coarse-archive"})
         written += 1
     return written

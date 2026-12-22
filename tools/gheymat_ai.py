@@ -135,7 +135,8 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             continue
         if is_crypto:
             points = [{"date": p["date"], "price": p["price"]}
-                      for p in (load_doc(f"v1/history/{code}") or {}).get("points", [])]
+                      for p in (load_doc(f"v1/history/{code}") or {}).get("points", [])
+                      if "date" in p and "price" in p]
         else:
             points = points_from_series(daily["codes"][code])
         if not points:
