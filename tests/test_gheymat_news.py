@@ -723,7 +723,7 @@ def test_load_sources_matrix():
         {"name": "D", "url": "https://X.example/a/"},
     ]))
     assert parsed == [
-        {"name": "A", "url": "https://x.example/a", "lang": None, "category": "fx", "max_items": 5, "keywords_only": True},
+        {"name": "A", "url": "https://x.example/a", "lang": None, "category": "fx", "max_items": 5, "keywords_only": True, "state_media": False},
         {"name": "B", "url": "https://x.example/b", "lang": None, **defaults}]
     many = [{"name": f"N{i}", "url": f"https://x.example/{i}"} for i in range(81)]
     assert len(news.load_sources(secret(many))) == news.MAX_SOURCES == 80
