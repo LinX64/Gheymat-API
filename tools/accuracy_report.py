@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
+from live_close import _price
 
 OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
@@ -131,7 +132,7 @@ def _close(entry):
     except (TypeError, ValueError):
         return None
     price = sell if sell is not None else buy
-    return price if isinstance(price, (int, float)) and not isinstance(price, bool) else None
+    return price if _price(price) else None
 
 
 def quality(series: dict, today=None, gap_days=GAP_DAYS, jump=JUMP, run_limit=RUN_LIMIT) -> dict:

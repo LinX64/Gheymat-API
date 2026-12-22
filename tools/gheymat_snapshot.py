@@ -26,6 +26,7 @@ import headline_log
 import news_icons
 import news_summary
 import live_guard
+from live_close import _price
 import rate_checks
 import usd_ticker
 
@@ -887,7 +888,7 @@ def write_history_files(out: Path, daily: dict) -> int:
         for date in sorted(series):
             buy, sell = series[date]
             price = sell if sell is not None else buy
-            if price:
+            if _price(price):
                 points.append({"date": date, "price": float(price), "buy": buy, "sell": sell})
         if points:
             write(out / "v1" / "history" / code, {"code": code, "days": len(points), "points": points})
