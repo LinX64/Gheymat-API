@@ -113,7 +113,8 @@ def evaluate(daily_codes, today, clock, deadline):
         try:
             closes = fc.clean_series(forecast_report.points_from_daily(series)) if isinstance(series, dict) else []
             if closes:
-                rows_by_code[code] = replay(fc.Series(closes), start, today)
+                rows_by_code[code] = [row for row in replay(fc.Series(closes), start, today)
+                                      if row["date"] + timedelta(days=fc.HORIZON_DAYS) <= closes[-1][0]]
         except Exception:
             skipped += 1
     flat = [row for rows in rows_by_code.values() for row in rows if row["flat"] and row["date"] >= start]
