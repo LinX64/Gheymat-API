@@ -88,6 +88,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GHEYMAT_AI_SOURCES: ${{ secrets.GHEYMAT_AI_SOURCES }}
           GHEYMAT_AI_SOURCES_EXTRA: ${{ secrets.GHEYMAT_AI_SOURCES_EXTRA }}
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
+          FCM_HINT_DRY_RUN: ${{ vars.FCM_HINT_DRY_RUN || '1' }}
           LIVE_NOTIFY_SECRET: ${{ secrets.LIVE_NOTIFY_SECRET }}
           LIVE_NOTIFY_URL: ${{ vars.LIVE_NOTIFY_URL }}
           TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.TELEGRAM_BOT_TOKEN || '' }}

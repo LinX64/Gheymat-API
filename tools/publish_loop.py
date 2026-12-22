@@ -11,7 +11,9 @@ import time
 from pathlib import Path
 
 import cadence
+import fcm_hint
 
+HINT_MIN_SECONDS = 20
 TOOLS_DIR = Path(__file__).resolve().parent
 SNAPSHOT = "tools/gheymat_snapshot.py"
 VERIFY = "tools/verify_sealed.py"
@@ -76,6 +78,7 @@ APP_SECRETS = (
     "GHEYMAT_AI_SOURCES",
     "GHEYMAT_AI_SOURCES_EXTRA",
     "LIVE_NOTIFY_SECRET",
+    "FCM_SERVICE_ACCOUNT",
     "TELEGRAM_BOT_TOKEN",
     *STORE_SECRETS,
 )
@@ -293,11 +296,19 @@ class Loop:
         return self.bounded(min(timeout, cap))
 
     def mask(self, line):
-        for name in ("GH_TOKEN", "CLOUDFLARE_ACCOUNT_ID", *STORE_SECRETS):
-            value = self.environ.get(name)
+        values = [self.environ.get(name) for name in ("GH_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT", *STORE_SECRETS)]
+        values.append(self.fcm_private_key())
+        for value in values:
             if value:
                 line = line.replace(value, "***")
         return line
+
+    def fcm_private_key(self):
+        try:
+            key = json.loads(self.environ.get("FCM_SERVICE_ACCOUNT", "")).get("private_key")
+        except (ValueError, AttributeError):
+            return None
+        return key if isinstance(key, str) else None
 
     def say(self, line):
         self.env.emit(self.mask(line))
@@ -587,7 +598,7 @@ class Loop:
     def assemble_site(self):
         log = []
         self.env.rmtree("site")
-        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA")
+        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "FCM_SERVICE_ACCOUNT")
         scrub_verify = scrub_assemble + ("GHEYMAT_SIGNING_KEY",)
         steps = (
             ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*scrub_assemble)),
@@ -611,6 +622,7 @@ class Loop:
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
                 "LIVE_NOTIFY_SECRET",
+                "FCM_SERVICE_ACCOUNT",
                 "TELEGRAM_BOT_TOKEN",
             )
             code, output = self.env.run(
@@ -688,6 +700,13 @@ class Loop:
             self.want_fetch = True
         self.say_err(f"#{self.iteration} GitHub push failed ({self.failures} in a row)")
         return "failed"
+
+    def send_hint(self):
+        left = self.time_left()
+        if left is not None and left < HINT_MIN_SECONDS:
+            self.say("fcm-hint: skipped")
+            return
+        fcm_hint.run(self.environ, "dist", self.environ.get("GHEYMAT_STATE_DIR", ""), log=self.say, now=self.env.now())
 
     def refresh_news(self):
         left = self.time_left()
@@ -771,6 +790,8 @@ class Loop:
         else:
             app_published = gh_ok
         self.fast_ok = app_published
+        if app_published:
+            self.send_hint()
         if published:
             self.nothing = 0
         elif code != 0 or not gh_skip:

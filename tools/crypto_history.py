@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
+from statistics import median
 
 import requests
 import endpoints
@@ -45,6 +46,10 @@ OKX_IDS = {"bnb": "BNB-USDT"}
 DAY, WEEK = 1440, 10080
 OKX_PAGES = 10
 FRESH_DAYS = 1
+DEEP_DAYS = 1500
+SPLICE_TOLERANCE = 0.03
+DEEP_PER_RUN = 5
+DEEP_FAILURES = 2
 
 
 def _date(ts: float) -> str:
@@ -71,6 +76,18 @@ def parse_okx(payload) -> list[tuple[str, float]]:
     return [p for p in out if p[1] > 0]
 
 
+def parse_deep(payload) -> list[tuple[str, float]] | None:
+    try:
+        if payload["code"] == "400100" and "Unsupported trading pair" in str(payload.get("msg")):
+            return []
+        if payload["code"] != "200000":
+            return None
+        out = [(_date(int(r[0])), float(r[2])) for r in payload["data"]]
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError, OSError):
+        return None
+    return sorted(p for p in out if p[1] > 0)
+
+
 def usd_close(daily: dict, date: str):
     pair = daily.get("codes", {}).get("usd", {}).get(date)
     if not pair:
@@ -85,7 +102,7 @@ def to_points(rows, quote: str, daily: dict, today: str) -> list[dict]:
         if date >= today:
             continue
         if quote == "usd":
-            price = round(close, 2) if close >= 1 else round(close, 6)
+            price = round(close, 2) if close >= 1 else float(f"{close:.6g}")
         else:
             rate = usd_close(daily, date)
             if not rate:
@@ -105,6 +122,31 @@ def merge_points(existing, new) -> list[dict]:
     merged = {p["date"]: p for p in new}
     merged.update({p["date"]: p for p in existing or [] if isinstance(p, dict) and "date" in p})
     return [merged[d] for d in sorted(merged)]
+
+
+def sharpen(existing, new) -> list[dict]:
+    precise = {p["date"]: p["price"] for p in new}
+
+    def better(point):
+        price = precise.get(point["date"])
+        if price is not None and price < 1 and point["price"] == round(price, 6):
+            return {**point, "price": price}
+        return point
+
+    return [better(p) for p in existing]
+
+
+def agrees(points, deeper) -> bool:
+    known = {p["date"]: p["price"] for p in points}
+    gaps = [abs(p["price"] / known[p["date"]] - 1) for p in deeper if known.get(p["date"])]
+    return bool(gaps) and median(gaps) <= SPLICE_TOLERANCE
+
+
+def fetch_deep(session, code: str, today: str, pace: float):
+    time.sleep(pace)
+    end = int(datetime.fromisoformat(today).replace(tzinfo=timezone.utc).timestamp())
+    params = {"type": "1day", "symbol": f"{code.upper()}-USDT", "startAt": end - DEEP_DAYS * 86400, "endAt": end}
+    return parse_deep(_get(session, endpoints.CANDLES_DEEP, params))
 
 
 def _get(session, url, params):
@@ -150,13 +192,15 @@ def is_fresh(existing, today: str) -> bool:
 
 def run(session, instruments, daily, load, write, today: str | None = None, pace: float = 0.5) -> int:
     today = today or datetime.now(timezone.utc).date().isoformat()
-    written = 0
+    written, deep_left, failures = 0, DEEP_PER_RUN, 0
     for inst in instruments:
         code, quote = inst["code"], inst["quote"]
         if inst.get("kind") != "crypto" or (code not in PAIRS and code not in OKX_IDS):
             continue
         old = load(f"v1/history/{code}")
-        if is_fresh(old, today):
+        deep = bool((old or {}).get("deep"))
+        may_deepen = not deep and code != "usdt" and deep_left > 0 and failures < DEEP_FAILURES
+        if is_fresh(old, today) and ("deep" in old or not may_deepen):
             continue
         weekly = []
         if code in PAIRS:
@@ -167,12 +211,24 @@ def run(session, instruments, daily, load, write, today: str | None = None, pace
         points = to_points(days, quote, daily, today)
         if not points:
             continue
-        points = merge_points((old or {}).get("points"), points)
-        write(f"v1/history/{code}", {"code": code, "days": len(points), "points": points})
+        points = merge_points(sharpen((old or {}).get("points") or [], points), points)
+        if may_deepen:
+            deep_left -= 1
+            rows = fetch_deep(session, code, today, pace)
+            deep = rows is not None
+            failures = 0 if deep else failures + 1
+            older = to_points(rows or [], quote, daily, today)
+            if agrees(points, older):
+                points = merge_points(points, older)
+        doc = {"code": code, "days": len(points), "points": points}
+        if may_deepen or "deep" in (old or {}) or code == "usdt":
+            doc["deep"] = deep
+        write(f"v1/history/{code}", doc)
         long_old = load(f"v1/longhistory/{code}")
         coarse = weekly_points(weekly, quote, daily, points[0]["date"])
         coarse = merge_points((long_old or {}).get("points"), coarse)
-        if coarse:
+        coarse = [p for p in coarse if p["date"] < points[0]["date"]]
+        if coarse or long_old:
             write(f"v1/longhistory/{code}", {"code": code, "days": len(coarse), "points": coarse, "source": "coarse-archive"})
         written += 1
     return written

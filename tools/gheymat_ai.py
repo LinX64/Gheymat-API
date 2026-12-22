@@ -16,6 +16,8 @@ import signal_shadow
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 BUDGET_SECONDS = 120.0
+CRYPTO_BUDGET_SECONDS = 60.0
+CRYPTO_MIN_PRICE = 0.01
 BRIEF_NEWS_CARDS = 3
 CARD_PRIORITY = ("usd", "eur", "gram", "emami", "gbp", "aed", "try", "usdt", "btc")
 SHARP_MOVE = 0.03
@@ -113,7 +115,7 @@ def move_points(code: str, daily: dict, load_doc) -> list[dict]:
 
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
-            archive_root=None, log=print, live_prices=None, env=None) -> dict:
+            archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
     now = now or datetime.now(timezone.utc)
     started = clock()
     today = default_today(now)
@@ -121,14 +123,30 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
     published, rebuilt, resealed, withheld, changes = [], 0, 0, {}, {}
     accepted = gheymat_blend.expected_methods(signal_ctx)
     track_state = forecast_track.open_state(archive_root, log, env)
-    for code in sorted(daily.get("codes", {})):
-        if clock() - started > budget_seconds:
+    currencies = sorted(daily.get("codes", {}))
+    crypto = [c for c in sorted(crypto_codes) if c not in currencies]
+    crypto_started = None
+    for code in currencies + crypto:
+        is_crypto = code in crypto
+        if is_crypto and crypto_started is None:
+            crypto_started = clock()
+        limit = CRYPTO_BUDGET_SECONDS if is_crypto else budget_seconds
+        if clock() - (crypto_started if is_crypto else started) > limit:
             withheld[code] = "budget"
             continue
-        points = points_from_series(daily["codes"][code])
+        if is_crypto:
+            points = [{"date": p["date"], "price": p["price"]}
+                      for p in (load_doc(f"v1/history/{code}") or {}).get("points", [])
+                      if "date" in p and "price" in p]
+        else:
+            points = points_from_series(daily["codes"][code])
         if not points:
             continue
-        changes[code] = last_change(points)
+        if is_crypto and points[-1]["price"] < CRYPTO_MIN_PRICE:
+            withheld[code] = "below-display-precision"
+            continue
+        if not is_crypto:
+            changes[code] = last_change(points)
         logical = f"v1/ai/forecast/{code}"
         previous = load_doc(logical)
         last = points[-1]
@@ -141,23 +159,27 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             if confidence is not None and confidence != previous.get("confidence"):
                 reused = {**previous, "confidence": confidence}
             write_doc(logical, reused)
-            forecast_track.record_forecast(track_state, reused, log)
+            if not is_crypto:
+                forecast_track.record_forecast(track_state, reused, log)
             published.append(code)
             resealed += 1
             continue
-        doc, reason = fc.build_forecast(code, points, today, generated_at, history_close=last, signal_ctx=signal_ctx)
+        doc, reason = fc.build_forecast(code, points, today, generated_at, history_close=last,
+                                        signal_ctx=None if is_crypto else signal_ctx)
         if doc is None:
             withheld[code] = reason
             continue
-        doc["track"] = forecast_track.build_track(track_state, code, points, previous, log)
+        doc["track"] = [] if is_crypto else forecast_track.build_track(track_state, code, points, previous, log)
         confidence = forecast_confidence.safe_confidence(doc, (live_prices or {}).get(code), previous, log)
         doc["confidence"] = confidence if confidence is not None else {"level": "normal", "reasons": []}
         write_doc(logical, doc)
-        forecast_track.record_forecast(track_state, doc, log)
+        if not is_crypto:
+            forecast_track.record_forecast(track_state, doc, log)
         published.append(code)
         rebuilt += 1
     forecast_track.flush(track_state, log)
-    en, fa = brief_text(len(published))
+    featured = [c for c in published if c not in crypto]
+    en, fa = brief_text(len(featured))
     en_parts, fa_parts = [], []
     for code in MOVE_CODES:
         move = price_move(move_points(code, daily, load_doc))
@@ -167,7 +189,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
     if en_parts:
         en, fa = " ".join(en_parts + [en]), " ".join(fa_parts + [fa])
     previous_brief = load_doc("v1/ai/brief")
-    cards = [{"kind": "forecast", "code": c} for c in card_order(published, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
+    cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
     brief = {"generatedAt": generated_at, "en": en, "fa": fa, "cards": cards, "forecastCodes": published}
     if isinstance(previous_brief, dict) and all(previous_brief.get(k) == brief[k] for k in ("en", "fa", "cards", "forecastCodes")):
         brief = previous_brief
@@ -225,7 +247,8 @@ def shadow_signals(daily, signals_http, archive_root, now, log, env) -> None:
 
 
 def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=print, env=None, http=None,
-             signals_http=None, archive_root=None, refresh_news: bool = True, live_prices=None) -> dict | None:
+             signals_http=None, archive_root=None, refresh_news: bool = True, live_prices=None,
+             crypto_codes=()) -> dict | None:
     try:
         import gheymat_clearing
         gheymat_clearing.publish(write_doc, now, log)
@@ -242,7 +265,7 @@ def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=
     signal_ctx = signal_context(signals_http, archive_root, now, log) if SIGNALS_ENABLED and signals_http is not None else None
     try:
         summary = publish(daily, write_doc, load_doc, now, news_ids=news_ids, signal_ctx=signal_ctx,
-                          archive_root=state_dir, log=log, live_prices=live_prices, env=env)
+                          archive_root=state_dir, log=log, live_prices=live_prices, env=env, crypto_codes=crypto_codes)
     except Exception as e:
         log(f"ai: step failed, prices unaffected: {type(e).__name__}")
         return None

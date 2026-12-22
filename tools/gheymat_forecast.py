@@ -329,6 +329,10 @@ def apply_skill(likely, basis_price, mape, naive_mape):
     return likely if mape < naive_mape else basis_price
 
 
+def price_digits(value):
+    return round(value, 2) if value >= 1 else float(f"{value:.6g}")
+
+
 def build_forecast(code, points, today, generated_at, history_close=None, method=DEFAULT_METHOD, signal_ctx=None):
     closes = clean_series(points)
     if not closes:
@@ -395,9 +399,9 @@ def build_forecast(code, points, today, generated_at, history_close=None, method
         "basis": {"date": basis_date.isoformat(), "price": basis_price},
         "horizonDays": HORIZON_DAYS,
         "target": target.isoformat(),
-        "likely": round(likely, 2),
-        "low": round(low, 2),
-        "high": round(high, 2),
+        "likely": price_digits(likely),
+        "low": price_digits(low),
+        "high": price_digits(high),
         "band": BAND,
         "coverage": round(cov_out, 3),
         "backtestWeeks": weeks_out,
