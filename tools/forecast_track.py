@@ -82,6 +82,18 @@ def _read_encrypted(path: Path, key: bytes, log) -> tuple[list[dict], bool] | No
     return [], False
 
 
+def _with_backup(path: Path, key: bytes, records: list[dict]) -> list[dict] | None:
+    try:
+        older = _decrypt(key, path.with_name(path.name + ".corrupt").read_bytes())
+    except Exception:
+        return None
+    merged = {r["date"]: r for r in records}
+    for r in older:
+        newer = merged.get(r["date"], {})
+        merged[r["date"]] = {**newer, **r, "codes": {**newer.get("codes", {}), **r.get("codes", {})}}
+    return [merged[d] for d in sorted(merged)]
+
+
 def _read_plain(plain: Path) -> list[dict] | None:
     try:
         raw = plain.read_bytes()
@@ -120,7 +132,10 @@ def open_state(root, log=print, env=None) -> dict | None:
             if found is None:
                 return None
             records, drop_backup = found
-            changed = drop_backup or not headline_log.is_current(key, path.read_bytes())
+            merged = None if drop_backup else _with_backup(path, key, records)
+            if merged is not None:
+                records, drop_backup = merged, True
+            changed = drop_backup or bool(records) and not headline_log.is_current(key, path.read_bytes())
             _remove_plain(root, log)
         elif has_plain:
             imported = _read_plain(plain)

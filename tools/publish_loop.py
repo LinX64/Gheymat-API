@@ -402,6 +402,9 @@ class Loop:
         state_key = (self.environ.get("GHEYMAT_STATE_KEY") or "").strip()
         if state_key:
             self.say(f"::add-mask::{state_key}")
+            import headline_log
+            if not headline_log.state_keys({"GHEYMAT_STATE_KEY": state_key}):
+                self.say("::warning::GHEYMAT_STATE_KEY is invalid")
         else:
             self.say("::warning::GHEYMAT_STATE_KEY is not set")
         self.setup_cloudflare()

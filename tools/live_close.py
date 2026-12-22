@@ -53,11 +53,19 @@ def _load(path: Path, key: bytes, log) -> tuple[dict | None, bool]:
         raw = path.read_bytes()
     except OSError:
         return None, False
+    backup = path.with_name(path.name + ".corrupt")
     try:
-        return _decrypt(key, raw), False
+        data = _decrypt(key, raw)
     except Exception:
         pass
-    backup = path.with_name(path.name + ".corrupt")
+    else:
+        try:
+            older = _decrypt(key, backup.read_bytes())
+        except Exception:
+            return data, False
+        for day, codes in older.items():
+            data[day] = {**data.get(day, {}), **codes}
+        return data, True
     if backup.exists():
         try:
             return _decrypt(key, backup.read_bytes()), True

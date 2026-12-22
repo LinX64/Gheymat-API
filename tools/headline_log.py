@@ -121,8 +121,13 @@ def decrypt_row(key, line: str) -> dict:
     return obj
 
 
-def read_rows(state_dir, key: bytes) -> list[dict]:
+def aside_path(state_dir) -> Path:
     path = log_path(state_dir)
+    return path.with_name(path.name + ".unreadable")
+
+
+def read_rows(state_dir, key: bytes, path: Path | None = None) -> list[dict]:
+    path = path or log_path(state_dir)
     if not path.exists():
         return []
     try:
@@ -136,6 +141,14 @@ def append(state_dir, rows: list[dict], key: bytes, now: datetime | None = None)
     now = now or datetime.now(timezone.utc)
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     kept = read_rows(state_dir, key)
+    aside = aside_path(state_dir)
+    try:
+        older = read_rows(state_dir, key, aside)
+    except (LogError, OSError):
+        older = []
+    if older:
+        known = {r.get("id") for r in older}
+        kept = older + [r for r in kept if r.get("id") not in known]
     seen = {r.get("id") for r in kept}
     for row in rows:
         if row.get("id") in seen:
@@ -148,6 +161,8 @@ def append(state_dir, rows: list[dict], key: bytes, now: datetime | None = None)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text("".join(encrypt_row(key, r) + "\n" for r in kept), encoding="ascii")
     os.replace(tmp, path)
+    if older:
+        aside.unlink(missing_ok=True)
     return kept
 
 
@@ -170,8 +185,7 @@ def collect(rows: list[dict], env=None, now: datetime | None = None, log=print) 
         try:
             kept = append(state_dir, rows, keys, now)
         except LogError:
-            path = log_path(state_dir)
-            os.replace(path, path.with_name(path.name + ".unreadable"))
+            os.replace(log_path(state_dir), aside_path(state_dir))
             kept = append(state_dir, rows, keys, now)
         log(f"Headline log: {len(kept)} rows since {str(kept[0]['first_seen'])[:10]}")
     except Exception as e:

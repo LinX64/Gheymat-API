@@ -92,6 +92,49 @@ def test_live_close_migrates_even_when_prices_are_unchanged(tmp_path):
     assert not lc.record(tmp_path, "2026-11-08", {"usd": 100.0}, lc.derive_key(env(tmp_path, new=NEW)))
 
 
+def track_run(tmp_path, seen, day=None):
+    state = ft.open_state(tmp_path, lambda _: None, seen)
+    if day:
+        state["records"][day] = {"date": day, "codes": {}}
+        state["changed"] = True
+    ft.flush(state, lambda _: None)
+
+
+@pytest.mark.parametrize("gap_day", ["2026-10-09", None])
+def test_forecast_track_recovers_after_a_run_without_the_key(tmp_path, gap_day):
+    for day in ("2026-10-01", "2026-10-02"):
+        track_run(tmp_path, env(tmp_path, new=NEW), day)
+    track_run(tmp_path, env(tmp_path), gap_day)
+    track_run(tmp_path, env(tmp_path, new=NEW))
+    kept = ft._decrypt(hl.state_keys(new_only(tmp_path), ft.INFO), (tmp_path / ft.FILE_NAME).read_bytes())
+    assert [r["date"] for r in kept] == sorted(filter(None, ["2026-10-01", "2026-10-02", gap_day]))
+    assert not (tmp_path / (ft.FILE_NAME + ".corrupt")).exists()
+
+
+def test_live_close_recovers_after_a_run_without_the_key(tmp_path):
+    for day in ("2026-11-06", "2026-11-07"):
+        lc.record(tmp_path, day, {"usd": 1.0}, lc.derive_key(env(tmp_path, new=NEW)), lambda _: None)
+    lc.record(tmp_path, "2026-11-08", {"usd": 2.0}, lc.derive_key(env(tmp_path)), lambda _: None)
+    lc.record(tmp_path, "2026-11-09", {"usd": 3.0}, lc.derive_key(env(tmp_path, new=NEW)), lambda _: None)
+    assert sorted(lc.read(tmp_path, lc.derive_key(new_only(tmp_path)))) == [f"2026-11-0{d}" for d in (6, 7, 8, 9)]
+    assert not (tmp_path / (lc.FILE_NAME + ".corrupt")).exists()
+
+
+def test_headline_log_recovers_after_a_run_without_the_key(tmp_path):
+    for i, seen in enumerate((env(tmp_path, new=NEW), env(tmp_path), env(tmp_path, new=NEW))):
+        hl.collect([{"id": f"{i:016x}", "title": "t"}], seen, NOW, lambda _: None)
+    kept = hl.read_rows(tmp_path, hl.state_keys(new_only(tmp_path)))
+    assert [r["id"] for r in kept] == [f"{i:016x}" for i in range(3)]
+    assert not list(tmp_path.glob("*.unreadable"))
+
+
+def test_lead_samples_recover_after_a_run_without_the_key(tmp_path):
+    sample = lambda t: [{"series": "s", "t": t, "got": t, "value": 1.0}]
+    for t, seen in enumerate((env(tmp_path, new=NEW), env(tmp_path), env(tmp_path, new=NEW))):
+        ls.append(tmp_path, ls.DAY_FILE, sample(t), ls.derive_key(seen))
+    assert [r["t"] for r in ls.read(tmp_path, ls.DAY_FILE, ls.derive_key(new_only(tmp_path)))] == [0, 2]
+
+
 def test_lead_samples_migrate_every_sample(tmp_path):
     samples = [{"series": "s", "t": t, "got": t, "value": 1.0} for t in (1, 2, 3)]
     ls.append(tmp_path, ls.DAY_FILE, samples[:2], ls.derive_key(env(tmp_path)))
