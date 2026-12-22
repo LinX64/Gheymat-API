@@ -50,6 +50,8 @@ DEEP_DAYS = 1500
 SPLICE_TOLERANCE = 0.03
 DEEP_PER_RUN = 5
 DEEP_FAILURES = 2
+FALLBACK_PER_RUN = 3
+LIVE_TOLERANCE = 0.15
 
 
 def _date(ts: float) -> str:
@@ -142,6 +144,15 @@ def agrees(points, deeper) -> bool:
     return bool(gaps) and median(gaps) <= SPLICE_TOLERANCE
 
 
+def verified(old_points, points, days, live, today: str) -> bool:
+    known = {p["date"] for p in old_points}
+    if any(p["date"] in known for p in points):
+        return agrees(old_points, points)
+    if not live or not is_fresh({"points": points}, today):
+        return False
+    return abs(dict(days)[points[-1]["date"]] / live - 1) <= LIVE_TOLERANCE
+
+
 def fetch_deep(session, code: str, today: str, pace: float):
     time.sleep(pace)
     end = int(datetime.fromisoformat(today).replace(tzinfo=timezone.utc).timestamp())
@@ -190,9 +201,11 @@ def is_fresh(existing, today: str) -> bool:
     return last >= (datetime.fromisoformat(today).date() - timedelta(days=FRESH_DAYS)).isoformat()
 
 
-def run(session, instruments, daily, load, write, today: str | None = None, pace: float = 0.5) -> int:
+def run(session, instruments, daily, load, write, today: str | None = None, pace: float = 0.5,
+        live: dict | None = None) -> int:
     today = today or datetime.now(timezone.utc).date().isoformat()
     written, deep_left, failures = 0, DEEP_PER_RUN, 0
+    fallback_left = FALLBACK_PER_RUN
     for inst in instruments:
         code, quote = inst["code"], inst["quote"]
         if inst.get("kind") != "crypto" or (code not in PAIRS and code not in OKX_IDS):
@@ -208,6 +221,12 @@ def run(session, instruments, daily, load, write, today: str | None = None, pace
             weekly = fetch_kraken(session, PAIRS[code], WEEK, pace)
         else:
             days = fetch_okx(session, OKX_IDS[code], pace)
+        if not days and code in PAIRS and code != "usdt" and fallback_left > 0:
+            fallback_left -= 1
+            days = fetch_okx(session, f"{code.upper()}-USDT", pace)
+            candidate = to_points(days, quote, daily, today)
+            if not verified((old or {}).get("points") or [], candidate, days, (live or {}).get(code), today):
+                continue
         points = to_points(days, quote, daily, today)
         if not points:
             continue

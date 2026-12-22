@@ -1178,7 +1178,8 @@ def _publish(args) -> int:
                                         {i["code"]: i["unit"] for i in instruments})
         crypto_files = 0 if quiet else crypto_history.run(
             requests.Session(), instruments, daily,
-            lambda logical: load_published(out, logical, SEALER), lambda logical, obj: write(out / logical, obj))
+            lambda logical: load_published(out, logical, SEALER), lambda logical, obj: write(out / logical, obj),
+            live=usd_prices)
         have = known_dates(daily)
         print(f"history: {crypto_files} crypto files; fetched {fetched} archive days, {files} history files, {long_files} long-history files, "
               f"coverage {min(have) if have else '-'} .. {max(have) if have else '-'} ({len(have)} days)")
