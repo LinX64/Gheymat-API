@@ -22,6 +22,8 @@ import crypto_markets
 import endpoints
 import gheymat_ai
 import gheymat_news
+import news_icons
+import news_summary
 import live_guard
 import rate_checks
 import usd_ticker
@@ -1026,6 +1028,18 @@ def _dist_root(path: Path) -> Path:
     return path.parent
 
 
+def summarise_news(out: Path, result) -> None:
+    if not result or result.get("skipped"):
+        return
+    try:
+        doc = load_published(out, gheymat_news.LOGICAL, SEALER) or {}
+        by_id = {i["id"]: i for i in doc.get("items", [])}
+        news_summary.update(os.environ.get("GHEYMAT_STATE_DIR"), [by_id[i] for i in result["top"] if i in by_id],
+                            datetime.now(timezone.utc), os.environ)
+    except Exception as e:
+        print(f"news: summary skipped ({type(e).__name__})")
+
+
 def news_only(out: Path) -> int:
     global SEALER, PLAIN_ALSO, _DIST_ROOT
     _DIST_ROOT = out
@@ -1036,8 +1050,10 @@ def news_only(out: Path) -> int:
         return 4
     before = gheymat_news.last_check(load_published(out, gheymat_news.LOGICAL, SEALER))
     try:
-        gheymat_news.publish(lambda logical, obj: write(out / logical, obj),
-                             lambda logical: load_published(out, logical, SEALER), archive_root=out)
+        result = gheymat_news.publish(lambda logical, obj: write(out / logical, obj),
+                                      lambda logical: load_published(out, logical, SEALER), archive_root=out,
+                                      icon_fetch=news_icons.fetch_icon)
+        summarise_news(out, result)
         after = gheymat_news.last_check(load_published(out, gheymat_news.LOGICAL, SEALER))
     except Exception as e:
         print(f"news: refresh failed ({type(e).__name__})", file=sys.stderr)
