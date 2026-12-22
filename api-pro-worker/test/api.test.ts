@@ -185,21 +185,27 @@ describe("daily limits", () => {
   });
 });
 
-describe("quota is spent only on served data", () => {
-  it("does not debit when the feed is down, the code is unknown or the document is invalid", async () => {
+describe("what counts against the quota", () => {
+  it("does not debit when the feed is down or missing", async () => {
     const env = makeEnv();
     const { key } = await provision(env, "starter");
     stubFetch([feedFetch({ "v1/latest": { status: 500 } })]);
     for (let i = 0; i < 5; i++) expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(503);
+    stubFetch([feedFetch({})]);
+    for (let i = 0; i < 5; i++) expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(404);
     stubFetch([feed()]);
-    const missing = await handle(api("/v1/rates/zzz", key), env, makeDeps());
-    expect(missing.status).toBe(404);
-    expect(missing.headers.get("x-ratelimit-limit")).toBe("3");
-    for (let i = 1; i <= 3; i++) {
-      const res = await handle(api("/v1/rates", key), env, makeDeps());
-      expect([res.status, res.headers.get("x-ratelimit-remaining")]).toEqual([200, String(3 - i)]);
+    const res = await handle(api("/v1/rates", key), env, makeDeps());
+    expect(res.headers.get("x-ratelimit-remaining")).toBe("2");
+  });
+  it("debits unknown and missing code lookups", async () => {
+    const { env, deps, key } = await setup("starter");
+    for (const [path, remaining] of [["/v1/rates/zzz", "2"], ["/v1/forecast/btc", "1"], ["/v1/history/zzz", "0"]]) {
+      const res = await handle(api(path, key), env, deps);
+      expect([res.status, await res.json()]).toEqual([404, { error: "unknown_code" }]);
+      expect(res.headers.get("x-ratelimit-remaining")).toBe(remaining);
     }
-    expect((await handle(api("/v1/rates", key), env, makeDeps())).status).toBe(429);
+    const res = await handle(api("/v1/rates/zzz", key), env, deps);
+    expect([res.status, await res.json()]).toEqual([429, { error: "daily_limit" }]);
   });
 });
 
