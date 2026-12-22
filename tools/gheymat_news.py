@@ -612,6 +612,12 @@ def render(item: dict) -> dict:
             **({"stateMedia": True} if item.get("stateMedia") is True else {})}
 
 
+def with_icons(doc: dict, cache: dict) -> dict:
+    rows, icons = news_icons.attach(doc["items"], cache, ICON_ROOM)
+    rest = {k: v for k, v in doc.items() if k != "icons"}
+    return {**rest, "items": rows, **({"icons": icons} if icons else {})}
+
+
 def reseal(write_doc, previous, now: datetime) -> dict | None:
     if not isinstance(previous, dict) or not isinstance(previous.get("items"), list):
         return None
@@ -831,7 +837,7 @@ def start_models(make_http, key: str, pool: list[dict], capture: list | None = N
 
 def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, log=print, archive_root=None,
-            refresh: bool = True, icon_fetch=None) -> dict | None:
+            refresh: bool = True) -> dict | None:
     now = now or datetime.now(timezone.utc)
     env = env if env is not None else os.environ
     previous = load_doc(LOGICAL)
@@ -945,12 +951,8 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
     published_ids = {i["id"] for i in items}
     stats["dropped"] += sum(1 for i in kept if i.get("shadowEffect") != "unknown" and i["id"] not in published_ids)
     rendered = [render(i) for i in items]
-    state_dir = env.get("GHEYMAT_STATE_DIR")
-    cache = (news_icons.refresh(state_dir, [i["url"] for i in ranked], now, icon_fetch) if icon_fetch
-             else news_icons.load(state_dir))
-    rendered, icons = news_icons.attach(rendered, cache, ICON_ROOM)
-    write_doc(LOGICAL, {"generatedAt": iso(generated), "checkedAt": iso(now), "items": rendered,
-                        **({"icons": icons} if icons else {})})
+    write_doc(LOGICAL, with_icons({"generatedAt": iso(generated), "checkedAt": iso(now), "items": rendered},
+                                  news_icons.load(env.get("GHEYMAT_STATE_DIR"))))
     log(f"news: fetched {reached}/{len(sources)} ok, items {len(fresh)}, summarised {stats['new']}, published {len(items)}")
     log(f"news: dropped {stats['dropped']}")
     archive_news(archive_root if archive_root is not None else env.get("GHEYMAT_ARCHIVE_ROOT"), now, items, log,

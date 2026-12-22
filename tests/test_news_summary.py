@@ -1,6 +1,7 @@
 import json
 import pathlib
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -161,15 +162,32 @@ def test_an_adviser_in_the_news_is_not_advice(tmp_path):
     assert update(tmp_path, http=Http(Resp(reply)))[2] is not None
 
 
-def test_the_news_refresh_summarises_the_top_stories(monkeypatch, tmp_path):
+def test_the_news_refresh_summarises_the_top_stories_only_with_time_left(monkeypatch, tmp_path):
     import gheymat_snapshot as snap
     seen = []
-    monkeypatch.setattr(snap, "load_published", lambda out, logical, sealer: {"items": STORIES})
-    monkeypatch.setattr(snap.news_summary, "update", lambda state, stories, *a, **k: seen.append((state, stories)))
+    monkeypatch.setattr(snap, "load_published", lambda out, logical, sealer: {})
+    monkeypatch.setattr(snap.news_summary, "update", lambda state, stories, *a: seen.append(stories))
+    monkeypatch.setattr(snap.news_icons, "refresh", lambda *a: pytest.fail("no time"))
     monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path))
     top = [STORIES[2]["id"], "missing", STORIES[0]["id"]]
-    snap.summarise_news(tmp_path, {"skipped": True, "top": top})
-    snap.summarise_news(tmp_path, None)
+    soon = time.monotonic() + 5
+    snap.enrich_news(tmp_path, {"skipped": False, "top": top}, soon)
+    snap.enrich_news(tmp_path, {"skipped": True, "top": top}, soon + 100)
+    snap.enrich_news(tmp_path, None, soon + 100)
     assert seen == []
-    snap.summarise_news(tmp_path, {"skipped": False, "top": top})
-    assert seen == [(str(tmp_path), [STORIES[2], STORIES[0]])]
+    monkeypatch.setattr(snap, "load_published", lambda out, logical, sealer: {"items": STORIES})
+    monkeypatch.setattr(snap.news_icons, "refresh", lambda *a: {})
+    monkeypatch.setattr(snap, "write", lambda path, obj: None)
+    snap.enrich_news(tmp_path, {"skipped": False, "top": top}, time.monotonic() + 100)
+    assert seen == [[STORIES[2], STORIES[0]]]
+
+
+@pytest.mark.parametrize("en,fa,code,kept", [
+    ("Ministry talks", "وزارت اطلاعات بیانیه داد", "gram", False),
+    ("Golden jubilee talks", "جشن برگزار شد", "gram", False),
+    ("Talks on the market", "بازار طلای داخلی آرام است", "gram", True),
+    ("The dollar is steady", "بازار آرام است", "usd", True),
+])
+def test_code_needs_the_whole_word(tmp_path, en, fa, code, kept):
+    _, _, got = update(tmp_path, http=Http(Resp(answer(points=[point(en=en, fa=fa, code=code)]))))
+    assert ("code" in got["points"][0]) is kept

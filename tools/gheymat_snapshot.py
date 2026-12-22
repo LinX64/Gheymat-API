@@ -990,6 +990,8 @@ def append_intraday(out: Path, snapshot: dict, observed: dict[str, str] | None =
 
 
 SEALER = None
+NEWS_ICON_SECONDS = 30
+NEWS_SUMMARY_SECONDS = 35
 PLAIN_ALSO = True
 
 
@@ -1028,16 +1030,29 @@ def _dist_root(path: Path) -> Path:
     return path.parent
 
 
-def summarise_news(out: Path, result) -> None:
+def enrich_news(out: Path, result, deadline: float) -> None:
     if not result or result.get("skipped"):
         return
-    try:
+    state_dir = os.environ.get("GHEYMAT_STATE_DIR")
+
+    def read_top():
         doc = load_published(out, gheymat_news.LOGICAL, SEALER) or {}
         by_id = {i["id"]: i for i in doc.get("items", [])}
-        news_summary.update(os.environ.get("GHEYMAT_STATE_DIR"), [by_id[i] for i in result["top"] if i in by_id],
-                            datetime.now(timezone.utc), os.environ)
-    except Exception as e:
-        print(f"news: summary skipped ({type(e).__name__})")
+        return doc, [by_id[i] for i in result["top"] if i in by_id]
+
+    if deadline - time.monotonic() > NEWS_ICON_SECONDS:
+        try:
+            doc, top = read_top()
+            cache = news_icons.refresh(state_dir, [i["url"] for i in top], datetime.now(timezone.utc))
+            if doc.get("items"):
+                write(out / gheymat_news.LOGICAL, gheymat_news.with_icons(doc, cache))
+        except Exception as e:
+            print(f"news: icons skipped ({type(e).__name__})")
+    if deadline - time.monotonic() > NEWS_SUMMARY_SECONDS:
+        try:
+            news_summary.update(state_dir, read_top()[1], datetime.now(timezone.utc), os.environ)
+        except Exception as e:
+            print(f"news: summary skipped ({type(e).__name__})")
 
 
 def news_only(out: Path) -> int:
@@ -1048,12 +1063,12 @@ def news_only(out: Path) -> int:
     if SEALER is None:
         print("news: no sealing keys; nothing to refresh", file=sys.stderr)
         return 4
+    deadline = time.monotonic() + float(os.environ.get("GHEYMAT_NEWS_SECONDS") or 150)
     before = gheymat_news.last_check(load_published(out, gheymat_news.LOGICAL, SEALER))
     try:
         result = gheymat_news.publish(lambda logical, obj: write(out / logical, obj),
-                                      lambda logical: load_published(out, logical, SEALER), archive_root=out,
-                                      icon_fetch=news_icons.fetch_icon)
-        summarise_news(out, result)
+                                      lambda logical: load_published(out, logical, SEALER), archive_root=out)
+        enrich_news(out, result, deadline)
         after = gheymat_news.last_check(load_published(out, gheymat_news.LOGICAL, SEALER))
     except Exception as e:
         print(f"news: refresh failed ({type(e).__name__})", file=sys.stderr)

@@ -51,8 +51,9 @@ ADVICE = re.compile(
     r"(?:time|chance) to (?:buy|sell|invest))\b|^(?:buy|sell|invest|hold)(?![-\w])|"
     r"توصیه|بخرید|بفروشید|نخرید|نفروشید|پیش ?بینی|احتمال|بهتر است|(?:وقت|زمان|فرصت) (?:خرید|فروش)|"
     r"باید (?:خرید|فروخت)|خواهد (?:رفت|ریخت|شکست|افزایش|کاهش|رسید)", re.I)
-MENTIONS = {"usd": re.compile(r"\bdollar|دلار", re.I), "gram": re.compile(r"\bgold|طلا", re.I),
-            "eur": re.compile(r"\beuro(?:s)?\b|یورو", re.I)}
+MENTIONS = {code: re.compile("|".join(
+    rf"(?<![^\W\d_]){term}{news.SUFFIX}(?![^\W\d_])" for term in terms), re.I)
+    for code, terms in {"usd": ("dollar", "دلار"), "gram": ("gold", "طلا"), "eur": ("euro", "یورو")}.items()}
 
 
 def read_state(state_dir) -> dict:
@@ -113,7 +114,7 @@ def build_point(raw, stories: list[dict]) -> dict | None:
     point = {"en": en, "fa": fa, "sources": len({s["source"] for s in cited}),
              "stateMedia": any(s.get("stateMedia") is True for s in cited)}
     code = raw.get("code")
-    if code in MENTIONS and MENTIONS[code].search(f"{en} {fa}"):
+    if code in MENTIONS and MENTIONS[code].search(f"{en} {fa}".translate(news.PERSIAN_FIX)):
         point["code"] = code
     icon = news_icons.key_of(lead.get("url"))
     if icon:

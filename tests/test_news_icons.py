@@ -3,6 +3,7 @@ import json
 import pathlib
 import struct
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -160,14 +161,27 @@ def test_icons_never_cost_the_archive_a_day(tmp_path, monkeypatch):
     assert len(doc["days"]) == 5 and "icons" not in doc
 
 
-def test_a_news_refresh_fetches_icons_and_the_brief_points_reuse_them(tmp_path, monkeypatch):
+def test_a_news_refresh_fetches_icons_after_the_doc_is_written_and_the_brief_reuses_them(tmp_path, monkeypatch):
     from test_gheymat_news import ENV, FEED, FakeHttp, entry, rss
     import gheymat_ai as ai
+    import gheymat_snapshot as snap
     env = {**ENV, "GHEYMAT_STATE_DIR": str(tmp_path)}
     store = Store()
-    news.publish(store.write, store.load, datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc), env=env,
-                 http=FakeHttp({FEED: rss([entry("Oil prices rise sharply", "1")])}), clock=lambda: 0.0,
-                 log=lambda *_: None, icon_fetch=lambda host: png())
+    result = news.publish(store.write, store.load, NOW, env=env,
+                          http=FakeHttp({FEED: rss([entry("Oil prices rise sharply", "1")])}), clock=lambda: 0.0,
+                          log=lambda *_: None)
+
+    def fake_fetch(host):
+        assert news.LOGICAL in store.docs
+        return png()
+
+    real = icons.refresh
+    monkeypatch.setattr(snap.news_icons, "refresh", lambda state, urls, now: real(state, urls, now, fake_fetch))
+    monkeypatch.setattr(snap.news_summary, "update", lambda *a: None)
+    monkeypatch.setattr(snap, "load_published", lambda out, logical, sealer: store.load(logical))
+    monkeypatch.setattr(snap, "write", lambda path, obj: store.write(news.LOGICAL, obj))
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path))
+    snap.enrich_news(tmp_path, result, time.monotonic() + 100)
     doc = store.docs[news.LOGICAL]
     key = doc["items"][0]["icon"]
     assert doc["icons"] == {key: base64.b64encode(png()).decode()}
