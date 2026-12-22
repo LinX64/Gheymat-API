@@ -37,7 +37,7 @@ class Http:
         if method == "POST":
             self.sent.append((path, kwargs["json"]))
             return Reply({"id": "c1"})
-        if path == "me/stories":
+        if path == f"{post.ACCOUNT}/stories":
             return Reply({"data": [{"timestamp": t} for t in self.stories]})
         return Reply({"status_code": self.states.pop(0)})
 
@@ -51,8 +51,8 @@ def test_posts_the_current_picture_in_both_slots(now, hour):
     http = Http()
     assert go(http, now) == "posted"
     assert http.image_url.endswith(f"/social/rates-{hour}.jpg")
-    assert http.sent == [("me/media", {"media_type": "STORIES", "image_url": http.image_url}),
-                         ("me/media_publish", {"creation_id": "c1"})]
+    assert http.sent == [(f"{post.ACCOUNT}/media", {"media_type": "STORIES", "image_url": http.image_url}),
+                         (f"{post.ACCOUNT}/media_publish", {"creation_id": "c1"})]
 
 
 def test_one_story_per_slot():
@@ -82,24 +82,24 @@ def test_unready_picture_is_never_published(states):
     http = Http(states=states)
     with pytest.raises(post.StoryError):
         go(http)
-    assert [path for path, _ in http.sent] == ["me/media"] * 2
+    assert [path for path, _ in http.sent] == [f"{post.ACCOUNT}/media"] * 2
 
 
 def test_errors_never_show_the_token():
     with pytest.raises(post.StoryError) as e:
-        go(Http(fail="me/stories"))
+        go(Http(fail=f"{post.ACCOUNT}/stories"))
     assert "secret-token" not in str(e.value) and "190" in str(e.value)
 
 
-@pytest.mark.parametrize("path", ["me/stories", "me/media", "c1"])
+@pytest.mark.parametrize("path", [f"{post.ACCOUNT}/stories", f"{post.ACCOUNT}/media", "c1"])
 def test_one_failure_before_publishing_is_retried(path):
     http = Http(fail=path, fails=1)
     assert go(http) == "posted"
-    assert [p for p, _ in http.sent].count("me/media_publish") == 1
+    assert [p for p, _ in http.sent].count(f"{post.ACCOUNT}/media_publish") == 1
 
 
 def test_publishing_is_never_repeated():
-    http = Http(fail="me/media_publish")
+    http = Http(fail=f"{post.ACCOUNT}/media_publish")
     with pytest.raises(post.StoryError):
         go(http)
     assert http.failed == 1

@@ -154,7 +154,7 @@ jobs:
           python tools/price_story_post.py && exit 0
           title="Instagram price story failing"
           open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq length)
-          [ "$open" != 0 ] || gh issue create --title "$title" --body "The price story could not be posted. The Instagram token expires 60 days after it is made; if it expired, make a new one and update the INSTAGRAM_TOKEN secret. Close this issue when it works again."
+          [ "$open" != 0 ] || gh issue create --title "$title" --body "The price story could not be posted. If the Instagram token was revoked, make a new one and update the INSTAGRAM_TOKEN secret. Close this issue when it works again."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

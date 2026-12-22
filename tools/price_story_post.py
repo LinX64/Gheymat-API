@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-GRAPH = "https://graph.instagram.com/v27.0"
+GRAPH = "https://graph.facebook.com/v27.0"
+ACCOUNT = "17841465471631528"
 SITE = "https://gheymat-feed.pages.dev"
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 SLOTS = ((12, 0), (20, 30))
@@ -45,7 +46,7 @@ def posted_since(stories, start):
 
 
 def ready_container(token, image, http, sleep):
-    container = call(http, "POST", "me/media", token, json={"media_type": "STORIES", "image_url": image})["id"]
+    container = call(http, "POST", f"{ACCOUNT}/media", token, json={"media_type": "STORIES", "image_url": image})["id"]
     for _ in range(POLLS):
         status = call(http, "GET", container, token, params={"fields": "status_code"}).get("status_code")
         if status == "FINISHED":
@@ -72,11 +73,11 @@ def run(token, now, http, sleep=time.sleep):
     found = http.head(image, timeout=20)
     if found.status_code != 200 or not found.headers.get("Content-Type", "").startswith("image/jpeg"):
         return "no fresh price picture"
-    stories = retried(lambda: call(http, "GET", "me/stories", token, params={"fields": "timestamp"}), sleep)
+    stories = retried(lambda: call(http, "GET", f"{ACCOUNT}/stories", token, params={"fields": "timestamp"}), sleep)
     if posted_since(stories.get("data", []), start):
         return "already posted"
     container = retried(lambda: ready_container(token, image, http, sleep), sleep)
-    call(http, "POST", "me/media_publish", token, json={"creation_id": container})
+    call(http, "POST", f"{ACCOUNT}/media_publish", token, json={"creation_id": container})
     return "posted"
 
 
