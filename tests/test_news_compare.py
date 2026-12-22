@@ -3,6 +3,7 @@ import io
 import json
 import pathlib
 import sys
+import threading
 import zipfile
 from datetime import datetime, timezone
 
@@ -122,6 +123,39 @@ def test_auth_credit_and_request_errors_stop_the_run(setup, response):
     code, lines = run(setup, Http(response, default=response))
     assert code == 1 and not setup[3].exists()
     assert f"status={response.status_code}" in lines[-1]
+
+
+def test_a_fatal_status_midway_keeps_the_paid_answers(setup):
+    code, lines = run(setup, Http(reply(), Resp(402)), "--workers", "1")
+    assert code == 1 and "status=402" in lines[-1]
+    files = opened(setup)
+    assert [r["id"] for r in files["predictions-claude-sonnet-5-6.jsonl"]] == [row(1)["id"]]
+    assert len(files["labels.jsonl"]) == 2
+
+
+def test_an_answer_in_flight_during_a_fatal_status_is_kept(setup):
+    started, failing = threading.Event(), threading.Event()
+
+    class Overlap(Http):
+        def post(self, url, **kwargs):
+            if "Secretheadline 1" in json.dumps(kwargs["json"]):
+                started.set()
+                failing.wait(5)
+                return reply()
+            started.wait(5)
+            failing.set()
+            return Resp(402)
+
+    code, _ = run(setup, Overlap(), "--workers", "2")
+    assert code == 1
+    assert [r["id"] for r in opened(setup)["predictions-claude-sonnet-5-6.jsonl"]] == [row(1)["id"]]
+
+
+def test_a_fatal_status_on_the_first_row_starts_no_other(setup):
+    http = Http(Resp(402))
+    code, lines = run(setup, http, "--workers", "1")
+    assert code == 1 and len(http.bodies) == 1 and not setup[3].exists()
+    assert "skipped=1" in lines[-2] and "status=402" in lines[-1]
 
 
 def test_rate_limit_is_retried(setup):

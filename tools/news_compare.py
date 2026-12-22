@@ -54,6 +54,7 @@ class Api:
     def __init__(self, http, cutoff: float, sleep):
         self.http, self.cutoff, self.sleep = http, cutoff, sleep
         self.stop_reasons = Counter()
+        self.fatal = None
 
     def post(self, url, **kwargs):
         for attempt in itertools.count(1):
@@ -67,6 +68,7 @@ class Api:
                 continue
             status = resp.status_code
             if status in FATAL_STATUSES or (status == 429 and _spend_limit(resp)):
+                self.fatal = status
                 raise Fatal(status)
             if status != 429 and status < 500:
                 break
@@ -107,6 +109,9 @@ def predict(api: Api, key: str, rows: list[dict], model: str, workers: int):
             prediction, used_in, used_out = ask(api, key, row, model)
         except (gheymat_news.ApiError, gheymat_news.ApiStop):
             return "errors", None, 0, 0
+        except Fatal:
+            stop.set()
+            return "errors", None, 0, 0
         except BaseException:
             stop.set()
             raise
@@ -144,11 +149,7 @@ def run(args, env, http, log, sleep) -> int:
         log("news compare: no rows")
         return 2
     api = Api(http, time.monotonic() + BUDGET_SECONDS, sleep)
-    try:
-        results = predict(api, key, rows, args.model, args.workers)
-    except Fatal as e:
-        log(f"news compare: stopped status={e}")
-        return 1
+    results = predict(api, key, rows, args.model, args.workers)
     counts = Counter(r[0] for r in results)
     predictions = [r[1] for r in results if r[1]]
     if predictions:
@@ -158,6 +159,9 @@ def run(args, env, http, log, sleep) -> int:
     log(f"news compare: model={args.model} rows={len(rows)} answered={counts['answered']} "
         f"unusable={counts['unusable']} errors={counts['errors']} skipped={counts['skipped']} "
         f"tokens_in={sum(r[2] for r in results)} tokens_out={sum(r[3] for r in results)}{stops}")
+    if api.fatal is not None:
+        log(f"news compare: stopped status={api.fatal}")
+        return 1
     return 0 if predictions else 1
 
 
