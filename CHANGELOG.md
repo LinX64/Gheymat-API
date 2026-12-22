@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.13.0 (2026-12-23)
+
+Forecast record release. No client changes needed.
+
+- Forecasts: every published forecast is scored, including crypto, and its basis is kept.
+- The private forecast record has a durable encrypted copy that can be brought back in a publish run.
+- Range tallies count only finished forecasts.
+- Unusable archived prices are skipped.
+
 ## 1.12.0 (2026-12-23)
 
 Hardening and news release. No client changes needed.
