@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- `v1/messages`: sealed in-app messages (offer, new, notice) in English and Persian, published on every build from `tools/messages.json`.
 - `v1/crypto/markets`: USD and toman price, 24h change, high, low and volume (one exchange feed, not the whole market) per crypto code.
 - Next-week estimates for crypto codes with enough price history, listed in `forecastCodes`.
 - Crypto daily history reaches up to 1500 days; sub-dollar prices keep six significant digits.
