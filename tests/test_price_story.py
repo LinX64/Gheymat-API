@@ -29,6 +29,11 @@ def test_each_price_changes_the_picture(tmp_path):
         assert price_story.write(tmp_path / code, latest(**{code: 123456}), NOW).read_bytes() != base
 
 
+def test_rows_follow_the_labels_on_the_background():
+    assert price_story.CODES == ("usd", "eur", "gbp", "try")
+    assert price_story.values(latest()["rates"]) == [290000, 331000, 382000, 6790]
+
+
 @pytest.mark.parametrize("doc", [latest(age=31), latest(age=-1), latest(usd=None), latest(eur=0), latest(gbp=True)])
 def test_old_or_missing_prices_write_nothing(tmp_path, doc):
     assert price_story.write(tmp_path, doc, NOW) is None
