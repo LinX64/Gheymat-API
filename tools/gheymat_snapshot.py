@@ -1151,12 +1151,12 @@ def _publish(args) -> int:
         results = [dict(s, rates=[r for r in s["rates"] if s["source"] not in conflicts.get(r["code"], ())])
                    for s in results]
     snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
-    if len(snapshot["rates"]) < MIN_DIRECT:
-        print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
-        return 2
     present = {r["code"] for r in snapshot["rates"]}
     carried = [last_rows[c] for c in conflicts if c not in present and c in last_rows]
     snapshot["rates"] = merge_rates(snapshot["rates"], carried, instruments)
+    if len(snapshot["rates"]) < MIN_DIRECT:
+        print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
+        return 2
     fingerprint = rates_fingerprint(snapshot["rates"])
     daily = load_daily(out)
     shrank = archive_shrank(out, daily)
@@ -1224,7 +1224,7 @@ def _publish(args) -> int:
         print(f"history: {crypto_files} crypto files; fetched {fetched} archive days, {files} history files, {long_files} long-history files, "
               f"coverage {min(have) if have else '-'} .. {max(have) if have else '-'} ({len(have)} days)")
     if args.ai:
-        live_prices = live_prices_for(snapshot["rates"], daily)
+        live_prices = live_prices_for(sampled["rates"], daily)
         gheymat_ai.run_step(daily, lambda logical, obj: write(out / logical, obj),
                             lambda logical: load_published(out, logical, SEALER),
                             signals_http=requests.Session(), archive_root=out,
@@ -1240,7 +1240,7 @@ def _publish(args) -> int:
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
     try:
         import metal_closes
-        metal_closes.run(state_dir, snapshot["rates"], datetime.now(timezone.utc),
+        metal_closes.run(state_dir, sampled["rates"], datetime.now(timezone.utc),
                          lambda logical: load_published(out, logical, SEALER),
                          lambda logical, obj: write(out / logical, obj),
                          known=set(daily["codes"]))

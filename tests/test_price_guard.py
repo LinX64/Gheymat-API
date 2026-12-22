@@ -1,10 +1,10 @@
+import importlib
 import json
 import time
 
 import pytest
 
-from test_live_first import INSTRUMENTS, NOW, clean_env, iso, live_guard, mod, run_main
-from test_sources import bonbast_snapshot, hansha_rows
+from test_live_first import INSTRUMENTS, NOW, clean_env, iso, mod, run_main
 
 CODES = ["usd", "eur", "gbp", "chf", "cad", "aud", "jpy"]
 
@@ -37,16 +37,19 @@ def source(name, factors, codes=CODES):
             "fetchedAt": iso(1), "sourceModified": iso(1)}
 
 
-def publish(monkeypatch, tmp_path, live, primary, previous=CODES, mode="live-first", codes=CODES):
+def publish(monkeypatch, tmp_path, live, primary, previous=CODES, mode="live-first", codes=CODES,
+            min_direct=1, args=(), expected=0):
     monkeypatch.setenv("GHEYMAT_ORDER", mode)
     by = {"bonbast": source("bonbast", live, codes), "hansha": source("hansha", primary, codes)}
-    run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order])
+    run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order], args, min_direct)
     out = tmp_path / "out" / "v1"
     if previous:
         out.mkdir(parents=True, exist_ok=True)
         doc = {"fetchedAt": iso(9), "rates": [row(c) for c in previous]}
         (out / "latest").write_text(json.dumps(doc), encoding="utf-8")
-    assert mod.main() == 0
+    assert mod.main() == expected
+    if expected:
+        return None
     return {r["code"]: r for r in json.loads((out / "latest").read_text(encoding="utf-8"))["rates"]}
 
 
@@ -155,3 +158,31 @@ def test_frozen_check_still_hashes_the_original_rows(monkeypatch):
     results, replaced = mod.apply_live_first_guards([live, primary], NOW, None, {"usd"})
     assert replaced == 0 and results[0] is live
     assert seen == [(mod.rates_fingerprint(live["rates"]), mod.core_fingerprint(primary, INSTRUMENTS))]
+
+
+@MODES
+def test_kept_rows_count_toward_the_publish_floor(monkeypatch, tmp_path, mode):
+    rates = publish(monkeypatch, tmp_path, {"usd": 100.0}, {"usd": 10.0}, mode=mode, min_direct=len(CODES))
+    assert rates["usd"] == row("usd")
+
+
+@MODES
+def test_codes_without_a_previous_row_do_not_count_toward_the_floor(monkeypatch, tmp_path, mode):
+    publish(monkeypatch, tmp_path, {"usd": 100.0}, {"usd": 10.0}, previous=CODES[1:], mode=mode,
+            min_direct=len(CODES), expected=2)
+
+
+def test_kept_row_is_not_recorded_as_a_close(monkeypatch, tmp_path):
+    codes = CODES + ["gram"]
+    closes, day = [], []
+    live_close, metal_closes = importlib.import_module("live_close"), importlib.import_module("metal_closes")
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(mod, "load_daily", lambda out: {"codes": {c: {} for c in codes}})
+    monkeypatch.setattr(mod.gheymat_ai, "run_step", lambda *a, **k: None)
+    monkeypatch.setattr(metal_closes, "run", lambda state, rates, *a, **k: closes.extend(r["code"] for r in rates))
+    monkeypatch.setattr(live_close, "day_hook", lambda env, now, prices, log: day.extend(prices))
+    rates = publish(monkeypatch, tmp_path, {"usd": 100.0, "gram": 100.0}, {"usd": 10.0, "gram": 10.0},
+                    previous=codes, codes=codes, args=("--ai",))
+    assert {"usd", "gram"} <= set(rates)
+    assert "eur" in closes and not {"usd", "gram"} & set(closes)
+    assert "eur" in day and "usd" not in day
