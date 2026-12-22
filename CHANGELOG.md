@@ -18,7 +18,7 @@ Hardening and news release. No client changes needed.
 - Each publish draws a 1080x1920 price picture (dollar, euro, pound, lira) at `social/rates-<UTC hour>.jpg` for the Instagram story. Prices older than 30 minutes draw nothing.
 - The Instagram price story posts at about 12:00 and 20:30 Tehran time through the Instagram API. It stays off until the `INSTAGRAM_TOKEN` secret is set.
 - Carried state can be keyed from a new server-only secret, `GHEYMAT_STATE_KEY`; existing state is read and moved over.
-- News archive and summary state are stored encrypted, and the icon fetch and paid API checks are tighter.
+- News archive, summary and icon state are stored encrypted, and the icon fetch and paid API checks are tighter.
 
 ## 1.11.0 (2026-12-22)
 
