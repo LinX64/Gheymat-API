@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Telegram price posts go out at most once every 6 hours, so app posts stay visible.
+- The pinned Telegram welcome post leads with the AI explanation, alerts and the download buttons.
 - News items can carry an optional `stateMedia` flag, set per feed in the private feed list.
 - The daily brief can carry a short AI summary of the headlines, in English and Persian.
 - News items and summary points can carry a small source icon, fetched by the publisher.
