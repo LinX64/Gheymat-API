@@ -8,6 +8,8 @@ import sys
 import headline_log
 from news_eval import CONFIDENCE_RANK, LABELS
 
+TEXT_FIELDS = ("description", "summary_en", "summary_fa")
+
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Decrypt the headline log into a labels template")
@@ -25,21 +27,25 @@ def main(argv=None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     skipped = 0
+    untexted = 0
     preds = []
     with open(args.out, "w", encoding="utf-8") as fh:
         for r in rows:
-            fh.write(json.dumps({"id": r.get("id"), "title": r.get("title"), "category": r.get("category"),
-                                 "model_effect": r.get("model_effect"),
-                                 "model_confidence": r.get("model_confidence"), "effect": ""},
-                                ensure_ascii=False) + "\n")
-            if r.get("model_effect") in LABELS and r.get("model_confidence") in CONFIDENCE_RANK:
-                preds.append({"id": r["id"], "effect": r["model_effect"], "confidence": r["model_confidence"]})
-            else:
+            if any(r.get(k) is None for k in TEXT_FIELDS):
+                untexted += 1
+                continue
+            if r.get("model_effect") not in LABELS or r.get("model_confidence") not in CONFIDENCE_RANK:
                 skipped += 1
+                continue
+            fh.write(json.dumps({"id": r.get("id"), "title": r.get("title"), "category": r.get("category"),
+                                 **{k: r[k] for k in TEXT_FIELDS}, "effect": ""},
+                                ensure_ascii=False) + "\n")
+            preds.append({"id": r["id"], "effect": r["model_effect"], "confidence": r["model_confidence"]})
     with open(args.predictions, "w", encoding="utf-8") as fh:
         for p in preds:
             fh.write(json.dumps(p) + "\n")
-    print(f"exported {len(rows)} rows, {len(preds)} predictions, {skipped} without a model effect")
+    print(f"exported {len(preds)} rows, {len(preds)} predictions, {skipped} without a model effect, "
+          f"{untexted} without text")
     return 0
 
 
