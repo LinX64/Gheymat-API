@@ -44,6 +44,26 @@ def posted_since(stories, start):
     return any(datetime.strptime(s["timestamp"], "%Y-%m-%dT%H:%M:%S%z") >= start for s in stories)
 
 
+def ready_container(token, image, http, sleep):
+    container = call(http, "POST", "me/media", token, json={"media_type": "STORIES", "image_url": image})["id"]
+    for _ in range(POLLS):
+        status = call(http, "GET", container, token, params={"fields": "status_code"}).get("status_code")
+        if status == "FINISHED":
+            return container
+        if status != "IN_PROGRESS":
+            raise StoryError(f"picture was not accepted: {status}")
+        sleep(POLL_SECONDS)
+    raise StoryError("picture was not ready in time")
+
+
+def retried(step, sleep):
+    try:
+        return step()
+    except StoryError:
+        sleep(POLL_SECONDS)
+        return step()
+
+
 def run(token, now, http, sleep=time.sleep):
     start = slot_start(now)
     if start is None:
@@ -52,19 +72,12 @@ def run(token, now, http, sleep=time.sleep):
     found = http.head(image, timeout=20)
     if found.status_code != 200 or not found.headers.get("Content-Type", "").startswith("image/jpeg"):
         return "no fresh price picture"
-    stories = call(http, "GET", "me/stories", token, params={"fields": "timestamp"}).get("data", [])
-    if posted_since(stories, start):
+    stories = retried(lambda: call(http, "GET", "me/stories", token, params={"fields": "timestamp"}), sleep)
+    if posted_since(stories.get("data", []), start):
         return "already posted"
-    container = call(http, "POST", "me/media", token, json={"media_type": "STORIES", "image_url": image})["id"]
-    for _ in range(POLLS):
-        status = call(http, "GET", container, token, params={"fields": "status_code"}).get("status_code")
-        if status == "FINISHED":
-            call(http, "POST", "me/media_publish", token, json={"creation_id": container})
-            return "posted"
-        if status != "IN_PROGRESS":
-            raise StoryError(f"picture was not accepted: {status}")
-        sleep(POLL_SECONDS)
-    raise StoryError("picture was not ready in time")
+    container = retried(lambda: ready_container(token, image, http, sleep), sleep)
+    call(http, "POST", "me/media_publish", token, json={"creation_id": container})
+    return "posted"
 
 
 def main():

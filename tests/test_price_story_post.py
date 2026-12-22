@@ -20,8 +20,8 @@ class Reply:
 
 
 class Http:
-    def __init__(self, stories=(), image=None, states=("IN_PROGRESS", "FINISHED"), fail=None):
-        self.stories, self.image, self.states, self.fail = stories, image or Reply(), list(states), fail
+    def __init__(self, stories=(), image=None, states=("IN_PROGRESS", "FINISHED"), fail=None, fails=99):
+        self.stories, self.image, self.states, self.fail, self.fails = stories, image or Reply(), list(states), fail, fails
         self.sent = []
 
     def head(self, url, timeout):
@@ -30,7 +30,9 @@ class Http:
 
     def request(self, method, url, headers, timeout, **kwargs):
         path = url.removeprefix(post.GRAPH + "/")
-        if path == self.fail:
+        if path == self.fail and self.fails:
+            self.fails -= 1
+            self.failed = getattr(self, "failed", 0) + 1
             return Reply({"error": {"code": 190, "message": "secret-token"}}, 400)
         if method == "POST":
             self.sent.append((path, kwargs["json"]))
@@ -75,15 +77,29 @@ def test_no_picture_means_no_story(image):
     assert go(http) == "no fresh price picture" and http.sent == []
 
 
-@pytest.mark.parametrize("states", [("ERROR",), ("IN_PROGRESS",) * post.POLLS])
+@pytest.mark.parametrize("states", [("ERROR",) * 2, ("IN_PROGRESS",) * post.POLLS * 2])
 def test_unready_picture_is_never_published(states):
     http = Http(states=states)
     with pytest.raises(post.StoryError):
         go(http)
-    assert [path for path, _ in http.sent] == ["me/media"]
+    assert [path for path, _ in http.sent] == ["me/media"] * 2
 
 
 def test_errors_never_show_the_token():
     with pytest.raises(post.StoryError) as e:
         go(Http(fail="me/stories"))
     assert "secret-token" not in str(e.value) and "190" in str(e.value)
+
+
+@pytest.mark.parametrize("path", ["me/stories", "me/media", "c1"])
+def test_one_failure_before_publishing_is_retried(path):
+    http = Http(fail=path, fails=1)
+    assert go(http) == "posted"
+    assert [p for p, _ in http.sent].count("me/media_publish") == 1
+
+
+def test_publishing_is_never_repeated():
+    http = Http(fail="me/media_publish")
+    with pytest.raises(post.StoryError):
+        go(http)
+    assert http.failed == 1
