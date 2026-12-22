@@ -912,9 +912,10 @@ def test_the_archive_receives_a_stable_config_version_of_twelve_hex(archive):
 
 def test_the_module_names_no_feed_and_has_only_the_model_url():
     text = (TOOLS / "gheymat_news.py").read_text(encoding="utf-8")
-    assert re.findall(r"https://[^\s\"']+", text) == [news.API_URL]
+    assert re.findall(r"https://[^\s\"']+", text) == []
+    assert news.API_URL == "https://api.anthropic.com/v1/messages"
     hosts = set(re.findall(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|ir|org|net|uk|de|tv|info)\b", text.lower()))
-    assert hosts <= {"api.anthropic.com", "www.w3.org", "purl.org"}
+    assert hosts <= {"www.w3.org", "purl.org"}
 
 
 def test_exception_text_with_a_url_never_reaches_logs_or_output(capsys):

@@ -1,0 +1,24 @@
+{
+  "name": "gheymat-data-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check-config": "node scripts/check-config.mjs",
+    "deploy": "npm run check-config && wrangler deploy",
+    "e2e": "bash test/e2e/run.sh"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261214.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.174.0"
+  }
+}

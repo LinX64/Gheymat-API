@@ -18,17 +18,20 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gheymat_seal import Sealer, load_published
 import crypto_history
+import endpoints
 import gheymat_ai
 import gheymat_news
 import live_guard
+import rate_checks
+import usd_ticker
 
-BASE = "https://bonbast.com"
+BASE = endpoints.RATES_PRIMARY
 UA = ("Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/120.0.0.0 Mobile Safari/537.36")
 COOKIES = {"cookieconsent_status": "true", "st_bb": "0"}
 TOKEN_RE = re.compile(r'param\s*[=:]\s*"([^"]+)"')
 HERE = Path(__file__).resolve().parent
-HANSHA = "https://hansha.online"
+HANSHA = endpoints.RATES_SECOND
 SOURCES_ENV = "GHEYMAT_SOURCES"
 DEFAULT_SOURCES = ("hansha", "bonbast")
 LIBS_ENV = "GHEYMAT_SOURCE_LIBS"
@@ -1124,11 +1127,20 @@ def _publish(args) -> int:
     except (ValueError, OverflowError, ArithmeticError) as e:
         print(f"converter: unexpected error computing cross-rates: {e}", file=sys.stderr)
         computed_rates = []
-    snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates, instruments)
+    usd_prices = usd_ticker.fetch(session)
+    direct_rates = snapshot["rates"]
+    snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments), instruments)
+    usd_ticker.annotate(snapshot["rates"], usd_prices)
+    previous = None
     try:
-        print(changed_rows_line(load_published(out, "v1/latest", SEALER), snapshot["rates"], instruments))
+        previous = load_published(out, "v1/latest", SEALER)
+        print(changed_rows_line(previous, snapshot["rates"], instruments))
     except Exception:
         print("Changed rows: n/a")
+    try:
+        print(rate_checks.line(previous, direct_rates, age_seconds(previous["fetchedAt"]) if previous else None))
+    except Exception:
+        print("rates check: n/a")
     write(out / "v1" / "latest", snapshot)
     write(out / "v1" / "instruments", instruments)
     (out / "privacy.html").write_text(PRIVACY_HTML, encoding="utf-8")

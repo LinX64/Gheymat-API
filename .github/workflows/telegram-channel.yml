@@ -29,6 +29,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            tools/endpoints.py
             tools/telegram_channel.py
             tools/telegram_icon.png
             tools/telegram_releases.json

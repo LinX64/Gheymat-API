@@ -1,0 +1,39 @@
+name = "gheymat-data-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "data.gheymatapp.com/v1/*", zone_name = "gheymatapp.com" }
+]
+
+[vars]
+FEED_BASE = "https://api.gheymatapp.com"
+SIGNING_PUBLIC_KEYS = '{"1":"REPLACE_WITH_BASE64_PUBLIC_KEY"}'
+PRICE_STARTER = "price_1UnMDvGrPzLBKJSBTd8qPsDp"
+PRICE_PRO = "price_1UnMETGrPzLBKJSB10Jnd3Yb"
+LIMIT_STARTER = "1000"
+LIMIT_PRO = "10000"
+LIMIT_BUSINESS = "100000"
+ALLOWED_ORIGINS = "https://gheymatapp.com,https://www.gheymatapp.com"
+SITE_URL = "https://gheymatapp.com"
+
+[[kv_namespaces]]
+binding = "KEYS"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[[durable_objects.bindings]]
+name = "DAILY"
+class_name = "DailyCounter"
+
+[[durable_objects.bindings]]
+name = "CLAIM"
+class_name = "ClaimSession"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "RateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DailyCounter", "ClaimSession", "RateLimiter"]

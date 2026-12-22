@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,6 +29,7 @@ CLONE_SECONDS = 60
 GAP_DAYS = 7
 JUMP = 0.25
 RUN_LIMIT = 5
+QUALITY_RECENT_DAYS = 90
 TOLERANCE_LOW = 0.01
 TOLERANCE_HIGH = 0.03
 SWITCH_REASONS = frozenset({"no-data", "coverage-band", "score-gain", "low-bin", "holdout", "code-share",
@@ -129,7 +130,7 @@ def _close(entry):
     return price if isinstance(price, (int, float)) and not isinstance(price, bool) else None
 
 
-def quality(series: dict) -> dict:
+def quality(series: dict, today=None) -> dict:
     days = []
     bad_dates = 0
     for key in sorted(series):
@@ -138,31 +139,40 @@ def quality(series: dict) -> dict:
         except (ValueError, TypeError):
             bad_dates += 1
     gaps = bad_close = jumps = runs = 0
+    recent = False
+    last = today or (days[-1][0] if days else None)
+    cutoff = last - timedelta(days=QUALITY_RECENT_DAYS) if last else None
     previous_day = None
     previous_close = None
     run = 1
     for day, close in days:
+        fresh = cutoff is not None and day >= cutoff
         if previous_day is not None and (day - previous_day).days > GAP_DAYS:
             gaps += 1
+            recent = recent or fresh
         previous_day = day
         if close is None or not close > 0:
             bad_close += 1
+            recent = recent or fresh
             previous_close = None
             run = 1
             continue
         if previous_close is not None:
             if abs(close / previous_close - 1) > JUMP:
                 jumps += 1
+                recent = recent or fresh
             if close == previous_close:
                 run += 1
                 if run == RUN_LIMIT + 1:
                     runs += 1
+                recent = recent or (fresh and run > RUN_LIMIT)
             else:
                 run = 1
         previous_close = close
     out = {"days": len(days), "gaps": gaps, "badCloses": bad_close, "jumps": jumps, "flatRuns": runs,
            "badDates": bad_dates}
     out["issues"] = bool(gaps or bad_close or jumps or runs or bad_dates)
+    out["recentIssues"] = recent
     return out
 
 
@@ -193,9 +203,11 @@ def _number(value) -> bool:
 
 
 def track_stats(feed_dir, env) -> dict:
-    out = {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0}
+    out = {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0,
+           "lowDays": 0, "score": None}
     try:
         import forecast_track
+        import gheymat_forecast as fc
         import headline_log
         master = headline_log.master_key(env)
         path = Path(feed_dir) / forecast_track.FILE_NAME
@@ -204,7 +216,8 @@ def track_stats(feed_dir, env) -> dict:
         records = forecast_track._decrypt(forecast_track._derive(master), path.read_bytes())
     except Exception:
         return out
-    basis_dates = set()
+    by_date: dict = {}
+    scores = []
     for record in records:
         codes = record.get("codes")
         if not isinstance(codes, dict):
@@ -220,9 +233,16 @@ def track_stats(feed_dir, env) -> dict:
                 target["hits"] += entry["hit"]
                 target["above"] += above
                 target["below"] += below
+            if all(_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
+                scores.append(fc.interval_score(entry["low"], entry["high"], entry["actual"]) / entry["actual"])
             if isinstance(record.get("date"), str):
-                basis_dates.add(record["date"])
-    out["days"] = len(basis_dates)
+                day = by_date.setdefault(record["date"], [0, 0])
+                day[0] += 1
+                day[1] += entry["hit"]
+    out["days"] = len(by_date)
+    out["lowDays"] = sum(1 for scored, hits in by_date.values() if hits < scored / 2)
+    if scores:
+        out["score"] = sum(scores) / len(scores)
     if out["scored"]:
         out["rate"] = out["hits"] / out["scored"]
     return out
@@ -430,17 +450,33 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir) ->
             log(f"report: code evaluation failed ({type(e).__name__})")
     switch = switch_outcome(daily, codes, partial, clock, started)
     log(switch_line(switch))
-    scan = {c: quality(daily["codes"][c]) for c in codes if isinstance(daily["codes"][c], dict)}
+    spread = None
+    try:
+        import range_eval
+        spread = range_eval.evaluate(daily["codes"], today, clock,
+                                     min(started + TOTAL_SECONDS, clock() + range_eval.RANGE_SECONDS))
+        for line in range_eval.lines(spread):
+            log(line)
+    except Exception as e:
+        log(f"report: range failed ({type(e).__name__})")
+    scan = {c: quality(daily["codes"][c], today) for c in codes if isinstance(daily["codes"][c], dict)}
     track = track_stats(feed_dir, env)
     cross = cross_check(daily["codes"], live_closes(feed_dir, env))
     pooled = _pooled(results)
     body = {"generated": generated_at, "historyDate": latest, "partial": partial, "codes": results,
             "quality": scan, "regimeVerdict": _verdict(results), "pooledCoverage": pooled, "track": track,
-            "archiveVsLive": cross, "switch": switch}
+            "archiveVsLive": cross, "switch": switch, "range": spread}
+    withheld: dict = {}
+    for r in results.values():
+        if not r.get("pass") and isinstance(r.get("reason"), str):
+            withheld[r["reason"]] = withheld.get(r["reason"], 0) + 1
     summary = {"codes": len(results), "passing": sum(1 for r in results.values() if r.get("pass")),
                "pooled": pooled, "issues": sum(1 for q in scan.values() if q["issues"]),
                "scored": track["scored"], "inside": track["hits"], "above": track["above"],
-               "below": track["below"], "partial": partial}
+               "below": track["below"], "partial": partial,
+               "recent": sum(1 for q in scan.values() if q["recentIssues"]), "days": track["days"],
+               "lowDays": track["lowDays"], "compared": cross["compared"], "over1": cross["over1"],
+               "over3": cross["over3"], "withheld": withheld}
     return body, summary
 
 
@@ -478,6 +514,11 @@ def run(env, now: float, log, clock) -> int:
         f"quality_issues={summary['issues']} live_scored={summary['scored']} "
         f"live_inside={summary['inside']} live_above={summary['above']} live_below={summary['below']} "
         f"seconds={int(clock() - started)} partial={'yes' if summary['partial'] else 'no'}")
+    log(f"report: checks quality_recent={summary['recent']} archive_compared={summary['compared']} "
+        f"archive_over1={summary['over1']} archive_over3={summary['over3']} "
+        f"live_days={summary['days']} live_low_days={summary['lowDays']}")
+    if summary["withheld"]:
+        log("report: withheld " + " ".join(f"{k}={n}" for k, n in sorted(summary["withheld"].items())))
     _emit(env, report=exported, evaluated=True)
     return 0
 

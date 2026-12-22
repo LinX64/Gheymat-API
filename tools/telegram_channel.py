@@ -9,6 +9,10 @@ import urllib.error
 import urllib.request
 import uuid
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import endpoints
+
 CHANNEL = os.environ.get("TELEGRAM_CHANNEL", "@gheymat_app_ai")
 ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_icon.png")
 
@@ -171,8 +175,8 @@ def release_post(release):
     return {"text": text, "buttons": rows}
 
 
-IOS_LOOKUP = "https://itunes.apple.com/lookup?id=6823214886"
-PLAY_PAGE = "https://play.google.com/store/apps/details?id=com.gheymat.app&hl=fa&gl=US"
+IOS_LOOKUP = endpoints.IOS_LOOKUP
+PLAY_PAGE = endpoints.PLAY_PAGE
 RELEASE_CHECK_HOUR = 9
 NOTES_LIMIT = 12
 PERSIAN = re.compile(r"[\u0600-\u06FF]")
@@ -337,7 +341,7 @@ def call(method, fields=None, files=None, timeout=30):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not token:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
-    url = f"https://api.telegram.org/bot{token}/{method}"
+    url = f"{endpoints.TELEGRAM_API}/bot{token}/{method}"
     if files:
         boundary = uuid.uuid4().hex
         body = bytearray()

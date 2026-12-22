@@ -45,7 +45,8 @@ def test_refuses_thin_payload():
 def test_build_snapshot_never_produces_computed_rows():
     instruments = mod.load_instruments()
     computed_codes = {i["code"] for i in instruments if i.get("computed")}
-    assert computed_codes == {"pln", "nzd", "krw", "mxn", "zar", "idr", "czk", "huf"}
+    assert computed_codes == {"pln", "nzd", "krw", "mxn", "zar", "idr", "czk", "huf", "gel", "uzs", "tjs", "kzt", "php", "vnd", "pkr",
+                              "bdt", "ron", "bgn", "isk", "brl", "ars"}
     snap = mod.build_snapshot(RAW, instruments)
     assert {r["code"] for r in snap["rates"]}.isdisjoint(computed_codes)
 

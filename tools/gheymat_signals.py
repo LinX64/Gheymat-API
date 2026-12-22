@@ -5,7 +5,9 @@ import csv
 import io
 from datetime import date, timedelta
 
-FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
+import endpoints
+
+FRED_URL = endpoints.MACRO_SERIES
 SERIES = {"oil": "DCOILBRENTEU", "usd": "DTWEXBGS"}
 FETCH_TIMEOUT = 10
 MAX_BYTES = 2_000_000

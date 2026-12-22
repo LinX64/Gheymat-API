@@ -1,3 +1,4 @@
+import json
 import importlib.util
 import pathlib
 
@@ -108,3 +109,12 @@ def test_run_failure_writes_nothing():
     insts = [{"code": "eth", "kind": "crypto", "quote": "toman"}]
     assert ch.run(Sess(Resp({}, bad=True)), insts, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0) == 0
     assert store == {}
+
+
+def test_new_codes_have_pairs_and_small_prices_keep_precision():
+    for code in ("sol", "doge", "ton", "trx", "ada", "link", "dot", "avax", "atom", "xlm", "sui"):
+        assert ch.PAIRS[code] == code.upper() + "USD"
+    codes = {i["code"] for i in json.loads((ROOT / "instruments.json").read_text())}
+    assert set(ch.PAIRS) <= codes
+    pts = ch.to_points([("2026-01-02", 0.043652), ("2026-01-03", 150.456)], "usd", DAILY, "2026-01-10")
+    assert [p["price"] for p in pts] == [0.043652, 150.46]
