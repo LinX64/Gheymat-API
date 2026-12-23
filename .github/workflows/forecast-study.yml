@@ -1,0 +1,60 @@
+name: Forecast study
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'research/**'
+      - 'requirements-research.txt'
+      - '.github/workflows/forecast-study.yml'
+
+concurrency:
+  group: forecast-study-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Study tools
+        run: pip install -q --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt -r requirements-research.txt
+
+      - name: Study tests
+        run: pytest -q -n auto research/tests
+
+      - name: Read the history
+        env:
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_SIGNING_KEY: ${{ secrets.GHEYMAT_SIGNING_KEY }}
+        run: python research/forecast_study.py fetch --history "$RUNNER_TEMP/history.json"
+
+      - name: Study
+        env:
+          STUDY_PUBKEY: J3j76p6rlO1oQxEXoG3cGmBqcSEEnUWvVJI+oEZ4EjI=
+          GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
+        run: python research/forecast_study.py run --history "$RUNNER_TEMP/history.json" --out .study-out
+
+      - name: Upload sealed result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forecast-study
+          path: .study-out/
+          retention-days: 14
+          if-no-files-found: ignore
+          include-hidden-files: true

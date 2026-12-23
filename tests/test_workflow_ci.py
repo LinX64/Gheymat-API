@@ -17,7 +17,7 @@ def test_pytest_step_prints_python_coverage_with_an_exact_pin():
     assert re.search(r"^pytest-cov==\d+\.\d+\.\d+", (ROOT / "requirements-dev.txt").read_text(), re.M)
 
 
-@pytest.mark.parametrize("name", ["requirements", "requirements-sources", "requirements-dev"])
+@pytest.mark.parametrize("name", ["requirements", "requirements-sources", "requirements-dev", "requirements-research"])
 def test_every_python_dependency_is_pinned_and_hashed(name):
     lock = (ROOT / f"{name}.txt").read_text()
     entries = re.split(r"\n(?=[A-Za-z0-9])", "\n" + lock)[1:]
