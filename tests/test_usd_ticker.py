@@ -111,7 +111,8 @@ def test_combine_rules():
     assert ut.combine([1.0, 2.0, 1.5], 1.0) == 1.5
     assert ut.combine([100.0, 102.0], 100.0) == 101.0
     assert ut.combine([100.0, 110.0], 100.0) == 100.0
-    assert ut.combine([100.0, 110.0], None) == 105.0
+    assert ut.combine([100.0, 110.0], None) is None
+    assert ut.combine([100.0, 102.0], None) == 101.0
     assert ut.combine([7.0], 7.0) == 7.0
     assert ut.combine([], None) is None
 
@@ -155,6 +156,10 @@ def test_all_sources_down_or_empty_returns_nothing(capsys):
 
 def test_far_apart_pair_prefers_the_primary_over_a_venue():
     assert ut.fetch(Router(payload({"btc": 100}), second_body({"btc": 150}), DOWN)) == {"btc": 100.0}
+
+
+def test_far_apart_venues_without_a_primary_give_no_price():
+    assert ut.fetch(Router(DOWN, second_body({"btc": 100, "eth": 9}), third_body({"btc": 150, "eth": 9}))) == {"eth": 9.0}
 
 
 def test_a_slow_source_misses_without_blocking_past_the_budget(monkeypatch):

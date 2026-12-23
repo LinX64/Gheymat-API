@@ -496,3 +496,151 @@ def test_ticker_never_overrides_a_held_btc_row(monkeypatch, tmp_path, mode, prev
         assert rates["btc"]["price"] == base_level("btc")
     else:
         assert rates["btc"]["price"] == base_level("btc") * 10
+
+
+def split_run(steps, state=None):
+    state = {"usd": {"confirmed": base_level("usd")}} if state is None else state
+    return [mod.price_holds(results_of(primary, live), state, now) == {"usd"} for now, primary, live in steps], state
+
+
+def test_wrong_primary_is_held_until_it_is_corrected():
+    held_at, state = split_run([(0, 1.0, 1.0), (60, 1.1, 1.0), (300, 1.1, 1.0), (400, 1.0, 1.0)])
+    assert held_at == [False, True, True, False]
+    assert "split" not in state["usd"]
+
+
+def test_wrong_live_value_never_starts_a_hold():
+    held_at, state = split_run([(0, 1.0, 1.1), (300, 1.0, 1.1), (600, 1.0, 1.0)])
+    assert held_at == [False, False, False]
+    assert "split" not in state["usd"]
+
+
+@pytest.mark.parametrize("primary,live,held_at", [(1.06, 1.0, True), (1.0, 1.06, False)])
+def test_one_source_lagging_a_real_move_ends_when_both_reach_it(primary, live, held_at):
+    state = {}
+    rows = {"usd": row("usd")}
+    for now, first, second, expected in [(0, 1.0, 1.0, False), (60, primary, live, held_at), (120, 1.06, 1.06, False)]:
+        mod.price_conflicts(results_of(first, second), rows, INSTRUMENTS, state, now)
+        assert (mod.price_holds(results_of(first, second), state, now) == {"usd"}) is expected
+    assert state["usd"] == {"confirmed": round(base_level("usd") * 1.06)}
+
+
+def test_hold_ends_after_15_minutes_and_stays_ended():
+    steps = [(t, 1.1, 1.0) for t in (0, 450, 899, 900, 1400, 1900, 2400)]
+    assert split_run(steps)[0] == [True, True, True, False, False, False, False]
+
+
+def test_drifting_or_alternating_values_do_not_extend_the_hold():
+    drift = [(0, 1.1, 1.0), (300, 1.3, 1.0), (600, 1.6, 1.0), (900, 2.0, 1.0)]
+    assert split_run(drift)[0] == [True, True, True, False]
+    swapped = [(0, 1.1, 1.0), (450, 1.0, 1.1), (900, 1.1, 1.0)]
+    assert split_run(swapped)[0] == [True, False, False]
+
+
+def test_a_missing_source_does_not_restart_the_hold():
+    assert split_run([(0, 1.1, 1.0), (450, None, 1.0), (500, 1.1, None), (600, 1.1, 1.0), (900, 1.1, 1.0)])[0] \
+        == [True, False, False, True, False]
+
+
+def test_long_gap_restarts_the_hold():
+    steps = [(t, 1.1, 1.0) for t in (0, 500, 1101, 1600, 2001)]
+    assert split_run(steps)[0] == [True, True, True, True, False]
+
+
+def test_no_confirmed_level_means_no_hold():
+    held_at, state = split_run([(0, 1.1, 1.0)], {})
+    assert held_at == [False] and state == {}
+
+
+def paired(monkeypatch, tmp_path, primary, live, mode, **kwargs):
+    kwargs.setdefault("previous", None)
+    kwargs.setdefault("key", KEY)
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "state"))
+    return publish(monkeypatch, tmp_path, live, primary, mode=mode, **kwargs)
+
+
+def age_split(tmp_path, code, seconds):
+    path, key = guard_store(tmp_path)
+    state = read_guard(tmp_path)
+    since, _ = state[code]["split"]
+    state[code]["split"] = [since - seconds, time.time()]
+    path.write_text(importlib.import_module("headline_log").encrypt_row(key, state), encoding="ascii")
+
+
+@MODES
+def test_wrong_primary_is_replaced_then_accepted_then_corrected(monkeypatch, tmp_path, mode):
+    base = base_level("usd")
+    assert level(paired(monkeypatch, tmp_path, {}, {}, mode, previous=CODES), "usd") == base
+    assert level(paired(monkeypatch, tmp_path, {"usd": 1.1}, {}, mode), "usd") == base
+    since = read_guard(tmp_path)["usd"]["split"][0]
+    assert level(paired(monkeypatch, tmp_path, {"usd": 1.1}, {}, mode), "usd") == base
+    assert read_guard(tmp_path)["usd"]["split"][0] == since
+    age_split(tmp_path, "usd", 900)
+    for _ in range(2):
+        assert level(paired(monkeypatch, tmp_path, {"usd": 1.1}, {}, mode), "usd") == round(base * 1.1)
+    assert level(paired(monkeypatch, tmp_path, {}, {}, mode), "usd") == base
+    assert "split" not in read_guard(tmp_path)["usd"]
+
+
+@MODES
+def test_wrong_live_value_is_never_published(monkeypatch, tmp_path, mode):
+    for previous in (CODES, None, None):
+        rates = paired(monkeypatch, tmp_path, {}, {"usd": 1.1}, mode, previous=previous)
+        assert level(rates, "usd") == base_level("usd")
+
+
+@MODES
+@pytest.mark.parametrize("primary,live", [({"usd": 1.06}, {}), ({}, {"usd": 1.06})])
+def test_lagging_source_publishes_the_old_level_until_both_move(monkeypatch, tmp_path, mode, primary, live):
+    moved = {"usd": 1.06}
+    assert level(paired(monkeypatch, tmp_path, primary, live, mode, previous=CODES), "usd") == base_level("usd")
+    assert level(paired(monkeypatch, tmp_path, moved, moved, mode), "usd") == round(base_level("usd") * 1.06)
+
+
+@MODES
+def test_five_far_codes_get_no_hold(monkeypatch, tmp_path, mode):
+    wrong = {c: 1.1 for c in CODES[:5]}
+    rates = paired(monkeypatch, tmp_path, wrong, {}, mode, previous=CODES)
+    assert [level(rates, c) for c in CODES[:5]] == [round(base_level(c) * 1.1) for c in CODES[:5]]
+    if mode == "live-first":
+        assert mod._LIVE_RUN["kind"] == "diverge"
+
+
+@MODES
+def test_four_far_codes_are_held(monkeypatch, tmp_path, mode):
+    rates = paired(monkeypatch, tmp_path, {c: 1.1 for c in CODES[:4]}, {}, mode, previous=CODES)
+    assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
+
+
+def test_frozen_live_source_gives_the_primary_value_not_a_kept_row(monkeypatch, tmp_path):
+    monkeypatch.setattr(mod.live_guard, "frozen_check", lambda state, *a: (True, state))
+    rates = paired(monkeypatch, tmp_path, {"usd": 1.1}, {}, "live-first", previous=CODES)
+    assert level(rates, "usd") == round(base_level("usd") * 1.1)
+
+
+@MODES
+@pytest.mark.parametrize("broken", ["key", "disk"])
+def test_no_hold_when_the_timer_cannot_be_saved(monkeypatch, tmp_path, mode, broken):
+    if broken == "disk":
+        (tmp_path / "state" / (mod.GUARD_FILE + ".tmp")).mkdir(parents=True)
+    rates = paired(monkeypatch, tmp_path, {"usd": 1.1}, {}, mode, previous=CODES, key=None if broken == "key" else KEY)
+    assert level(rates, "usd") == round(base_level("usd") * 1.1)
+
+
+@MODES
+def test_equal_inputs_are_logged_as_counts_only(monkeypatch, tmp_path, capsys, mode):
+    codes = CODES + ["gram"]
+    publish(monkeypatch, tmp_path, {"usd": 1.01, "eur": 1.1}, {}, previous=codes, mode=mode, codes=codes)
+    assert f"inputs: {len(CODES) - 2} of {len(CODES)} shared currencies equal\n" in capsys.readouterr().err
+
+
+@MODES
+def test_disputed_optional_coin_is_left_out_then_returns(monkeypatch, tmp_path, mode):
+    points = tmp_path / "out" / "v1" / "intraday" / "sol"
+    for second, previous, expected in ((100.0, CODES, 100.0), (110.0, None, None), (100.0, None, 100.0)):
+        prices = mod.usd_ticker.merge({}, {"sol": second}, {"sol": 100.0})
+        monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats, prices=prices: prices)
+        rates = publish(monkeypatch, tmp_path, {}, {}, previous=previous, mode=mode)
+        assert rates.get("sol", {}).get("price") == expected
+        assert set(CODES) <= set(rates)
+        assert all(p["price"] == 100.0 for p in json.loads(points.read_text(encoding="utf-8"))["points"])
