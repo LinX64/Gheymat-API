@@ -3,6 +3,12 @@ name: Mutation
 on:
   pull_request:
     branches: [develop]
+    paths:
+      - 'tools/**'
+      - 'tests/**'
+      - 'requirements*.txt'
+      - '.github/workflows/mutation.yml'
+      - '.github/actions/**'
   workflow_dispatch:
   schedule:
     - cron: '17 2 * * 6'

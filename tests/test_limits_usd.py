@@ -20,7 +20,8 @@ def timeouts(session, url):
     return [t for u, t in session.calls if u == url]
 
 
-def test_each_source_gets_the_five_second_budget():
+def test_each_source_gets_the_five_second_budget(monkeypatch):
+    monkeypatch.setattr(ut.time, "monotonic", lambda: 1000.0)
     session = Recorder(payload({"btc": 100}))
     ut.fetch(session)
     assert 2.0 < timeouts(session, ut.URL)[0] <= 2.5

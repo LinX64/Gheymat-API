@@ -1,3 +1,6 @@
+import ast
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -66,3 +69,20 @@ def test_full_run_when_the_checks_change():
     assert mutate.needs_full(["tests/test_m.py"], ["tests/test_m.py"])
     assert mutate.needs_full(["tests/mutation/allow.json"], [])
     assert not mutate.needs_full(["tools/m.py"], ["tests/test_m.py"])
+
+
+TARGETS = json.loads((mutate.HERE / "targets.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("target", TARGETS.values(), ids=TARGETS)
+def test_every_named_definition_still_exists(target):
+    source = (mutate.ROOT / target["file"]).read_text(encoding="utf-8")
+    defined = set().union(*map(mutate.top_level_names, ast.parse(source).body))
+    assert set(target.get("names", [])) <= defined
+    assert mutate.mutants(source, target.get("names"))
+
+
+def test_the_workflow_runs_every_target():
+    workflow = (mutate.ROOT / ".github/workflows/mutation.yml").read_text(encoding="utf-8")
+    matrix = re.search(r"        target:\n((?:          - \w+\n)+)", workflow).group(1)
+    assert re.findall(r"- (\w+)", matrix) == list(TARGETS)
