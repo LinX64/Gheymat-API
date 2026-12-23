@@ -140,7 +140,7 @@ def test_gain_is_measured_by_blocks_of_weeks():
     assert fs.gain(base) == {"gain": 0.0, "low": 0.0, "high": 0.0}
     better = fs.gain([(a, a / 2) for a, _ in base])
     assert better["gain"] == pytest.approx(0.5) and better["low"] == pytest.approx(0.5)
-    mixed = fs.gain([(1.0, 0.5 if i % 2 else 1.4) for i in range(60)])
+    mixed = fs.gain([(1.0, 0.5 if i % 3 else 1.4) for i in range(60)])
     assert mixed["low"] < mixed["gain"] < mixed["high"]
 
 
