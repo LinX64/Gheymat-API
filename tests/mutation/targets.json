@@ -1,7 +1,7 @@
 {
   "live_guard": {
     "file": "tools/live_guard.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_live_guard.py",
       "tests/test_live_guard.py",
@@ -11,7 +11,7 @@
   },
   "rate_checks": {
     "file": "tools/rate_checks.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_checks.py",
       "tests/test_rate_checks.py"
@@ -19,7 +19,7 @@
   },
   "usd_ticker": {
     "file": "tools/usd_ticker.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_usd.py",
       "tests/test_usd_ticker.py",
@@ -29,7 +29,7 @@
   },
   "gheymat_seal": {
     "file": "tools/gheymat_seal.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_seal.py",
       "tests/test_gheymat_seal.py",
@@ -40,7 +40,7 @@
   },
   "verify_sealed": {
     "file": "tools/verify_sealed.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_seal.py",
       "tests/test_verify_sealed.py",
@@ -51,7 +51,7 @@
   },
   "window": {
     "file": "tools/window.py",
-    "minimum": 0,
+    "minimum": 100,
     "tests": [
       "tests/test_window_scripts.py",
       "tests/test_window_fixture.py"
@@ -59,7 +59,7 @@
   },
   "cadence": {
     "file": "tools/cadence.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_checks.py",
       "tests/test_cadence.py",
@@ -69,7 +69,7 @@
   },
   "price_holds": {
     "file": "tools/gheymat_snapshot.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_price_guard.py",
       "tests/test_price_guard.py",
@@ -95,7 +95,7 @@
   },
   "price_compare": {
     "file": "tools/gheymat_snapshot.py",
-    "minimum": 0,
+    "minimum": 97,
     "tests": [
       "tests/test_limits_price_guard.py",
       "tests/test_price_guard.py",

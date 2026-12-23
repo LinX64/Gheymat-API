@@ -73,13 +73,19 @@ def test_the_source_nearer_the_reference_by_ratio_is_kept():
     assert drops == {"usd": {LIVE}}
 
 
-def test_guard_state_is_saved_into_an_existing_folder(tmp_path, monkeypatch):
-    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path))
+def test_guard_state_is_saved_in_a_new_folder_and_again_in_an_existing_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "a" / "b"))
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
     store, state = mod.load_guard_state()
     assert state == {}
     mod.save_guard_state(store, {"usd": {"last": 1.0}})
     assert mod.load_guard_state()[1] == {"usd": {"last": 1.0}}
+    mod.save_guard_state(store, {"usd": {"last": 2.0}})
+    assert mod.load_guard_state()[1] == {"usd": {"last": 2.0}}
+
+
+def test_a_zero_price_has_no_level():
+    assert mod._level({"buy": 0}) is None
 
 
 def snap(name, values, **extra):
