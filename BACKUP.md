@@ -10,7 +10,7 @@ python tools/backup_publish.py --deploy   # build, check and deploy
 ## Before
 
 1. Python 3.12 with `pip install --require-hashes -r requirements.txt`, Node 22, `git`, and `gh` signed in.
-2. Pause the scheduler if the outage may end while you work.
+2. Pause the scheduler first. It keeps asking for a new run about every 10 minutes, and each waiting run stops the backup. Then cancel the waiting run, or wait until it is 10 minutes old.
 3. Set these in the environment, with the same names as the repository secrets. Never put them on a command line or in a file in this folder.
    - Always: `GHEYMAT_PAYLOAD_KEY`, `GHEYMAT_SIGNING_KEY`
    - Optional: `GHEYMAT_STATE_KEY`
@@ -25,7 +25,7 @@ python tools/backup_publish.py --deploy   # build, check and deploy
 4. Builds and checks the feed in a temporary folder, which is always deleted.
 5. With `--deploy`, checks for an active run and a newer live feed again, then deploys.
 
-A refused run prints the reason and exits with code 3. It sends no messages, and it does not refresh history, forecasts or news. Market sizes of coins are left out until the normal runs are back.
+A refused run prints the reason and exits with code 3. It sends no messages, and it does not refresh history, forecasts or news. Until the normal runs are back, coin market sizes and the Syrian pound are left out.
 
 ## Options
 

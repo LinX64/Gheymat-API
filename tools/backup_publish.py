@@ -21,7 +21,7 @@ DAILY = "v1/daily.json"
 ACTIVE_WITHIN = 600
 KEYS = ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY")
 UNUSED = (*publish_loop.SNAPSHOT_KEYS, *publish_loop.MESSAGE_SECRETS, *publish_loop.STORE_SECRETS,
-          "FCM_SERVICE_ACCOUNT", "ANTHROPIC_API_KEY", "GHEYMAT_SOURCES")
+          "FCM_SERVICE_ACCOUNT", "ANTHROPIC_API_KEY", "GHEYMAT_SOURCES", "GHEYMAT_STATE_DIR")
 REFUSED = 3
 
 
@@ -153,6 +153,7 @@ def publish(loop, args, get, sealer: Sealer) -> int:
     if not args.deploy:
         loop.say("backup: dry run finished, nothing was deployed")
         return 0
+    loop.env.remove(f"{publish_loop.WRANGLER_DIR}/node_modules/.installed")
     loop.setup_cloudflare()
     if not loop.mirror:
         raise Refused("the deploy tool is unavailable")
@@ -173,8 +174,7 @@ def parse(argv) -> argparse.Namespace:
 
 def make_loop(env) -> publish_loop.Loop:
     environ = {name: value for name, value in os.environ.items() if name not in UNUSED}
-    environ.update(GHEYMAT_PLAIN="0", GHEYMAT_STATE_DIR=".feed-state",
-                   GHEYMAT_LIVE_STATE=".feed-state/live-guard.json", FLOOR_SECONDS="90")
+    environ.update(GHEYMAT_PLAIN="0", GHEYMAT_LIVE_STATE="live-guard.json", FLOOR_SECONDS="90")
     loop = publish_loop.Loop(env, environ, None, python=sys.executable)
     loop.iteration = 1
     loop.apply_knobs()
@@ -192,7 +192,6 @@ def main(argv=None, env=None, get=None) -> int:
         check_secrets(os.environ, args.deploy)
         os.chdir(work)
         Path("tools").symlink_to(Path(__file__).resolve().parent)
-        Path(".feed-state").mkdir()
         return publish(make_loop(env or publish_loop.Env()), args, get, Sealer.from_env())
     except Refused as reason:
         print(f"backup: refused, {reason}", file=sys.stderr)
