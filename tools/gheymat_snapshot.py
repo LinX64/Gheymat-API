@@ -17,6 +17,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gheymat_seal import Sealer, finite, load_published
+import cadence
 import crypto_history
 import crypto_markets
 import endpoints
@@ -466,9 +467,9 @@ def load_guard_state() -> tuple[tuple[Path, tuple[bytes, ...]] | None, dict]:
         return (path, key), {}
 
 
-def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) -> None:
+def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) -> bool:
     if store is None:
-        return
+        return False
     path, key = store
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -477,6 +478,8 @@ def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) 
         os.replace(tmp, path)
     except OSError as e:
         print(f"price guard: state not saved ({type(e).__name__})", file=sys.stderr)
+        return False
+    return True
 
 
 def price_conflicts(results: list[dict], previous: dict, instruments: list[dict],
@@ -519,6 +522,45 @@ def price_conflicts(results: list[dict], previous: dict, instruments: list[dict]
         keep = min(near, key=lambda n: max(near[n], ref) / min(near[n], ref)) if near else None
         drops[code] = set(levels) - {keep}
     return drops
+
+
+def shared_sells(live: dict, primary: dict) -> dict[str, tuple[dict, dict]]:
+    mine = {r["code"]: r for r in primary["rates"]}
+    return {r["code"]: (r, mine[r["code"]]) for r in live["rates"]
+            if _shared_usable(r) and _shared_usable(mine.get(r["code"]))}
+
+
+def price_holds(results: list[dict], state: dict, now: float) -> set[str]:
+    pair = {s["source"]: s for s in results}
+    if LIVE_NAME not in pair or PRIMARY_NAME not in pair:
+        return set()
+    held = set()
+    for code, rows in shared_sells(pair[LIVE_NAME], pair[PRIMARY_NAME]).items():
+        live, primary = map(_sell_of, rows)
+        entry = state.get(code, {})
+        ref = entry.get("confirmed")
+        if ref is None or _wild(live, primary):
+            continue
+        if abs(live - primary) <= REPLACE_PCT * primary:
+            entry.pop("split", None)
+            continue
+        live_nearer = max(live, ref) / min(live, ref) < max(primary, ref) / min(primary, ref)
+        since, _ = entry.pop("split", (now, now))
+        if live_nearer or since < now:
+            entry["split"] = [since, now]
+        if live_nearer and now - since < HOLD_SECONDS:
+            held.add(code)
+    return held
+
+
+def hold_can_end(now: float) -> bool:
+    return cadence.in_day_window(now) and cadence.in_day_window(now + HOLD_SECONDS)
+
+
+def equal_line(live: dict, primary: dict) -> str:
+    pairs = [(a, b) for a, b in shared_sells(live, primary).values() if a["kind"] == "currency"]
+    equal = sum((a["buy"], a["sell"]) == (b["buy"], b["sell"]) for a, b in pairs)
+    return f"inputs: {equal} of {len(pairs)} shared currencies equal"
 
 
 def note_carried(state: dict, codes: list[str], now: float) -> int:
@@ -1298,17 +1340,26 @@ def _publish(args) -> int:
         guard_state = {c: {"last": _level(r)} for c, r in last_rows.items() if _level(r) is not None}
     accepted: set[str] = set()
     conflicts = price_conflicts(results, last_rows, instruments, guard_state, now, accepted)
-    save_guard_state(store, guard_state)
+    held_live = price_holds(results, guard_state, now)
+    if not hold_can_end(now):
+        held_live = set()
+    if not save_guard_state(store, guard_state):
+        held_live = set()
+    live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
+    pair = {x["source"]: x for x in results}
+    both = LIVE_NAME in pair and PRIMARY_NAME in pair
+    if both:
+        print(equal_line(pair[LIVE_NAME], pair[PRIMARY_NAME]), file=sys.stderr)
+        if check_divergence(pair[LIVE_NAME], pair[PRIMARY_NAME], live_kept)[0] is None:
+            held_live = set()
     if live_first:
-        live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
-        results, _ = apply_live_first_guards(results, now, instruments, live_kept)
-    else:
-        pair = {x["source"]: x for x in results}
-        if LIVE_NAME in pair and PRIMARY_NAME in pair:
-            print(f"live: {count_apart(pair[LIVE_NAME], pair[PRIMARY_NAME])} codes "
-                  f"{round(DIVERGE_PCT * 100)}% apart", file=sys.stderr)
+        results, _ = apply_live_first_guards(results, now, instruments, live_kept | held_live)
+    elif both:
+        print(f"live: {count_apart(pair[LIVE_NAME], pair[PRIMARY_NAME])} codes "
+              f"{round(DIVERGE_PCT * 100)}% apart", file=sys.stderr)
     live_snap = next((s for s in results if s["source"] == LIVE_NAME), None)
     if live_snap is not None:
+        conflicts.update({c: {PRIMARY_NAME} for c in held_live})
         _note_clean()
         print(live_guard.status_line("ok", fp=rates_fingerprint(live_snap["rates"])))
     elif _LIVE_RUN["outcome"] is not None:
