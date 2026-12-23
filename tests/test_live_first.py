@@ -206,6 +206,7 @@ def run_main(monkeypatch, tmp_path, collect, args=(), min_direct=1):
     monkeypatch.setattr(mod, "fill_days", fake_fill)
     monkeypatch.setattr(mod, "recent_missing_dates", lambda daily, days: ["2026-11-01"])
     monkeypatch.setattr(mod, "backfill_dates", lambda daily, n: ["2026-10-01"])
+    monkeypatch.setattr(mod.crypto_history, "run", lambda *args, **kwargs: 0)
     monkeypatch.setattr(mod, "MIN_DIRECT", min_direct)
     for name in ("SEALER", "PLAIN_ALSO", "_DIST_ROOT"):
         monkeypatch.setattr(mod, name, getattr(mod, name))

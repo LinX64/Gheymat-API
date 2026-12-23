@@ -149,11 +149,12 @@ def test_document_has_the_contract_shape_and_source_dates():
     assert item["url"] == "https://a.example/a/b?utm_source=x" and item["source"] == "Source A" and item["title"] == "Oil prices rise sharply"
     assert item["publishedAt"] == "2026-11-09T09:00:00Z" and item["lang"] == "en"
     assert item["en"] == EN and item["fa"] == FA and len(item["en"]) <= 140 and len(item["fa"]) <= 140
-    assert item["effect"] is None and item["tagger"] is None
+    assert item["effect"] == "usd_up" and item["tagger"] == "claude-haiku-5-5"
     assert result["ids"] == [item["id"]] and result["new"] == 1
 
 
-def test_effect_stays_null_until_the_tag_eval_passes_then_follows_confidence(monkeypatch):
+def test_effect_follows_confidence_and_stays_null_when_tags_are_off(monkeypatch):
+    monkeypatch.setattr(news, "TAGS_ENABLED", False)
     store, _, _, _ = run([entry("Oil prices rise sharply", "1")])
     assert items(store)[0]["effect"] is None
     monkeypatch.setattr(news, "TAGS_ENABLED", True)
@@ -880,7 +881,8 @@ def archive(monkeypatch):
     return fake
 
 
-def test_shadow_direction_goes_to_the_archive_but_never_to_the_published_document(archive):
+def test_shadow_direction_goes_to_the_archive_but_never_to_the_published_document(archive, monkeypatch):
+    monkeypatch.setattr(news, "TAGS_ENABLED", False)
     env = {**ENV, "GHEYMAT_ARCHIVE_ROOT": "x"}
     entries = [entry("Oil prices rise sharply", "1")]
     store, _, _, _ = run(entries, env=env)

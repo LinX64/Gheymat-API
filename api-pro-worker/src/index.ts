@@ -187,6 +187,15 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
   const limit = limitFor(env, auth.record.plan);
   const reset = String(nextUtcMidnight(now));
   const quota = { "x-ratelimit-limit": String(limit), "x-ratelimit-reset": reset };
+  const day = utcDay(now);
+  const exhausted = (remaining: number) =>
+    fail(429, "daily_limit", {
+      ...quota,
+      "x-ratelimit-remaining": String(remaining),
+      "retry-after": String(Math.max(1, Number(reset) - Math.floor(now / 1000))),
+    });
+  const budget = await callDaily(env.DAILY, auth.hash, "peek", day, limit);
+  if (!budget.ok) return exhausted(budget.remaining);
 
   let served: { body: unknown } | { error: string; status: number };
   try {
@@ -198,14 +207,8 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
   }
   if ("error" in served && served.status !== 404) return fail(served.status, served.error, quota);
 
-  const counter = await callDaily(env.DAILY, auth.hash, utcDay(now), limit);
-  if (!counter.ok) {
-    return fail(429, "daily_limit", {
-      ...quota,
-      "x-ratelimit-remaining": String(counter.remaining),
-      "retry-after": String(Math.max(1, Number(reset) - Math.floor(now / 1000))),
-    });
-  }
+  const counter = await callDaily(env.DAILY, auth.hash, "hit", day, limit);
+  if (!counter.ok) return exhausted(counter.remaining);
   const counted = { ...quota, "x-ratelimit-remaining": String(counter.remaining) };
   if ("error" in served) return fail(served.status, served.error, counted);
   return json(200, served.body, counted);

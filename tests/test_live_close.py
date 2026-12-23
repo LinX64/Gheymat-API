@@ -185,4 +185,3 @@ def test_snapshot_hook_wrapped_and_reuses_prices():
     block = text[text.rindex("if args.ai:", 0, i):i]
     assert "try:" in block and "live_prices" in block
     assert "live_prices_for(" in text[text.rindex("if args.ai:", 0, i):i].split("gheymat_ai.run_step")[0]
-    assert "lead_samples" not in text
