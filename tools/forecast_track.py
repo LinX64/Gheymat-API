@@ -15,6 +15,7 @@ TRACK_LIMIT = 12
 FINAL_AFTER_DAYS = 7
 WEEK_START = 5
 COIN_KEY = "coins"
+WEEKLY_KEY = "weekly"
 TRACK_KEYS = ("basisDate", "target", "likely", "low", "high", "actual", "hit")
 
 _warned = False
@@ -91,9 +92,10 @@ def _with_backup(path: Path, key: bytes, records: list[dict]) -> list[dict] | No
     for r in older:
         newer = merged.get(r["date"], {})
         merged[r["date"]] = {**newer, **r, "codes": {**newer.get("codes", {}), **r.get("codes", {})}}
-        coins = {**newer.get(COIN_KEY, {}), **r.get(COIN_KEY, {})}
-        if coins:
-            merged[r["date"]][COIN_KEY] = coins
+        for key in (COIN_KEY, WEEKLY_KEY):
+            kept = {**newer.get(key, {}), **r.get(key, {})}
+            if kept:
+                merged[r["date"]][key] = kept
     return [merged[d] for d in sorted(merged)]
 
 
