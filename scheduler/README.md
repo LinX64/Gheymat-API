@@ -1,6 +1,6 @@
 # Publish scheduler
 
-A Cloudflare Worker that is the only thing that starts the publish workflow, on a one-minute cron. Each minute it checks whether a publish run is already active and whether the publishing window is open. If no run is active and the window is open, it dispatches the publish workflow. Otherwise it does nothing.
+A Cloudflare Worker that is the only thing that starts the publish workflow, on a one-minute cron. Each minute it checks whether a publish run is already active and whether the publishing window is open. If no run is active and the window is open, it dispatches the publish workflow. In the day window it also queues one run behind the run in progress, so the next one starts as soon as that one ends. Otherwise it does nothing.
 
 The workflow's own window step stays authoritative. It still decides whether to publish, so the Worker only starts runs; it never publishes on its own.
 
@@ -37,6 +37,7 @@ All times are Tehran time.
 ## Behaviour
 
 - Inside the window (day window or a night slot), each minute: if any run of the publish workflow is active (created in the last 10 minutes and not completed), do nothing (`active`).
+- In the day window, if the only open run has started and the last finished run did not fail, dispatch one more (`queued`). The workflow runs one at a time, so it waits for the current run. After a red run nothing is queued, so the backoff below still applies.
 - If the newest run ended red or timed out in the last 10 minutes, wait (`backoff`), so a persistent failure does not become one red run a minute.
 - Otherwise dispatch the workflow on `master` (`dispatched`). Outside the window it makes no calls (`closed`).
 - Any `error:*` result makes the cron invocation fail, so it shows as a failure in the Worker's Cron Events. `error:401` or `error:403` usually means the token expired.
@@ -50,6 +51,6 @@ The agent cannot do these steps. Run them yourself.
 2. Create a fine-grained GitHub token: resource owner `LinX64`, only the repository `Gheymat-API`, repository permission Actions read and write (Metadata read is added automatically), and an expiry date. Put the expiry in your calendar.
 3. From `scheduler/`, run `npx wrangler login`, then `npx wrangler deploy`.
 4. Copy the token, then run `pbpaste | npx wrangler secret put GH_DISPATCH_TOKEN`, then clear the clipboard. Never type the token on a command line and never commit it.
-5. In the GitHub Actions tab, check that runs with the event `workflow_dispatch` appear when no run is active. In the Cloudflare dashboard, open the Worker's logs or Cron Events and check for `active`, `dispatched` or `backoff` each minute inside the window.
+5. In the GitHub Actions tab, check that runs with the event `workflow_dispatch` appear when no run is active. In the Cloudflare dashboard, open the Worker's logs or Cron Events and check for `active`, `queued`, `dispatched` or `backoff` each minute inside the window.
 6. Renewal: when the token expires the Worker reports `error:401`. Create a new token and repeat step 4.
 7. Rollback: run `npx wrangler delete`. Nothing else starts the publish workflow, so start it by hand (`workflow_dispatch`) until the Worker is back.
