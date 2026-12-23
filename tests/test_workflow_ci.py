@@ -11,7 +11,7 @@ def test_pytest_step_prints_python_coverage_with_an_exact_pin():
     match = re.search(r"- name: Tests \(.*Python only\)\n(.*?)(?=\n      - name:)", TEXT, re.S)
     assert match
     step = match.group(1)
-    assert "pytest -q -n auto --durations=15 --cov=tools --cov-report=term --cov-fail-under=94\n" in step + "\n"
+    assert "pytest -q -n auto --durations=15 --cov=tools --cov-report=term-missing --cov-fail-under=94\n" in step + "\n"
     assert "COVERAGE_CORE: sysmon\n" in step
     assert "pytest" not in (ROOT / "requirements.txt").read_text()
     assert re.search(r"^pytest-cov==\d+\.\d+\.\d+", (ROOT / "requirements-dev.txt").read_text(), re.M)

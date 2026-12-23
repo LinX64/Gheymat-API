@@ -1,0 +1,110 @@
+{
+  "live_guard": {
+    "file": "tools/live_guard.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_live_guard.py",
+      "tests/test_live_first.py",
+      "tests/test_price_guard.py"
+    ]
+  },
+  "rate_checks": {
+    "file": "tools/rate_checks.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_rate_checks.py"
+    ]
+  },
+  "usd_ticker": {
+    "file": "tools/usd_ticker.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_usd_ticker.py",
+      "tests/test_invalid_values.py",
+      "tests/test_crypto_markets.py"
+    ]
+  },
+  "gheymat_seal": {
+    "file": "tools/gheymat_seal.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_gheymat_seal.py",
+      "tests/test_sealed_vectors.py",
+      "tests/test_invalid_values.py",
+      "tests/test_verify_sealed.py"
+    ]
+  },
+  "verify_sealed": {
+    "file": "tools/verify_sealed.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_verify_sealed.py",
+      "tests/test_assemble_site.py",
+      "tests/test_invalid_values.py",
+      "tests/test_feed_sync.py"
+    ]
+  },
+  "window": {
+    "file": "tools/window.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_window_scripts.py",
+      "tests/test_window_fixture.py"
+    ]
+  },
+  "cadence": {
+    "file": "tools/cadence.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_cadence.py",
+      "tests/test_window_fixture.py",
+      "tests/test_window_scripts.py"
+    ]
+  },
+  "price_holds": {
+    "file": "tools/gheymat_snapshot.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_price_guard.py",
+      "tests/test_live_first.py",
+      "tests/test_gheymat_snapshot.py"
+    ],
+    "names": [
+      "_sell_of",
+      "_shared_usable",
+      "_wild",
+      "_level",
+      "load_guard_state",
+      "save_guard_state",
+      "price_conflicts",
+      "price_holds",
+      "hold_can_end",
+      "note_carried",
+      "WILD_FACTOR",
+      "HOLD_SECONDS",
+      "HOLD_GAP_SECONDS",
+      "STALE_CARRY_SECONDS"
+    ]
+  },
+  "price_compare": {
+    "file": "tools/gheymat_snapshot.py",
+    "minimum": 0,
+    "tests": [
+      "tests/test_price_guard.py",
+      "tests/test_live_first.py",
+      "tests/test_gheymat_snapshot.py"
+    ],
+    "names": [
+      "check_divergence",
+      "count_apart",
+      "core_fingerprint",
+      "apply_live_first_guards",
+      "rates_fingerprint",
+      "shared_sells",
+      "equal_line",
+      "DIVERGE_CODES",
+      "DIVERGE_PCT",
+      "REPLACE_PCT"
+    ]
+  }
+}
