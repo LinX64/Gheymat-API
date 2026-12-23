@@ -251,7 +251,7 @@ def test_the_report_survives_a_missing_or_broken_log(tmp_path, env):
     assert ws.report(tmp_path / "none", env, DAILY, print) is None
     lines = []
     (tmp_path / ft.FILE_NAME).write_bytes(b"broken")
-    assert ws.report(tmp_path, env, DAILY, lines.append) is None and lines == ["report: weekly failed (ValueError)"]
+    assert ws.report(tmp_path, env, DAILY, lines.append) is None and lines == ["report: weekly failed (Error)"]
 
 
 def test_weekly_entries_never_reach_the_published_track_or_the_live_totals(env):
