@@ -162,7 +162,8 @@ def test_fingerprint_is_twelve_characters_and_ignores_row_order():
 
 
 def held(state, live, primary):
-    return mod.price_holds(results(live, primary), state, NOW)
+    both = [snap(name, {"usd": value}) for name, value in ((LIVE, live), (PRIMARY, primary)) if value is not None]
+    return mod.price_holds(both, state, NOW)
 
 
 def test_no_hold_without_both_sources():
