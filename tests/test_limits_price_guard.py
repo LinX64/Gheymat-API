@@ -20,10 +20,6 @@ def conflicts(state, live=None, primary=None, previous=None, now=NOW, instrument
     return mod.price_conflicts(results(live, primary), previous or {}, [instrument], state, now, accepted)
 
 
-def pair(sells, buy=1):
-    return {"rates": [{"code": f"c{i}", "buy": buy, "sell": s} for i, s in enumerate(sells)]}
-
-
 @pytest.mark.parametrize("value,expected", [(0, None), (0.5, 0.5), (True, None), ("5", None), (None, None)])
 def test_only_positive_numbers_are_sell_prices(value, expected):
     assert mod._sell_of({"sell": value}) == expected

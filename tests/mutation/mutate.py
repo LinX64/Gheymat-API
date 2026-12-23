@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import ast
 import json
-import math
 import os
 import queue
 import re
@@ -195,22 +194,25 @@ def needs_full(changed_files: list[str], tests: list[str]) -> bool:
                for f in changed_files)
 
 
-def is_allowed(mutant: dict, file: str, allow: list[dict]) -> bool:
-    return any(a["file"] == file and a["line"] == mutant["text"] and a["change"] == mutant["change"] and a["reason"]
-               for a in allow)
+def unexcused(results: list[dict], file: str, allow: list[dict]) -> list[dict]:
+    spare = [(a["line"], a["change"]) for a in allow if a["file"] == file and a["reason"]]
+    live = []
+    for mutant in results:
+        key = (mutant["text"], mutant["change"])
+        if mutant["outcome"] == "survived" and key in spare:
+            spare.remove(key)
+        else:
+            live.append(mutant)
+    return live
 
 
 def judge(results: list[dict], file: str, allow: list[dict], minimum: float, full: bool) -> tuple[bool, str]:
-    live = [m for m in results if not (m["outcome"] == "survived" and is_allowed(m, file, allow))]
+    live = unexcused(results, file, allow)
     count = {name: sum(m["outcome"] == name for m in live) for name in ("killed", "survived", "timeout", "error")}
     total = len(live)
     detected = count["killed"] + count["timeout"]
     score = 100 * detected / total if total else 100.0
-    if full:
-        passed = score >= minimum
-    else:
-        passed = count["survived"] <= math.ceil(total * (100 - minimum) / 100 - 1e-9)
-    passed = passed and not count["error"]
+    passed = score >= minimum and not count["error"]
     report = [f"{file} ({'all' if full else 'changed lines'}): {total} mutants, {count['killed']} killed, "
               f"{count['survived']} survived, {count['timeout']} timeout, {count['error']} error, "
               f"{len(results) - total} equivalent, score {score:.1f}%, minimum {minimum}%"]

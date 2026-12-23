@@ -1,5 +1,4 @@
 import threading
-import time
 from concurrent.futures import wait as real_wait
 
 import usd_ticker as ut

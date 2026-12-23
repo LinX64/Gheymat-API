@@ -56,7 +56,8 @@ def test_gate_counts_allowed_survivors_and_errors():
     allow = [{"file": "f", "line": "return n > 10", "change": "10 -> 11", "reason": "equivalent"}]
     assert mutate.judge([killed, survivor], "f", [], 90, True)[0] is False
     assert mutate.judge([killed, survivor], "f", allow, 100, True)[0] is True
-    assert mutate.judge([killed, survivor], "f", [], 90, False)[0] is True
+    assert mutate.judge([killed, survivor], "f", [], 90, False)[0] is False
+    assert mutate.judge([killed, survivor, survivor], "f", allow, 100, False)[0] is False
     assert mutate.judge([killed, survivor], "f", [], 100, False)[0] is False
     assert mutate.judge([dict(killed, outcome="error")], "f", [], 0, True)[0] is False
 

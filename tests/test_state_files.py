@@ -1,7 +1,6 @@
 import base64
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
@@ -180,10 +179,6 @@ def test_a_history_failure_never_stops_the_publish(tmp_path):
     assert mc.run(str(tmp_path), [{"code": "gram", "kind": "gold", "price": 1.0}], datetime.now(timezone.utc),
                   quiet, quiet, logs.append, store) == 0
     assert logs == ["history: gold and coin closes skipped: OSError"]
-
-
-def archive_day(sell):
-    return {"azadi": {"buy": sell - 1, "sell": sell}}
 
 
 def test_coin_source_keys_are_read_from_a_dated_file(tmp_path, capsys):
