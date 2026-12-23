@@ -630,7 +630,7 @@ def test_no_hold_when_the_timer_cannot_be_saved(monkeypatch, tmp_path, mode, bro
 @MODES
 def test_equal_inputs_are_logged_as_counts_only(monkeypatch, tmp_path, capsys, mode):
     codes = CODES + ["gram"]
-    publish(monkeypatch, tmp_path, {"usd": 1.01, "eur": 1.1}, {}, previous=codes, mode=mode, codes=codes)
+    publish(monkeypatch, tmp_path, {"usd": 1.01, "gbp": 1.1}, {}, previous=codes, mode=mode, codes=codes)
     assert f"inputs: {len(CODES) - 2} of {len(CODES)} shared currencies equal\n" in capsys.readouterr().err
 
 
