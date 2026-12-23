@@ -190,7 +190,6 @@ def serve(minutes=30, **kwargs):
 
 def test_default_cadence_and_mark_change():
     loop, env = make(30, mirror=True)
-    env.script["slow"] = 1
     code = loop.serve()
     assert code == 0
     builds = env.times("prices")
@@ -211,7 +210,6 @@ def zip_gaps(values):
 
 def test_live_first_cadence_with_floor_and_jitter():
     loop, env = make(30, GHEYMAT_ORDER="live-first")
-    env.script["slow"] = 1
     env.jitter = 15
     loop.serve()
     stamps = sorted(env.times("prices"))
@@ -219,7 +217,6 @@ def test_live_first_cadence_with_floor_and_jitter():
     assert gaps and all(90 <= gap <= 120 for gap in gaps)
     assert set(env.rand_args) == {(-15, 15)}
     loop, env = make(30, GHEYMAT_ORDER="live-first")
-    env.script["slow"] = 1
     env.jitter = -15
     loop.serve()
     gaps = zip_gaps(sorted(env.times("prices")))
@@ -246,7 +243,6 @@ def test_live_first_from_date_switches_on():
 
 def test_quiet_state_falls_back_to_180():
     loop, env = make(30, GHEYMAT_ORDER="live-first")
-    env.script["slow"] = 1
     env.files[LIVE] = json.dumps({"quiet_until": T0 + 10**6})
     loop.serve()
     gaps = zip_gaps(sorted(env.times("prices")))
@@ -478,13 +474,24 @@ def test_quick_retry_not_counted_towards_limit():
     assert loop.failures < 5
 
 
-def test_news_refresh_forces_a_publish_then_the_slow_lane():
+def news_refresh_run(start):
     loop, env = make(10)
+    env.t = start
     env.outputs["news"] = lambda n: "news: refreshed\n" if n == 1 else "news: unchanged\n"
     loop.serve()
     assert any(line == "#1 news refreshed" for line in env.lines)
     assert 45 <= env.times("prices")[1] - env.times("prices")[0] < 60
-    assert env.times("slow")[1] >= env.times("deploy")[1]
+    index = [i for i, kind in enumerate(env.kinds()) if kind == "slow"][1]
+    return [kind for kind in env.kinds()[:index] if kind in ("prices", "deploy")]
+
+
+def test_news_refresh_in_the_day_window_deploys_before_the_slow_lane():
+    assert news_refresh_run(tehran(7, 10))[-1] == "deploy"
+
+
+def test_news_refresh_outside_the_day_window_runs_the_slow_lane_first():
+    before_slow = news_refresh_run(T0)
+    assert before_slow == ["prices", "deploy"]
 
 
 def test_news_child_log_lines_are_echoed():

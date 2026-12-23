@@ -799,8 +799,8 @@ class Loop:
         if self.want_fetch:
             self.restore()
         self.clean = False
-        cold = self.fresh_restore
-        if cold and self.have_dist:
+        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
+        if slow_first and self.have_dist:
             self.run_slow_lane(now)
         code = self.build()
         build_seconds = self.env.now() - now
@@ -874,7 +874,7 @@ class Loop:
                 self.grace = False
         self.last_publish = now
         if code == 0 and not self.force:
-            if not cold and self.run_slow_lane(now):
+            if not slow_first and self.run_slow_lane(now):
                 self.force = True
             self.refresh_news()
         if not self.slow_alarm and self.env.now() - self.slow_ok_at > SLOW_LANE_ALARM:
