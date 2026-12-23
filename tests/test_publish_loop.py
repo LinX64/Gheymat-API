@@ -1624,3 +1624,11 @@ def test_message_step_is_skipped_when_time_is_short():
     loop.hard = env.t + pl.CHAIN_RESERVE + 10
     loop.notify()
     assert env.calls == [] and env.lines == ["notify: skipped"]
+
+
+def test_alerts_are_checked_before_the_deploy(monkeypatch):
+    loop, env = make(3)
+    seen = []
+    monkeypatch.setattr(pl.live_notify, "run_alerts", lambda *args, **kwargs: seen.append(env.kinds()[:]) or False)
+    loop.serve()
+    assert seen and "deploy" not in seen[0]

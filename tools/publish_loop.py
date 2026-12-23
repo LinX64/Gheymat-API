@@ -12,6 +12,7 @@ from pathlib import Path
 
 import cadence
 import fcm_hint
+import live_notify
 
 HINT_MIN_SECONDS = 20
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -751,6 +752,12 @@ class Loop:
             return
         fcm_hint.run(self.environ, "dist", self.environ.get("GHEYMAT_STATE_DIR", ""), log=self.say, now=self.env.now())
 
+    def send_alerts(self, read_at):
+        left = self.time_left()
+        if left is not None and left < HINT_MIN_SECONDS:
+            return
+        live_notify.run_alerts(self.environ, "dist", read_at, log=self.say)
+
     def notify(self):
         if not any(self.environ.get(name) for name in MESSAGE_SECRETS):
             return
@@ -806,6 +813,7 @@ class Loop:
         build_seconds = self.env.now() - now
         if code == 0:
             self.clean = True
+            self.send_alerts(now)
             pages_wanted = self.pages_mode == "every" or (self.pages_mode == "shell" and not self.pages_tried)
             if pages_wanted:
                 self.pages_tried = True
