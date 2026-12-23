@@ -129,7 +129,8 @@ def mutated_source(source: str, index: int, names=None) -> str:
 def run_tests(copy: Path, tests: list[str], timeout: float) -> int | None:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0")
-    command = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", *tests]
+    command = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider",
+               f"--basetemp={copy / '.basetemp'}", *tests]
     process = subprocess.Popen(command, cwd=copy, env=env, start_new_session=True,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

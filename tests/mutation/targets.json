@@ -3,6 +3,7 @@
     "file": "tools/live_guard.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_live_guard.py",
       "tests/test_live_guard.py",
       "tests/test_live_first.py",
       "tests/test_price_guard.py"
@@ -12,6 +13,7 @@
     "file": "tools/rate_checks.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_checks.py",
       "tests/test_rate_checks.py"
     ]
   },
@@ -19,6 +21,7 @@
     "file": "tools/usd_ticker.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_usd.py",
       "tests/test_usd_ticker.py",
       "tests/test_invalid_values.py",
       "tests/test_crypto_markets.py"
@@ -28,6 +31,7 @@
     "file": "tools/gheymat_seal.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_seal.py",
       "tests/test_gheymat_seal.py",
       "tests/test_sealed_vectors.py",
       "tests/test_invalid_values.py",
@@ -38,6 +42,7 @@
     "file": "tools/verify_sealed.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_seal.py",
       "tests/test_verify_sealed.py",
       "tests/test_assemble_site.py",
       "tests/test_invalid_values.py",
@@ -56,6 +61,7 @@
     "file": "tools/cadence.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_checks.py",
       "tests/test_cadence.py",
       "tests/test_window_fixture.py",
       "tests/test_window_scripts.py"
@@ -65,6 +71,7 @@
     "file": "tools/gheymat_snapshot.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_price_guard.py",
       "tests/test_price_guard.py",
       "tests/test_live_first.py",
       "tests/test_gheymat_snapshot.py"
@@ -90,6 +97,7 @@
     "file": "tools/gheymat_snapshot.py",
     "minimum": 0,
     "tests": [
+      "tests/test_limits_price_guard.py",
       "tests/test_price_guard.py",
       "tests/test_live_first.py",
       "tests/test_gheymat_snapshot.py"

@@ -1,1 +1,80 @@
-[]
+[
+  {
+    "file": "tools/cadence.py",
+    "line": "def next_day_open(epoch, horizon_hours=24 * 8):",
+    "change": "24 -> 25",
+    "reason": "a day window always opens long before either horizon"
+  },
+  {
+    "file": "tools/cadence.py",
+    "line": "def next_day_open(epoch, horizon_hours=24 * 8):",
+    "change": "8 -> 9",
+    "reason": "a day window always opens long before either horizon"
+  },
+  {
+    "file": "tools/cadence.py",
+    "line": "def next_open(epoch, horizon_hours=24 * 8):",
+    "change": "24 -> 25",
+    "reason": "a day window always opens long before either horizon"
+  },
+  {
+    "file": "tools/cadence.py",
+    "line": "def next_open(epoch, horizon_hours=24 * 8):",
+    "change": "8 -> 9",
+    "reason": "a day window always opens long before either horizon"
+  },
+  {
+    "file": "tools/cadence.py",
+    "line": "t = epoch - (epoch + offset) % 3600 + 3600",
+    "change": "+ -> -",
+    "reason": "offset is 3.5 hours, so adding or subtracting it gives the same value modulo an hour"
+  },
+  {
+    "file": "tools/cadence.py",
+    "line": "for day in range(2):",
+    "change": "2 -> 3",
+    "reason": "a later start always exists within two days, so a third day never changes the minimum"
+  },
+  {
+    "file": "tools/cadence.py",
+    "line": "for hour, minute in slots_for((weekday + day) % 7):",
+    "change": "7 -> 8",
+    "reason": "the only wrap is Sunday to Monday, and both days have the same slots"
+  },
+  {
+    "file": "tools/usd_ticker.py",
+    "line": "pool.shutdown(wait=False, cancel_futures=True)",
+    "change": "True -> False",
+    "reason": "three jobs on three workers leave nothing queued to cancel"
+  },
+  {
+    "file": "tools/live_guard.py",
+    "line": "return False",
+    "change": "return value -> None",
+    "reason": "the only caller tests truthiness"
+  },
+  {
+    "file": "tools/live_guard.py",
+    "line": "def _num(value, default=0):",
+    "change": "0 -> 1",
+    "reason": "every call passes a default"
+  },
+  {
+    "file": "tools/live_guard.py",
+    "line": "wait = max(cool, retry_after or 0)",
+    "change": "0 -> 1",
+    "reason": "cool is always at least 900, so a floor of 0 or 1 never wins"
+  },
+  {
+    "file": "tools/verify_sealed.py",
+    "line": "sys.path.insert(0, str(Path(__file__).resolve().parent))",
+    "change": "0 -> 1",
+    "reason": "import path position does not change which module is found"
+  },
+  {
+    "file": "tools/verify_sealed.py",
+    "line": "for base, dirs, files in os.walk(site, followlinks=False):",
+    "change": "False -> True",
+    "reason": "a link is rejected while listing its parent, before the walk could follow it"
+  }
+]
