@@ -908,20 +908,28 @@ def write_long_history(out: Path, archive_file: Path, units: dict[str, int] | No
     rebuild = rebuild_long_history.enabled()
     dollar = rebuild_long_history.dollar_points(data) if rebuild else {}
     world = rebuild_long_history.load_world(archive_file.with_name("world_rates.json")) if rebuild else {}
+    copied = {p["ts"][:10]: p.get("sp") or p.get("bp")
+              for item in data if item.get("ab") == "usd" for p in item.get("ps", []) if p.get("ts")}
     written = 0
     for item in data:
         code = item.get("ab")
         unit = units.get(code, 1)
+        total = 0
         if rebuild and code:
             pts = rebuild_long_history.observed_points(item, dollar, unit)
+            total = len(pts)
         else:
             pts = []
             for p in item.get("ps", []):
                 price = p.get("sp") or p.get("bp")
                 if code and price and p.get("ts"):
-                    pts.append({"date": p["ts"][:10], "price": float(price) * unit})
+                    total += 1
+                    day = p["ts"][:10]
+                    if code != "usd" and day < "2018-01-01" and copied.get(day) == price:
+                        continue
+                    pts.append({"date": day, "price": float(price) * unit})
             pts.sort(key=lambda x: x["date"])
-        if len(pts) >= 10:
+        if total >= 10:
             doc = {"code": code, "days": len(pts), "points": pts, "source": "coarse-archive"}
             if rebuild:
                 derived = rebuild_long_history.derived_points(code, unit, dollar, world, {p["date"] for p in pts})
