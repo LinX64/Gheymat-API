@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.15.0 (2026-12-23)
+
+Groundwork release. No client changes needed.
+
+- Added long history rebuild, coin history with weekly ranges and server-side price alerts. All are switched off.
+
 ## 1.14.2 (2026-12-23)
 
 Channel and history release. No client changes needed.
