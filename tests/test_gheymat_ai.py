@@ -746,3 +746,18 @@ def test_a_crypto_entry_is_scored_below_display_precision(tmp_path, monkeypatch)
     summary = run_btc(store, tmp_path, day=7)
     assert summary["withheld"] == {"btc": "below-display-precision"}
     assert saved_entries(tmp_path, "btc")["2026-11-08"]["actual"] == 114.0 * 1e-6
+
+
+@pytest.mark.parametrize("sealing,publishing", [(False, False), (True, False), (False, True)])
+def test_coin_hooks_run_only_behind_their_switches(tmp_path, monkeypatch, sealing, publishing):
+    monkeypatch.setattr(ai.fc, "build_forecast", stub_build())
+    monkeypatch.setattr(ai.fc, "COIN_SEALING_ENABLED", sealing)
+    monkeypatch.setattr(ai.fc, "COIN_FORECASTS_ENABLED", publishing)
+    pts = stub_points(date(2026, 11, 8))
+    monkeypatch.setattr(ai.metal_closes, "joined", lambda *a, **k: {"azadi": pts})
+    store = Store()
+    summary = ai.publish(daily_from({"usd": pts}), store.write, store.load, NOW, archive_root=tmp_path,
+                         log=lambda *_: None)
+    assert ("v1/ai/forecast/azadi" in store.docs) is publishing
+    assert ("coins" in archive_records(tmp_path)[0]) is (sealing or publishing)
+    assert summary["published"] == ["usd"]

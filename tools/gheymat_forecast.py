@@ -41,6 +41,9 @@ COVERAGE_RECENT = (0.70, 0.90)
 UNUSUAL_PERCENTILE = 0.99
 FRIDAY = 4
 MAX_BASIS_TRADING_DAYS = 2
+COINS = ("emami", "azadi", "half", "quarter", "gerami")
+COIN_FORECASTS_ENABLED = False
+COIN_SEALING_ENABLED = False
 
 
 def clean_series(points):
@@ -412,3 +415,25 @@ def build_forecast(code, points, today, generated_at, history_close=None, method
         "signals": signals,
     }
     return doc, None
+
+
+def coin_forecast(code, points, today, generated_at):
+    recorded = [p for p in points if not p.get("backfill")]
+    if not recorded:
+        return None, "no-recorded-close"
+    return build_forecast(code, points, today, generated_at,
+                          history_close=max(recorded, key=lambda p: p["date"]))
+
+
+def publish_coin_forecasts(points_by_code, write_doc, today, generated_at):
+    published, withheld = [], {}
+    if not COIN_FORECASTS_ENABLED:
+        return published, withheld
+    for code in COINS:
+        doc, reason = coin_forecast(code, points_by_code.get(code, []), today, generated_at)
+        if doc is None:
+            withheld[code] = reason
+            continue
+        write_doc(f"v1/ai/forecast/{code}", doc)
+        published.append(code)
+    return published, withheld
