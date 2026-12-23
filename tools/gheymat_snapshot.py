@@ -651,6 +651,9 @@ def fetch_converter(session: requests.Session) -> dict | None:
     return table
 
 
+CROSS_BOUNDS = {"syp": (3000, 60000)}
+
+
 def compute_cross_rates(table: dict, eur_buy, eur_sell, instruments: list[dict]) -> list[dict]:
     if eur_buy is None or eur_sell is None:
         return []
@@ -664,6 +667,9 @@ def compute_cross_rates(table: dict, eur_buy, eur_sell, instruments: list[dict])
             continue
         rate = table.get(ins["bonbast_key"])
         if rate is None or not math.isfinite(rate) or rate <= 0:
+            continue
+        low, high = CROSS_BOUNDS.get(ins["code"], (0, math.inf))
+        if not low <= rate <= high:
             continue
         k = pivot / rate
         buy_raw = ins["unit"] * eur_buy * k

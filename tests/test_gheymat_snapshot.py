@@ -46,7 +46,7 @@ def test_build_snapshot_never_produces_computed_rows():
     instruments = mod.load_instruments()
     computed_codes = {i["code"] for i in instruments if i.get("computed")}
     assert computed_codes == {"pln", "nzd", "krw", "mxn", "zar", "idr", "czk", "huf", "gel", "uzs", "tjs", "kzt", "php", "vnd", "pkr",
-                              "bdt", "ron", "bgn", "isk", "brl", "ars"}
+                              "bdt", "ron", "bgn", "isk", "brl", "ars", "kgs", "tmt", "syp"}
     snap = mod.build_snapshot(RAW, instruments)
     assert {r["code"] for r in snap["rates"]}.isdisjoint(computed_codes)
 
@@ -126,6 +126,15 @@ def test_compute_cross_rates_formula_and_per_key_skip():
     assert by["pln"]["computed"] is True and by["pln"]["price"] is None
     assert by["pln"]["buy"] == round(1 * 294600 * (1.0 / 4.36856))
     assert by["pln"]["sell"] == round(1 * 294800 * (1.0 / 4.36856))
+
+
+def test_syrian_pound_is_dropped_when_the_table_changes_its_denomination():
+    instruments = [i for i in mod.load_instruments() if i["code"] in ("syp", "kgs")]
+    for syp, expected in ((13872.5, {"syp", "kgs"}), (138.725, {"kgs"}), (1387250.0, {"kgs"})):
+        rates = mod.compute_cross_rates({"EUR": 1.0, "SYP": syp, "KGS": 93.3}, 294600, 294800, instruments)
+        assert {r["code"] for r in rates} == expected
+    row = mod.compute_cross_rates({"EUR": 1.0, "SYP": 13872.5}, 294600, 294800, instruments)[0]
+    assert (row["unit"], row["buy"], row["sell"]) == (100, 2124, 2125)
 
 
 def test_compute_cross_rates_carries_unrounded_buy_raw_sell_raw():
