@@ -116,6 +116,9 @@ jobs:
           FCM_HINT_DRY_RUN: ${{ vars.FCM_HINT_DRY_RUN || '1' }}
           LIVE_NOTIFY_SECRET: ${{ secrets.LIVE_NOTIFY_SECRET }}
           LIVE_NOTIFY_URL: ${{ vars.LIVE_NOTIFY_URL }}
+          GHEYMAT_SERVER_ALERTS: ${{ vars.GHEYMAT_SERVER_ALERTS || 'off' }}
+          ALERTS_NOTIFY_URL: ${{ vars.ALERTS_NOTIFY_URL }}
+          GHEYMAT_LONG_HISTORY_REBUILD: ${{ vars.GHEYMAT_LONG_HISTORY_REBUILD || 'off' }}
           TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.TELEGRAM_BOT_TOKEN || '' }}
           TELEGRAM_ANDROID_LIVE: ${{ vars.TELEGRAM_ANDROID_LIVE }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

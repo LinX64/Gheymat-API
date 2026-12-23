@@ -194,3 +194,19 @@ def test_report_fails_cleanly_without_data(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("GHEYMAT_PAYLOAD_KEY", raising=False)
     monkeypatch.delenv("GHEYMAT_SIGNING_KEY", raising=False)
     assert rep.main(["--pages", str(tmp_path)]) == 2
+
+
+def test_coin_forecasts_are_off_by_default():
+    assert fc.COIN_FORECASTS_ENABLED is False
+    assert fc.COIN_SEALING_ENABLED is False
+    written = []
+    assert fc.publish_coin_forecasts({}, lambda *a: written.append(a), None, "") == ([], {})
+    assert written == []
+
+
+def test_a_coin_with_no_recorded_close_or_short_history_gets_no_estimate():
+    today = fc.date(2026, 1, 3)
+    old = [{"date": "2026-01-01", "price": 1.0, "backfill": True}]
+    assert fc.coin_forecast("azadi", old, today, "") == (None, "no-recorded-close")
+    short = [{"date": "2026-01-02", "price": 1.0}]
+    assert fc.coin_forecast("azadi", short, today, "") == (None, "history")

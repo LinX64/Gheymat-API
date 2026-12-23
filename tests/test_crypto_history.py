@@ -319,3 +319,30 @@ def test_later_coins_get_the_fallback_on_a_following_run():
     assert attempt(0) == ["BTC-USDT", "ETH-USDT", "SOL-USDT"] and store == {}
     assert attempt(7) == ["ADA-USDT", "BTC-USDT", "ETH-USDT"]
     assert "v1/history/ada" in store
+
+
+def stored_long():
+    return {"v1/longhistory/btc": {"points": [{"date": "2015-01-01", "price": 2.0,
+                                               "basis": "observed", "confidence": "unverified"}],
+                                   "derived": [], "gaps": []}}
+
+
+def test_long_document_keeps_the_old_shape_while_the_switch_is_off(monkeypatch):
+    monkeypatch.delenv(ch.rebuild_long_history.SWITCH_ENV, raising=False)
+    store = stored_long()
+    ch.run(Sess(Resp(KRAKEN)), BTC, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0)
+    doc = store["v1/longhistory/btc"]
+    assert set(doc) == {"code", "days", "points", "source"}
+    assert [p["date"] for p in doc["points"]] == ["2015-01-01", "2025-12-27"]
+    assert all(set(p) == {"date", "price"} for p in doc["points"])
+
+
+def test_long_document_labels_weekly_points_and_marks_gaps_when_switched_on(monkeypatch):
+    monkeypatch.setenv(ch.rebuild_long_history.SWITCH_ENV, "on")
+    store = stored_long()
+    ch.run(Sess(Resp(KRAKEN)), BTC, DAILY, store.get, store.__setitem__, today="2026-01-04", pace=0)
+    doc = store["v1/longhistory/btc"]
+    assert {(p["basis"], p["confidence"]) for p in doc["points"]} == {("observed", "unverified")}
+    assert doc["derived"] == []
+    assert doc["gaps"] == [{"from": 1978, "to": 2014, "reason": "no-data"},
+                           {"from": 2016, "to": 2024, "reason": "no-data"}]

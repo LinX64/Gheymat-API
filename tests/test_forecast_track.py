@@ -662,3 +662,45 @@ def test_an_entry_pending_in_the_copy_is_scored_again(tmp_path):
     assert logged(state)["actual"] is None
     ft.score_code(state, "usd", points_of((BASIS, 100.0), (TARGET, 105.0)))
     assert logged(state)["actual"] == 105.0 and logged(state)["hit"] is True
+
+
+def coin_doc(basis="2026-01-03", target="2026-01-10", low=90.0):
+    return {"code": "azadi", "basis": {"date": basis, "price": 100.0}, "target": target,
+            "low": low, "likely": 100.0, "high": 110.0, "method": "m"}
+
+
+def coin_state():
+    return {"records": {}, "changed": False, "dead": False}
+
+
+def test_coin_week_is_sealed_once_and_never_rewritten():
+    state = coin_state()
+    assert ft.seal_week(state, coin_doc(), "2026-01-03T10:00:00Z")
+    assert not ft.seal_week(state, coin_doc(low=1.0), "2026-01-03T11:00:00Z")
+    assert not ft.seal_week(state, coin_doc(basis="2026-01-05", target="2026-01-12"), "2026-01-05T10:00:00Z")
+    assert state["records"]["2026-01-03"]["coins"]["azadi"]["low"] == 90.0
+    assert list(state["records"]) == ["2026-01-03"]
+
+
+def test_coin_seal_is_refused_after_the_target_day():
+    assert not ft.seal_week(coin_state(), coin_doc(), "2026-01-10T00:00:00Z")
+
+
+def test_backfill_points_never_score_a_coin_seal():
+    state = coin_state()
+    ft.seal_week(state, coin_doc(), "2026-01-03T10:00:00Z")
+    old = [{"date": "2026-01-10", "price": 100.0, "backfill": True}]
+    day = ft.date(2026, 1, 11)
+    ft.seal_coins(state, {"azadi": old}, day, "2026-01-11T00:00:00Z", log=lambda *_: None)
+    assert ft.coin_scores(state)["azadi"] == {"sealed": 1, "scored": 0, "inside": 0}
+    ft.seal_coins(state, {"azadi": [{"date": "2026-01-10", "price": 100.0}]}, day,
+                              "2026-01-11T00:00:00Z", log=lambda *_: None)
+    assert ft.coin_scores(state)["azadi"] == {"sealed": 1, "scored": 1, "inside": 1}
+
+
+def test_currency_record_keeps_a_coin_seal_on_the_same_day():
+    state = coin_state()
+    ft.seal_week(state, coin_doc(), "2026-01-03T10:00:00Z")
+    ft.record_forecast(state, {**coin_doc(), "code": "usd"})
+    record = state["records"]["2026-01-03"]
+    assert set(record["codes"]) == {"usd"} and set(record["coins"]) == {"azadi"}
