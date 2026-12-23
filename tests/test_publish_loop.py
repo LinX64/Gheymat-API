@@ -486,7 +486,7 @@ def news_refresh_run(start):
 
 
 def test_news_refresh_in_the_day_window_deploys_before_the_slow_lane():
-    assert news_refresh_run(tehran(7, 10))[-1] == "deploy"
+    assert news_refresh_run(tehran(7, 10)) == ["prices", "deploy", "prices", "deploy"]
 
 
 def test_news_refresh_outside_the_day_window_runs_the_slow_lane_first():
