@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.14.1 (2026-12-23)
+
+Faster publishing release. No client changes needed.
+
+- Price updates no longer wait for the periodic history and forecast step during the day.
+
 ## 1.14.0 (2026-12-23)
 
 News effects release. No client changes needed.

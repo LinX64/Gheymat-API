@@ -66,6 +66,7 @@ STATE_FIELDS = (
     "want_fetch",
     "have_dist",
     "fresh_restore",
+    "slow_pending",
 )
 ALERT_PAGES = "Feed: Cloudflare deploy failing"
 ALERT_STORE = "Feed: store failing"
@@ -269,6 +270,7 @@ class Loop:
         self.slow_alarm = False
         self.fresh_restore = True
         self.force_slow = False
+        self.slow_pending = False
         self.floor_seconds = 90
         self.order = "default"
         self.started = 0
@@ -585,36 +587,52 @@ class Loop:
     def snapshot_argv(self, *arguments):
         return [self.python, SNAPSHOT, "--out", "dist", *arguments]
 
-    def build(self, now):
+    def caps(self):
+        return {"MARKET_CAPS_KEY": self.environ.get("MARKET_CAPS_KEY", "")}
+
+    def verify_dist(self):
+        return 0 if self.run_visible([self.python, VERIFY, "dist"]) == 0 else 90
+
+    def build(self):
         if not self.have_dist:
-            return 91, False
+            return 91
         self.env.clear_top("dist", KEPT_IN_DIST)
         self.env.touch("dist/.nojekyll")
+        code = self.run_visible(self.snapshot_argv(), **self.caps())
+        if code == 0:
+            code = self.verify_dist()
+        return code
+
+    def run_slow_lane(self, now):
         left = self.time_left()
-        slow = now >= self.slow_after and (
+        due = now >= self.slow_after and (
             self.fresh_restore or self.force_slow or now - self.last_slow >= SLOW_LANE_SPACING
         )
-        if slow and left is not None and left < SLOW_MIN_SECONDS:
-            slow = False
-        code = 0
-        caps = {"MARKET_CAPS_KEY": self.environ.get("MARKET_CAPS_KEY", "")}
-        if slow:
-            backfill = self.environ.get("BACKFILL") or "12"
-            code = self.run_visible(
-                self.snapshot_argv("--history", "--ai", "--defer-news", "--backfill", backfill, "--pace", "3"),
-                timeout=None if left is None else max(1, left - ITERATION_MIN),
-                **caps,
-            )
-            if code not in (0, 2, 3):
-                self.say(f"::warning::#{self.iteration} slow lane failed (code {code}), publishing prices only")
-                slow = False
-                self.slow_after = now + SLOW_LANE_BACKOFF
-                code = self.run_visible(self.snapshot_argv(), **caps)
-        else:
-            code = self.run_visible(self.snapshot_argv(), **caps)
+        if not due or (left is not None and left < SLOW_MIN_SECONDS):
+            return False
+        backfill = self.environ.get("BACKFILL") or "12"
+        code = self.run_visible(
+            self.snapshot_argv("--history", "--ai", "--defer-news", "--backfill", backfill, "--pace", "3"),
+            timeout=None if left is None else max(1, left - ITERATION_MIN),
+            **self.caps(),
+        )
+        if code != 0:
+            self.say(f"::warning::#{self.iteration} slow lane failed (code {code})")
+            self.slow_after = now + SLOW_LANE_BACKOFF
+        if self.verify_dist() != 0:
+            self.clean = False
+            self.have_dist = False
+            self.want_fetch = True
+            return False
         if code == 0:
-            code = 0 if self.run_visible([self.python, VERIFY, "dist"]) == 0 else 90
-        return code, slow
+            self.last_slow = now
+            self.slow_ok_at = now
+            self.slow_alarm = False
+            self.alerted.discard(ALERT_SLOW)
+            self.fresh_restore = False
+            self.force_slow = False
+            self.slow_pending = True
+        return code == 0
 
     def assemble_site(self):
         log = []
@@ -781,17 +799,13 @@ class Loop:
         if self.want_fetch:
             self.restore()
         self.clean = False
-        code, slow = self.build(now)
+        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
+        if slow_first and self.have_dist:
+            self.run_slow_lane(now)
+        code = self.build()
         build_seconds = self.env.now() - now
         if code == 0:
             self.clean = True
-            if slow:
-                self.last_slow = now
-                self.slow_ok_at = now
-                self.slow_alarm = False
-                self.alerted.discard(ALERT_SLOW)
-                self.fresh_restore = False
-                self.force_slow = False
             pages_wanted = self.pages_mode == "every" or (self.pages_mode == "shell" and not self.pages_tried)
             if pages_wanted:
                 self.pages_tried = True
@@ -810,7 +824,9 @@ class Loop:
                 self.cf_failures += 1
                 self.say(f"::warning::#{self.iteration} Cloudflare deploy unavailable ({self.cf_failures} in a row)")
             if self.store_active():
-                store_ok = self.sync_store(now, slow, ready)
+                store_ok = self.sync_store(now, self.slow_pending, ready)
+                if store_ok:
+                    self.slow_pending = False
                 if self.store_mode == "on":
                     self.store_failures = 0 if store_ok else self.store_failures + 1
             if pages_run or self.store_active():
@@ -858,6 +874,8 @@ class Loop:
                 self.grace = False
         self.last_publish = now
         if code == 0 and not self.force:
+            if not slow_first and self.run_slow_lane(now):
+                self.force = True
             self.refresh_news()
         if not self.slow_alarm and self.env.now() - self.slow_ok_at > SLOW_LANE_ALARM:
             self.say("::error::The slow lane has not succeeded for 90 minutes")
