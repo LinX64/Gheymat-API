@@ -21,6 +21,7 @@ VERIFY = "tools/verify_sealed.py"
 ASSEMBLE = "tools/assemble_site.py"
 WRANGLER_DIR = "tools/wrangler"
 WRANGLER = f"{WRANGLER_DIR}/node_modules/.bin/wrangler"
+WRANGLER_READY = f"{WRANGLER_DIR}/node_modules/.installed"
 CLOUDFLARE_PROJECT = "gheymat-feed"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
@@ -289,6 +290,7 @@ class Loop:
         self.hard = None
         self.push_timed_out = False
         self.save_warned = False
+        self.site_seconds = 0
 
     def bounded(self, timeout):
         if self.hard is None:
@@ -432,6 +434,9 @@ class Loop:
             self.mirror = False
             self.say("::warning::Cloudflare deploy is off: repository secrets are missing")
             return
+        if self.env.exists(WRANGLER_READY):
+            self.mirror = True
+            return
         install = ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
         installed = False
         tried = 0
@@ -454,6 +459,7 @@ class Loop:
             self.mirror = False
             self.say(f"::error::Cloudflare deploy is off: Wrangler install failed{' 3 times' if tried == 3 else ''}")
             return
+        self.env.touch(WRANGLER_READY)
         self.mirror = True
 
     def apply_knobs(self):
@@ -634,6 +640,7 @@ class Loop:
         return code == 0
 
     def assemble_site(self):
+        began = self.env.now()
         log = []
         self.env.rmtree("site")
         scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY",
@@ -648,6 +655,7 @@ class Loop:
             log.extend(output.splitlines())
             if code != 0:
                 return False, log
+        self.site_seconds = self.env.now() - began
         return True, log
 
     def deploy_cloudflare(self, now, build_seconds, ready, log):
@@ -679,7 +687,7 @@ class Loop:
             self.cf_failures = 0
             self.say(
                 f"#{self.iteration} cloudflare {self.clock(self.env.now())} "
-                f"(build {build_seconds}s, live {self.env.now() - now}s after detection)"
+                f"(build {build_seconds}s, site {self.site_seconds}s, live {self.env.now() - now}s after detection)"
             )
         else:
             self.cf_failures += 1

@@ -41,7 +41,8 @@ class FakeEnv:
         self.gh_commit_time = T0 - 100000
         self.jitter = 0
         self.rand_args = []
-        self.missing = set()
+        self.missing = {pl.WRANGLER_READY}
+        self.touched = []
 
     def now(self):
         return self.t
@@ -70,7 +71,7 @@ class FakeEnv:
         pass
 
     def touch(self, path):
-        pass
+        self.touched.append(path)
 
     def exists(self, path):
         return path not in self.missing
@@ -601,6 +602,30 @@ def test_wrangler_setup_success():
     assert "create" not in env.counts
 
 
+def test_an_installed_deploy_tool_is_reused():
+    env = FakeEnv()
+    env.missing.clear()
+    loop = pl.Loop(env, base_environ(), lambda: "", python="python")
+    assert loop.start() is True
+    assert loop.mirror is True
+    assert "npm" not in env.counts and env.touched == []
+
+
+@pytest.mark.parametrize("code,marks", [(0, [pl.WRANGLER_READY]), (1, [])])
+def test_only_a_finished_install_is_marked_as_ready(code, marks):
+    env = FakeEnv()
+    env.script["npm"] = code
+    pl.Loop(env, base_environ(), lambda: "", python="python").start()
+    assert env.touched == marks
+
+
+def test_the_publish_line_splits_the_build_and_site_time():
+    loop, env = make(1)
+    env.durations = {"prices": 2, "assemble": 3, "verify_site": 1, "deploy": 5}
+    loop.serve()
+    assert any("(build 2s, site 4s, live 11s after detection)" in line for line in env.lines)
+
+
 def test_wrangler_retries_then_succeeds():
     env = FakeEnv()
     env.script["npm"] = lambda n: 1 if n < 3 else 0
@@ -708,7 +733,7 @@ def test_message_formats():
     loop, env = make(2)
     env.durations["prices"] = 7
     loop.serve()
-    assert any(line.startswith("#1 cloudflare ") and "(build 7s, live 7s after detection)" in line
+    assert any(line.startswith("#1 cloudflare ") and "(build 7s, site 0s, live 7s after detection)" in line
                for line in env.lines)
     assert any(line.startswith("#1 published ") and line.endswith("Z") for line in env.lines)
 
