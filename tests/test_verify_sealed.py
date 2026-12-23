@@ -109,7 +109,7 @@ def test_production_public_key_constant_is_a_valid_ed25519_key():
     raw = base64.b64decode(vs.PUBLIC_KEY_B64)
     assert len(raw) == 32 and Ed25519PublicKey.from_public_bytes(raw)
     assert vs.LOGICAL == "v1/latest" and vs.MAX_AGE_SECONDS == 900
-    assert len(DIRECT) == 37 and len(OPTIONAL) == 70
+    assert len(DIRECT) == 37 and len(OPTIONAL) == 73
     assert {"eth", "xrp", "bch", "ltc", "bnb", "usdt", "pln"} <= set(OPTIONAL) and "btc" in DIRECT
 
 
@@ -119,7 +119,7 @@ def test_gate_passes_with_some_or_all_optional_rows_present(tmp_path, monkeypatc
     assert code == 0 and text == "verify_sealed: sealed v1/latest ok, 40 rates\n"
     publish(tmp_path, snapshot(DIRECT + OPTIONAL))
     code, text = run(monkeypatch, capsys, tmp_path)
-    assert code == 0 and text == "verify_sealed: sealed v1/latest ok, 107 rates\n"
+    assert code == 0 and text == "verify_sealed: sealed v1/latest ok, 110 rates\n"
 
 
 def test_gate_passes_a_hansha_snapshot_missing_the_bonbast_only_codes(tmp_path, monkeypatch, capsys):
