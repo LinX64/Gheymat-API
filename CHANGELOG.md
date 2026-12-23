@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.14.0 (2026-12-23)
+
+News effects release. No client changes needed.
+
+- News items with a high-confidence effect now publish it, so price-moving stories show in the apps. Only newly summarised stories carry it.
+- Paid API: the daily quota is checked before data is loaded, and subscription updates are applied in one place.
+- Paid API Worker: deploys from master through a checked workflow that waits for approval.
+- Faster pull request checks and dependency updates.
+
 ## 1.13.0 (2026-12-23)
 
 Forecast record release. No client changes needed.
