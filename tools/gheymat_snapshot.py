@@ -904,17 +904,24 @@ def write_long_history(out: Path, archive_file: Path, units: dict[str, int] | No
     except (ValueError, OSError):
         return 0
     units = units or {}
+    dollar = {p["ts"][:10]: p.get("sp") or p.get("bp")
+              for item in data if item.get("ab") == "usd" for p in item.get("ps", []) if p.get("ts")}
     written = 0
     for item in data:
         code = item.get("ab")
         unit = units.get(code, 1)
         pts = []
+        total = 0
         for p in item.get("ps", []):
             price = p.get("sp") or p.get("bp")
             if code and price and p.get("ts"):
-                pts.append({"date": p["ts"][:10], "price": float(price) * unit})
+                total += 1
+                day = p["ts"][:10]
+                if code != "usd" and day < "2018-01-01" and dollar.get(day) == price:
+                    continue
+                pts.append({"date": day, "price": float(price) * unit})
         pts.sort(key=lambda x: x["date"])
-        if len(pts) >= 10:
+        if total >= 10:
             write(out / "v1" / "longhistory" / code, {"code": code, "days": len(pts), "points": pts, "source": "coarse-archive"})
             written += 1
     return written
