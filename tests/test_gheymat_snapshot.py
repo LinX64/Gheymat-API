@@ -154,18 +154,52 @@ class _PoundReply:
 POUND_NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp()
 
 
-def test_pound_rate_is_read_once_in_six_hours_and_survives_a_failure(tmp_path):
+def test_pound_rate_is_refreshed_once_in_six_hours_and_survives_a_failure(tmp_path):
     session = _PoundSession(130.54)
-    assert mod.pound_rate(session, tmp_path, POUND_NOW) == 130.54
-    assert mod.pound_rate(session, tmp_path, POUND_NOW + 3600) == 130.54
+    mod.refresh_pound_rate(session, tmp_path, POUND_NOW)
+    mod.refresh_pound_rate(session, tmp_path, POUND_NOW + 3600)
     assert session.calls == 1
-    assert mod.pound_rate(_PoundSession(None), tmp_path, POUND_NOW + 25000) == 130.54
-    assert mod.pound_rate(_PoundSession(None), tmp_path, POUND_NOW + 9 * 86400) is None
+    mod.refresh_pound_rate(_PoundSession(None), tmp_path, POUND_NOW + 25000)
+    assert mod.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
 
 
-def test_pound_rate_refuses_old_pounds_and_a_missing_state(tmp_path):
-    assert mod.pound_rate(_PoundSession(13872.5), tmp_path, POUND_NOW) is None
-    assert mod.pound_rate(_PoundSession(130.54), None, POUND_NOW) is None
+def test_reading_the_pound_rate_never_asks_the_network(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(mod.time, "time", lambda: POUND_NOW)
+    instruments = [i for i in mod.load_instruments() if i["code"] in ("syp", "kgs")]
+    direct = [{"code": "eur", "buy": 294600, "sell": 294800}]
+    rows = mod.fetch_computed_rates(None, direct, instruments, lambda s: {"EUR": 1.0, "KGS": 93.3})
+    assert [r["code"] for r in rows] == ["kgs"]
+
+
+def test_a_stale_or_out_of_range_pound_file_is_ignored(tmp_path):
+    mod.refresh_pound_rate(_PoundSession(13872.5), tmp_path, POUND_NOW)
+    assert mod.pound_rate(tmp_path, POUND_NOW) is None
+    mod.refresh_pound_rate(_PoundSession(130.54), tmp_path, POUND_NOW + 25000)
+    assert mod.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
+    assert mod.pound_rate(tmp_path, POUND_NOW + 9 * 86400) is None
+    assert mod.pound_rate(None, POUND_NOW) is None
+
+
+def test_the_pound_attempt_is_saved_before_the_request(tmp_path):
+    seen = []
+
+    class Checking(_PoundSession):
+        def get(self, url, timeout=None):
+            seen.append(mod.json.loads((tmp_path / mod.POUND_FILE).read_text(encoding="utf-8"))["tried"])
+            return super().get(url, timeout)
+
+    mod.refresh_pound_rate(Checking(130.54), tmp_path, POUND_NOW)
+    assert seen == [POUND_NOW]
+
+
+def test_an_unwritable_state_folder_never_raises(tmp_path):
+    blocked = tmp_path / "file"
+    blocked.write_text("x", encoding="utf-8")
+    session = _PoundSession(130.54)
+    mod.refresh_pound_rate(session, blocked, POUND_NOW)
+    assert session.calls == 0
+    assert mod.pound_rate(blocked, POUND_NOW) is None
 
 
 def test_the_pound_row_never_uses_the_converter_value(monkeypatch):

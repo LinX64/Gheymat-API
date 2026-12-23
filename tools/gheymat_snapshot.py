@@ -621,6 +621,7 @@ POUND_FILE = "pound_rate.json"
 POUND_SECONDS = 6 * 3600
 POUND_MAX_AGE = 7 * 86400
 POUND_RANGE = (80, 260)
+POUND_DEADLINE = 8
 
 
 def parse_converter_table(obj) -> dict | None:
@@ -706,24 +707,45 @@ def cross_rate_pivot(session: requests.Session, results: list[dict], instruments
     return bonbast_eur_row(collect_sources(session, instruments, [LIVE_NAME], fetch=fetch))
 
 
-def pound_rate(session, state_dir, now: float) -> float | None:
-    path = Path(state_dir) / POUND_FILE if state_dir else None
+def read_pound(path: Path) -> tuple[float, str, float]:
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
-        tried, day, rate = float(saved["tried"]), str(saved["day"]), float(saved["rate"])
-    except (AttributeError, OSError, ValueError, KeyError, TypeError):
-        tried, day, rate = 0.0, "", 0.0
-    if path is not None and not 0 <= now - tried < POUND_SECONDS:
-        try:
-            r = session.get(endpoints.POUND_RATE, timeout=5)
-            r.raise_for_status()
-            row = r.json()[0]
-            if row["base"] == "EUR" and row["quote"] == "SYP" and POUND_RANGE[0] <= float(row["rate"]) <= POUND_RANGE[1]:
-                day, rate = date.fromisoformat(row["date"]).isoformat(), float(row["rate"])
-        except (requests.RequestException, ValueError, KeyError, TypeError, IndexError) as e:
-            print(f"pound rate: {type(e).__name__}", file=sys.stderr)
+        return float(saved["tried"]), str(saved["day"]), float(saved["rate"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0, "", 0.0
+
+
+def refresh_pound_rate(session, state_dir, now: float) -> None:
+    if not state_dir:
+        return
+    path = Path(state_dir) / POUND_FILE
+    tried, day, rate = read_pound(path)
+    if 0 <= now - tried < POUND_SECONDS:
+        return
+
+    def save():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"tried": now, "day": day, "rate": rate}), encoding="utf-8")
+
+    def request():
+        r = session.get(endpoints.POUND_RATE, timeout=5)
+        r.raise_for_status()
+        return r.json()[0]
+
+    try:
+        save()
+        row = gheymat_news.call_bounded(request, POUND_DEADLINE)
+        if row["base"] == "EUR" and row["quote"] == "SYP" and POUND_RANGE[0] <= float(row["rate"]) <= POUND_RANGE[1]:
+            day, rate = date.fromisoformat(row["date"]).isoformat(), float(row["rate"])
+            save()
+    except Exception as e:
+        print(f"pound rate: {type(e).__name__}", file=sys.stderr)
+
+
+def pound_rate(state_dir, now: float) -> float | None:
+    if not state_dir:
+        return None
+    _, day, rate = read_pound(Path(state_dir) / POUND_FILE)
     fresh = day >= datetime.fromtimestamp(now - POUND_MAX_AGE, timezone.utc).date().isoformat()
     return rate if fresh and POUND_RANGE[0] <= rate <= POUND_RANGE[1] else None
 
@@ -736,7 +758,7 @@ def fetch_computed_rates(session: requests.Session, direct_rates: list[dict], in
     table = (fetcher or fetch_converter)(session)
     if table is None:
         return []
-    table["SYP"] = pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), time.time())
+    table["SYP"] = pound_rate(os.environ.get("GHEYMAT_STATE_DIR"), time.time())
     return compute_cross_rates(table, eur["buy"], eur["sell"], instruments)
 
 
@@ -1434,6 +1456,8 @@ def _publish(args) -> int:
           f"fp {fingerprint}")
     sampled = dict(snapshot, rates=[r for r in snapshot["rates"] if r not in carried])
     print(f"intraday: {append_intraday(out, sampled, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
+    if args.history and not quiet:
+        refresh_pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), now)
     if args.history or args.backfill:
         dates = recent_missing_dates(daily, 7) if args.history else []
         if args.backfill and not quiet:
