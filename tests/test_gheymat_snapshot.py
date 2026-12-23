@@ -1,5 +1,6 @@
 import importlib.util
 import pathlib
+from datetime import datetime, timezone
 
 import pytest
 import requests
@@ -128,13 +129,54 @@ def test_compute_cross_rates_formula_and_per_key_skip():
     assert by["pln"]["sell"] == round(1 * 294800 * (1.0 / 4.36856))
 
 
-def test_syrian_pound_is_dropped_when_the_table_changes_its_denomination():
+class _PoundSession:
+    def __init__(self, rate, day="2026-12-23"):
+        self.rate, self.day, self.calls = rate, day, 0
+
+    def get(self, url, timeout=None):
+        self.calls += 1
+        if self.rate is None:
+            raise mod.requests.ConnectionError
+        return _PoundReply([{"date": self.day, "base": "EUR", "quote": "SYP", "rate": self.rate}])
+
+
+class _PoundReply:
+    def __init__(self, body):
+        self.body = body
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.body
+
+
+POUND_NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp()
+
+
+def test_pound_rate_is_read_once_in_six_hours_and_survives_a_failure(tmp_path):
+    session = _PoundSession(130.54)
+    assert mod.pound_rate(session, tmp_path, POUND_NOW) == 130.54
+    assert mod.pound_rate(session, tmp_path, POUND_NOW + 3600) == 130.54
+    assert session.calls == 1
+    assert mod.pound_rate(_PoundSession(None), tmp_path, POUND_NOW + 25000) == 130.54
+    assert mod.pound_rate(_PoundSession(None), tmp_path, POUND_NOW + 9 * 86400) is None
+
+
+def test_pound_rate_refuses_old_pounds_and_a_missing_state(tmp_path):
+    assert mod.pound_rate(_PoundSession(13872.5), tmp_path, POUND_NOW) is None
+    assert mod.pound_rate(_PoundSession(130.54), None, POUND_NOW) is None
+
+
+def test_the_pound_row_never_uses_the_converter_value(monkeypatch):
+    monkeypatch.setattr(mod, "pound_rate", lambda *args: None)
     instruments = [i for i in mod.load_instruments() if i["code"] in ("syp", "kgs")]
-    for syp, expected in ((13872.5, {"syp", "kgs"}), (138.725, {"kgs"}), (1387250.0, {"kgs"})):
-        rates = mod.compute_cross_rates({"EUR": 1.0, "SYP": syp, "KGS": 93.3}, 294600, 294800, instruments)
-        assert {r["code"] for r in rates} == expected
-    row = mod.compute_cross_rates({"EUR": 1.0, "SYP": 13872.5}, 294600, 294800, instruments)[0]
-    assert (row["unit"], row["buy"], row["sell"]) == (100, 2124, 2125)
+    direct = [{"code": "eur", "buy": 294600, "sell": 294800}]
+    table = {"EUR": 1.0, "SYP": 13872.5, "KGS": 93.3}
+    assert [r["code"] for r in mod.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))] == ["kgs"]
+    monkeypatch.setattr(mod, "pound_rate", lambda *args: 130.54)
+    rows = {r["code"]: r for r in mod.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))}
+    assert (rows["syp"]["buy"], rows["syp"]["sell"]) == (2257, 2258)
 
 
 def test_compute_cross_rates_carries_unrounded_buy_raw_sell_raw():

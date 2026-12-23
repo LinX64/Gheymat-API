@@ -10,7 +10,7 @@ import random
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -617,6 +617,12 @@ def changed_rows_line(previous, rates: list[dict], instruments: list[dict]) -> s
     return "Changed rows: " + ", ".join(f"{k} {n}" for k, n in counts.items()) + f" (of {len(rates)})"
 
 
+POUND_FILE = "pound_rate.json"
+POUND_SECONDS = 6 * 3600
+POUND_MAX_AGE = 7 * 86400
+POUND_RANGE = (80, 260)
+
+
 def parse_converter_table(obj) -> dict | None:
     if not isinstance(obj, dict):
         return None
@@ -651,9 +657,6 @@ def fetch_converter(session: requests.Session) -> dict | None:
     return table
 
 
-CROSS_BOUNDS = {"syp": (3000, 60000)}
-
-
 def compute_cross_rates(table: dict, eur_buy, eur_sell, instruments: list[dict]) -> list[dict]:
     if eur_buy is None or eur_sell is None:
         return []
@@ -667,9 +670,6 @@ def compute_cross_rates(table: dict, eur_buy, eur_sell, instruments: list[dict])
             continue
         rate = table.get(ins["bonbast_key"])
         if rate is None or not math.isfinite(rate) or rate <= 0:
-            continue
-        low, high = CROSS_BOUNDS.get(ins["code"], (0, math.inf))
-        if not low <= rate <= high:
             continue
         k = pivot / rate
         buy_raw = ins["unit"] * eur_buy * k
@@ -706,6 +706,28 @@ def cross_rate_pivot(session: requests.Session, results: list[dict], instruments
     return bonbast_eur_row(collect_sources(session, instruments, [LIVE_NAME], fetch=fetch))
 
 
+def pound_rate(session, state_dir, now: float) -> float | None:
+    path = Path(state_dir) / POUND_FILE if state_dir else None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        tried, day, rate = float(saved["tried"]), str(saved["day"]), float(saved["rate"])
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        tried, day, rate = 0.0, "", 0.0
+    if path is not None and not 0 <= now - tried < POUND_SECONDS:
+        try:
+            r = session.get(endpoints.POUND_RATE, timeout=5)
+            r.raise_for_status()
+            row = r.json()[0]
+            if row["base"] == "EUR" and row["quote"] == "SYP" and POUND_RANGE[0] <= float(row["rate"]) <= POUND_RANGE[1]:
+                day, rate = date.fromisoformat(row["date"]).isoformat(), float(row["rate"])
+        except (requests.RequestException, ValueError, KeyError, TypeError, IndexError) as e:
+            print(f"pound rate: {type(e).__name__}", file=sys.stderr)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"tried": now, "day": day, "rate": rate}), encoding="utf-8")
+    fresh = day >= datetime.fromtimestamp(now - POUND_MAX_AGE, timezone.utc).date().isoformat()
+    return rate if fresh and POUND_RANGE[0] <= rate <= POUND_RANGE[1] else None
+
+
 def fetch_computed_rates(session: requests.Session, direct_rates: list[dict], instruments: list[dict],
                           fetcher=None) -> list[dict]:
     eur = next((r for r in direct_rates if r["code"] == "eur"), None)
@@ -714,6 +736,7 @@ def fetch_computed_rates(session: requests.Session, direct_rates: list[dict], in
     table = (fetcher or fetch_converter)(session)
     if table is None:
         return []
+    table["SYP"] = pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), time.time())
     return compute_cross_rates(table, eur["buy"], eur["sell"], instruments)
 
 
