@@ -52,6 +52,23 @@ def test_publish_workflow_limits():
     assert "hashFiles('tools/wrangler/package-lock.json')" in publish
 
 
+def test_the_deploy_tool_cache_needs_an_exact_match_and_a_finished_install():
+    publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
+    steps = [part for part in publish.split("\n      - ") if "path: tools/wrangler/node_modules\n" in part]
+    assert len(steps) == 2
+    assert all("restore-keys" not in step for step in steps)
+    assert len({re.search(r"key: (.*)", step).group(1) for step in steps}) == 1
+    assert "hashFiles('tools/wrangler/node_modules/.installed') != ''" in steps[1]
+
+
+def test_the_loop_ends_before_its_step_is_killed():
+    publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
+    step = publish[publish.index("- name: Run loop"):]
+    minutes = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
+    hard = int(re.search(r'PUBLISH_HARD_SECONDS: "(\d+)"', step).group(1))
+    assert hard < minutes * 60
+
+
 def test_the_publish_install_includes_the_page_parser():
     lock = (ROOT / "requirements.txt").read_text()
     for name in ("beautifulsoup4", "soupsieve", "typing-extensions"):
