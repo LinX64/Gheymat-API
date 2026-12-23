@@ -260,3 +260,33 @@ test("closed just outside the friday noon slot", async () => {
   assert.equal(await tick(env, tehran(2026, 11, 20, 11, 59), f), "closed");
   assert.equal(f.calls.length, 0);
 });
+
+const REPORT_NOW = tehran(2026, 11, 20, 1, 0);
+
+test("every request carries its own 10 second timeout", async (t) => {
+  const made = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    const { signal } = new AbortController();
+    made.push({ ms, signal });
+    return signal;
+  });
+  const publish = makeFetch([{ status: 200, body: { workflow_runs: [] } }, { status: 204 }]);
+  const report = makeFetch([{ status: 204 }]);
+  await tick(env, OPEN_NOW, publish);
+  await tick(env, REPORT_NOW, report);
+  assert.deepEqual(made.map(({ ms }) => ms), [10000, 10000, 10000]);
+  [...publish.calls, ...report.calls].forEach((call, i) => assert.equal(call.init.signal, made[i].signal));
+});
+
+test("a request that hangs ends as a network error", async (t) => {
+  t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
+  const hangs = (url, init) => new Promise((resolve, reject) => {
+    if (init.signal?.aborted) reject(init.signal.reason);
+    else setTimeout(() => resolve({ ok: false, status: 599 }), 50);
+  });
+  const list = async () => ({ ok: true, status: 200, json: async () => ({ workflow_runs: [] }) });
+  const hangsOnPost = (url, init) => (init.method === "GET" ? list() : hangs(url, init));
+  assert.equal(await tick(env, OPEN_NOW, hangs), "error:network");
+  assert.equal(await tick(env, OPEN_NOW, hangsOnPost), "error:network");
+  assert.equal(await tick(env, REPORT_NOW, hangs), "error:network");
+});
