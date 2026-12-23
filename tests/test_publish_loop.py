@@ -412,7 +412,7 @@ def test_exit_three_ends_after_five():
     assert code == 2
     assert loop.nothing == 0
     assert any("Nothing could be published 5 times in a row" in line for line in env.lines)
-    assert env.counts["slow"] + env.counts.get("prices", 0) == 6
+    assert env.counts.get("slow", 0) + env.counts["prices"] == 6
 
 
 def test_exit_two_keeps_state_exit_three_drops_it():
@@ -469,6 +469,7 @@ def test_quick_retry_after_one_unpublished_iteration_and_limits():
 
 def test_quick_retry_not_counted_towards_limit():
     loop, env = make(60)
+    env.script["slow"] = 1
     env.script["prices"] = lambda n: 0 if n % 2 else 3
     loop.serve()
     assert loop.failures < 5
@@ -710,7 +711,7 @@ def test_cloudflare_unavailable_counts_when_mirror_off():
 
 def test_message_formats():
     loop, env = make(2)
-    env.durations["slow"] = 7
+    env.durations["prices"] = 7
     loop.serve()
     assert any(line.startswith("#1 cloudflare ") and "(build 7s, live 7s after detection)" in line
                for line in env.lines)

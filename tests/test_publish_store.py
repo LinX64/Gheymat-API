@@ -113,12 +113,17 @@ def test_off_mode_explicit_value_is_off():
 def test_shadow_syncs_once_per_build_with_matching_lane():
     loop, env, factory = build(40, GHEYMAT_STORE="shadow")
     loop.serve()
-    kinds = [kind for kind in env.kinds() if kind in ("slow", "prices")]
+    expected, pending = [], False
+    for kind in env.kinds():
+        if kind == "slow":
+            pending = True
+        elif kind == "prices":
+            expected.append(pending)
+            pending = False
     calls = sync_calls(factory)
     assert factory.attempts == 1
-    assert len(calls) == len(kinds)
-    assert [call[1] for call in calls] == [kind == "slow" for kind in kinds]
-    assert calls[0][1] is True and calls[0][0] == "site"
+    assert [call[1] for call in calls] == expected
+    assert any(expected) and calls[0][:2] == ("site", False)
 
 
 def test_shadow_after_verify_and_pages_deploy():
@@ -432,7 +437,7 @@ def test_no_emitted_line_contains_a_secret():
 
 def test_store_ok_line_format():
     loop, env, factory = build(3, GHEYMAT_STORE="on", GHEYMAT_PAGES="off")
-    env.durations["slow"] = 7
+    env.durations["prices"] = 7
     loop.serve()
     assert "#1 store ok (live 7s after detection)" in env.lines
     assert any(line.startswith("feed sync:") for line in env.lines)
