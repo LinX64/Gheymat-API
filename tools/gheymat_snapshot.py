@@ -1369,28 +1369,33 @@ def collect_planned(session, instruments: list[dict], now: float, quiet: bool) -
     return results, live_first
 
 
-def _publish(args) -> int:
-    out = Path(args.out)
-    global SEALER, PLAIN_ALSO, _DIST_ROOT
-    _DIST_ROOT = out
-    SEALER = Sealer.from_env()
-    PLAIN_ALSO = os.environ.get("GHEYMAT_PLAIN", "1") == "1"
-    print("sealed channel:", "on" if SEALER else "off (no keys)", "| plain files:", "on" if PLAIN_ALSO or SEALER is None else "off")
-    instruments = load_instruments()
-    session = requests.Session()
-    now = time.time()
-    quiet = live_first_active(now) and live_guard.is_quiet(_LIVE_STATE, now)
-    results, live_first = collect_planned(session, instruments, now, quiet)
+def _reader(out: Path):
+    return lambda logical: load_published(out, logical, SEALER)
+
+
+def _writer(out: Path):
+    return lambda logical, obj: write(out / logical, obj)
+
+
+def load_previous(out: Path) -> tuple[dict | None, dict]:
     previous, last_rows = None, {}
     try:
         previous = load_published(out, "v1/latest", SEALER)
         last_rows = {r["code"]: r for r in previous["rates"]}
     except Exception:
         pass
+    return previous, last_rows
+
+
+def open_guard(last_rows: dict) -> tuple[tuple[Path, tuple[bytes, ...]] | None, dict]:
     store, guard_state = load_guard_state()
     if not guard_state:
         guard_state = {c: {"last": _level(r)} for c, r in last_rows.items() if _level(r) is not None}
-    accepted: set[str] = set()
+    return store, guard_state
+
+
+def guard_results(results: list[dict], last_rows: dict, instruments: list[dict], store, guard_state: dict,
+                  now: float, live_first: bool, accepted: set[str]) -> tuple[list[dict], dict, set[str]]:
     conflicts = price_conflicts(results, last_rows, instruments, guard_state, now, accepted)
     held_live = price_holds(results, guard_state, now)
     if not hold_can_end(now):
@@ -1409,45 +1414,53 @@ def _publish(args) -> int:
     elif both:
         print(f"live: {count_apart(pair[LIVE_NAME], pair[PRIMARY_NAME])} codes "
               f"{round(DIVERGE_PCT * 100)}% apart", file=sys.stderr)
-    live_snap = next((s for s in results if s["source"] == LIVE_NAME), None)
+    return results, conflicts, held_live
+
+
+def report_live(live_snap: dict | None, quiet: bool) -> None:
     if live_snap is not None:
-        conflicts.update({c: {PRIMARY_NAME} for c in held_live})
         _note_clean()
         print(live_guard.status_line("ok", fp=rates_fingerprint(live_snap["rates"])))
     elif _LIVE_RUN["outcome"] is not None:
         print(live_guard.status_line(_LIVE_RUN["outcome"], _LIVE_RUN["kind"]))
     elif quiet:
         print(live_guard.status_line("quiet"))
-    if conflicts:
-        print(f"price guard: {len(conflicts)} codes", file=sys.stderr)
-        results = [dict(s, rates=[r for r in s["rates"] if s["source"] not in conflicts.get(r["code"], ())])
-                   for s in results]
-    snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
-    passed = list(snapshot["rates"])
+
+
+def drop_conflicts(results: list[dict], conflicts: dict) -> list[dict]:
+    if not conflicts:
+        return results
+    print(f"price guard: {len(conflicts)} codes", file=sys.stderr)
+    return [dict(s, rates=[r for r in s["rates"] if s["source"] not in conflicts.get(r["code"], ())])
+            for s in results]
+
+
+def carry_over(snapshot: dict, previous: dict | None, last_rows: dict, conflicts: dict,
+               instruments: list[dict]) -> list[dict]:
     present = {r["code"] for r in snapshot["rates"]}
     carried = [last_rows[c] for c in conflicts if c not in present and _level(last_rows.get(c)) is not None]
     snapshot["rates"] = merge_rates(snapshot["rates"], carried, instruments)
     if carried and snapshot["source"] == "none":
         snapshot["source"] = previous["source"]
-    if len(snapshot["rates"]) < MIN_DIRECT:
-        print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
-        return 2
-    fingerprint = rates_fingerprint(snapshot["rates"])
-    daily = load_daily(out)
-    shrank = archive_shrank(out, daily)
-    if shrank is not None:
-        print(f"archive state shrank from {shrank[0]} to {shrank[1]} days; refusing to publish", file=sys.stderr)
-        return 3
+    return carried
+
+
+def compute_rates(session: requests.Session, results: list[dict], snapshot: dict, conflicts: dict,
+                  instruments: list[dict], quiet: bool) -> list[dict]:
     try:
         pivot_row = None
         if not quiet and "eur" not in conflicts:
             pivot_row = cross_rate_pivot(session, results, instruments, time.time())
         if not quiet and pivot_row is None:
             pivot_row = next((r for r in snapshot["rates"] if r["code"] == "eur"), None)
-        computed_rates = [] if pivot_row is None else fetch_computed_rates(session, [pivot_row], instruments)
+        return [] if pivot_row is None else fetch_computed_rates(session, [pivot_row], instruments)
     except (ValueError, OverflowError, ArithmeticError) as e:
         print(f"converter: unexpected error computing cross-rates: {e}", file=sys.stderr)
-        computed_rates = []
+        return []
+
+
+def guard_computed(computed_rates: list[dict], passed: list[dict], carried: list[dict], last_rows: dict,
+                   instruments: list[dict], store, guard_state: dict, now: float, accepted: set[str]) -> list[dict]:
     held = price_conflicts([{"source": PRIMARY_NAME, "rates": computed_rates}], last_rows, instruments,
                            guard_state, now, accepted)
     held_rows = [last_rows[c] for c in held if _level(last_rows.get(c)) is not None]
@@ -1457,21 +1470,28 @@ def _publish(args) -> int:
             entry = guard_state.setdefault(r["code"], {})
             entry["last"] = _level(r)
             entry.pop("carried", None)
-    computed_rates += held_rows
-    carried += held_rows
+    carried.extend(held_rows)
     stale = note_carried(guard_state, [r["code"] for r in carried], now)
     save_guard_state(store, guard_state)
     if accepted:
         print(f"::warning::price guard: {len(accepted)} held values accepted")
     if stale:
         print(f"::warning::price guard: {stale} codes carried over {STALE_CARRY_SECONDS // 60} minutes")
+    return computed_rates + held_rows
+
+
+def add_tickers(session: requests.Session, snapshot: dict, computed_rates: list[dict], conflicts: dict,
+                instruments: list[dict]) -> tuple[dict, tuple[dict, dict]]:
     ticker_stats = ({}, {})
     usd_prices = usd_ticker.fetch(session, ticker_stats)
-    direct_rates = snapshot["rates"]
-    taken = {r["code"] for r in direct_rates} | set(conflicts)
+    taken = {r["code"] for r in snapshot["rates"]} | set(conflicts)
     snapshot["rates"] = merge_rates(snapshot["rates"], computed_rates + usd_ticker.new_rows(usd_prices, instruments, taken),
                                     instruments)
     usd_ticker.annotate(snapshot["rates"], usd_prices)
+    return usd_prices, ticker_stats
+
+
+def report_rows(previous: dict | None, snapshot: dict, direct_rates: list[dict], instruments: list[dict]) -> None:
     try:
         print(changed_rows_line(previous, snapshot["rates"], instruments))
     except Exception:
@@ -1480,9 +1500,10 @@ def _publish(args) -> int:
         print(rate_checks.line(previous, direct_rates, age_seconds(previous["fetchedAt"]) if previous else None))
     except Exception:
         print("rates check: n/a")
-    snapshot = finite(snapshot)
-    write(out / "v1" / "latest", snapshot)
-    write(out / "v1" / "instruments", instruments)
+
+
+def write_crypto_markets(out: Path, session: requests.Session, snapshot: dict, usd_prices: dict,
+                         ticker_stats: tuple[dict, dict]) -> None:
     usdt_toman = next((r.get("price") for r in snapshot["rates"] if r["code"] == "usdt" and r["quote"] == "toman"), None)
     try:
         markets = crypto_markets.build(usd_prices, ticker_stats, usdt_toman, utc_now_iso())
@@ -1496,71 +1517,74 @@ def _publish(args) -> int:
         except Exception as e:
             print(f"market-cap: skipped: {type(e).__name__}")
         write(out / crypto_markets.LOGICAL, markets)
+
+
+def write_pages(out: Path) -> None:
     try:
         import gheymat_messages
-        gheymat_messages.publish(lambda logical, obj: write(out / logical, obj))
+        gheymat_messages.publish(_writer(out))
     except Exception as e:
         print(f"messages: skipped: {type(e).__name__}")
     (out / "privacy.html").write_text(PRIVACY_HTML, encoding="utf-8")
     (out / "support.html").write_text(SUPPORT_HTML, encoding="utf-8")
-    print(f"latest: {len(snapshot['rates'])} rates ({' + '.join(str(v) for v in counts.values())} + {len(computed_rates)} computed), "
-          f"observed {snapshot['fetchedAt']}, "
-          f"fp {fingerprint}")
-    sampled = dict(snapshot, rates=[r for r in snapshot["rates"] if r not in carried])
-    print(f"intraday: {append_intraday(out, sampled, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
-    if args.history and not quiet:
-        refresh_pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), now)
-    if args.history or args.backfill:
-        dates = recent_missing_dates(daily, 7) if args.history else []
-        if args.backfill and not quiet:
-            dates += backfill_dates(daily, args.backfill)
-        dates = [] if quiet else list(dict.fromkeys(dates))
-        fetched = fill_days(session, daily, dates, args.pace)
-        save_daily(out, daily)
-        files = write_history_files(out, daily)
-        long_files = write_long_history(out, HERE.parent / "archive" / "all.json",
-                                        {i["code"]: i["unit"] for i in instruments})
+
+
+def history_step(args, out: Path, session: requests.Session, daily: dict, instruments: list[dict],
+                 usd_prices: dict, quiet: bool) -> None:
+    dates = recent_missing_dates(daily, 7) if args.history else []
+    if args.backfill and not quiet:
+        dates += backfill_dates(daily, args.backfill)
+    dates = [] if quiet else list(dict.fromkeys(dates))
+    fetched = fill_days(session, daily, dates, args.pace)
+    save_daily(out, daily)
+    files = write_history_files(out, daily)
+    long_files = write_long_history(out, HERE.parent / "archive" / "all.json",
+                                    {i["code"]: i["unit"] for i in instruments})
+    try:
+        crypto_files = 0 if quiet else crypto_history.run(
+            requests.Session(), instruments, daily, _reader(out), _writer(out),
+            live=usd_prices, start=random.randrange(len(instruments)))
+    except Exception as e:
+        print(f"crypto history: skipped: {type(e).__name__}")
+        crypto_files = 0
+    have = known_dates(daily)
+    print(f"history: {crypto_files} crypto files; fetched {fetched} archive days, {files} history files, {long_files} long-history files, "
+          f"coverage {min(have) if have else '-'} .. {max(have) if have else '-'} ({len(have)} days)")
+
+
+def ai_step(out: Path, daily: dict, sampled: dict, snapshot: dict, instruments: list[dict], refresh_news: bool) -> None:
+    live_prices = live_prices_for(sampled["rates"], daily)
+    gheymat_ai.run_step(daily, _writer(out), _reader(out),
+                        signals_http=requests.Session(), archive_root=out,
+                        refresh_news=refresh_news,
+                        live_prices={**crypto_prices_for(snapshot["rates"]), **live_prices},
+                        crypto_codes=[i["code"] for i in instruments if i["kind"] == "crypto"])
+    if os.environ.get("GHEYMAT_STATE_DIR"):
         try:
-            crypto_files = 0 if quiet else crypto_history.run(
-                requests.Session(), instruments, daily,
-                lambda logical: load_published(out, logical, SEALER), lambda logical, obj: write(out / logical, obj),
-                live=usd_prices, start=random.randrange(len(instruments)))
-        except Exception as e:
-            print(f"crypto history: skipped: {type(e).__name__}")
-            crypto_files = 0
-        have = known_dates(daily)
-        print(f"history: {crypto_files} crypto files; fetched {fetched} archive days, {files} history files, {long_files} long-history files, "
-              f"coverage {min(have) if have else '-'} .. {max(have) if have else '-'} ({len(have)} days)")
-    if args.ai:
-        live_prices = live_prices_for(sampled["rates"], daily)
-        gheymat_ai.run_step(daily, lambda logical, obj: write(out / logical, obj),
-                            lambda logical: load_published(out, logical, SEALER),
-                            signals_http=requests.Session(), archive_root=out,
-                            refresh_news=not args.defer_news,
-                            live_prices={**crypto_prices_for(snapshot["rates"]), **live_prices},
-                            crypto_codes=[i["code"] for i in instruments if i["kind"] == "crypto"])
-        if os.environ.get("GHEYMAT_STATE_DIR"):
-            try:
-                import live_close
-                live_close.day_hook(os.environ, datetime.now(timezone.utc), live_prices, print)
-            except Exception:
-                pass
-    state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
-    if args.history and not quiet:
-        try:
-            import gheymat_markets
-            gheymat_markets.publish(lambda logical: load_published(out, logical, SEALER),
-                                    lambda logical, obj: write(out / logical, obj), state_dir)
-        except Exception as e:
-            print(f"markets: skipped: {type(e).__name__}")
+            import live_close
+            live_close.day_hook(os.environ, datetime.now(timezone.utc), live_prices, print)
+        except Exception:
+            pass
+
+
+def markets_step(out: Path, state_dir: str | None) -> None:
+    try:
+        import gheymat_markets
+        gheymat_markets.publish(_reader(out), _writer(out), state_dir)
+    except Exception as e:
+        print(f"markets: skipped: {type(e).__name__}")
+
+
+def metals_step(out: Path, state_dir: str | None, sampled: dict, daily: dict) -> None:
     try:
         import metal_closes
-        metal_closes.run(state_dir, sampled["rates"], datetime.now(timezone.utc),
-                         lambda logical: load_published(out, logical, SEALER),
-                         lambda logical, obj: write(out / logical, obj),
+        metal_closes.run(state_dir, sampled["rates"], datetime.now(timezone.utc), _reader(out), _writer(out),
                          known=set(daily["codes"]))
     except Exception:
         pass
+
+
+def write_health(out: Path, snapshot: dict, counts: dict, fingerprint: str, daily: dict, computed: bool) -> None:
     write(out / "health", {
         "ok": True, "lastFetchAt": snapshot["fetchedAt"],
         "ageSeconds": round(max(0.0, age_seconds(snapshot["fetchedAt"])), 1), "consecutiveFailures": 0,
@@ -1568,9 +1592,76 @@ def _publish(args) -> int:
         "seq": snapshot["seq"], "source": snapshot["source"], "sources": counts, "mode": "static",
         "fingerprint": fingerprint,
         "archiveDays": len(known_dates(daily)),
-        "converter": {"fetchedAt": utc_now_iso() if computed_rates else None,
-                      "ageSeconds": 0.0 if computed_rates else None, "stale": not bool(computed_rates)},
+        "converter": {"fetchedAt": utc_now_iso() if computed else None,
+                      "ageSeconds": 0.0 if computed else None, "stale": not computed},
     })
+
+
+def _open_output(out: Path) -> None:
+    global SEALER, PLAIN_ALSO, _DIST_ROOT
+    _DIST_ROOT = out
+    SEALER = Sealer.from_env()
+    PLAIN_ALSO = os.environ.get("GHEYMAT_PLAIN", "1") == "1"
+    print("sealed channel:", "on" if SEALER else "off (no keys)", "| plain files:", "on" if PLAIN_ALSO or SEALER is None else "off")
+
+
+def _publish(args) -> int:
+    out = Path(args.out)
+    _open_output(out)
+    instruments = load_instruments()
+    session = requests.Session()
+    now = time.time()
+    quiet = live_first_active(now) and live_guard.is_quiet(_LIVE_STATE, now)
+    results, live_first = collect_planned(session, instruments, now, quiet)
+    previous, last_rows = load_previous(out)
+    store, guard_state = open_guard(last_rows)
+    accepted: set[str] = set()
+    results, conflicts, held_live = guard_results(results, last_rows, instruments, store, guard_state, now,
+                                                  live_first, accepted)
+    live_snap = next((s for s in results if s["source"] == LIVE_NAME), None)
+    if live_snap is not None:
+        conflicts.update({c: {PRIMARY_NAME} for c in held_live})
+    report_live(live_snap, quiet)
+    results = drop_conflicts(results, conflicts)
+    snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
+    passed = list(snapshot["rates"])
+    carried = carry_over(snapshot, previous, last_rows, conflicts, instruments)
+    if len(snapshot["rates"]) < MIN_DIRECT:
+        print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
+        return 2
+    fingerprint = rates_fingerprint(snapshot["rates"])
+    daily = load_daily(out)
+    shrank = archive_shrank(out, daily)
+    if shrank is not None:
+        print(f"archive state shrank from {shrank[0]} to {shrank[1]} days; refusing to publish", file=sys.stderr)
+        return 3
+    computed_rates = compute_rates(session, results, snapshot, conflicts, instruments, quiet)
+    computed_rates = guard_computed(computed_rates, passed, carried, last_rows, instruments, store, guard_state,
+                                    now, accepted)
+    direct_rates = snapshot["rates"]
+    usd_prices, ticker_stats = add_tickers(session, snapshot, computed_rates, conflicts, instruments)
+    report_rows(previous, snapshot, direct_rates, instruments)
+    snapshot = finite(snapshot)
+    write(out / "v1" / "latest", snapshot)
+    write(out / "v1" / "instruments", instruments)
+    write_crypto_markets(out, session, snapshot, usd_prices, ticker_stats)
+    write_pages(out)
+    print(f"latest: {len(snapshot['rates'])} rates ({' + '.join(str(v) for v in counts.values())} + {len(computed_rates)} computed), "
+          f"observed {snapshot['fetchedAt']}, "
+          f"fp {fingerprint}")
+    sampled = dict(snapshot, rates=[r for r in snapshot["rates"] if r not in carried])
+    print(f"intraday: {append_intraday(out, sampled, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
+    state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
+    if args.history and not quiet:
+        refresh_pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), now)
+    if args.history or args.backfill:
+        history_step(args, out, session, daily, instruments, usd_prices, quiet)
+    if args.ai:
+        ai_step(out, daily, sampled, snapshot, instruments, not args.defer_news)
+    if args.history and not quiet:
+        markets_step(out, state_dir)
+    metals_step(out, state_dir, sampled, daily)
+    write_health(out, snapshot, counts, fingerprint, daily, bool(computed_rates))
     return 0
 
 
