@@ -1,4 +1,7 @@
 import json
+import sys
+import threading
+import time
 from datetime import date
 
 import pytest
@@ -11,10 +14,10 @@ STAMP = '<div class="group-refreshdate-wrapper">دوشنبه ۳۰ آذر ۱۴۰�
 DAY = "2026-12-21"
 
 
-def page(prices, count=110, stamp=STAMP):
+def page(prices, count=110, stamp=STAMP, second=None):
     rows = "".join(
         f'<tr><td class="entryrtl"><a href="x">{"دنا پلاس MT6" if n == 0 else f"خودرو {n}"}</a></td><td><span>{prices.get(n, "۳,۲۹۰,۰۰۰,۰۰۰")}</span></td>'
-        f'<td><span>۳,۰۱۵,۰۰۰,۰۰۰</span></td><td><a href="?iid={n + 1}">c</a></td></tr>' for n in range(count))
+        f'<td><span>{(second or {}).get(n, "۳,۰۱۵,۰۰۰,۰۰۰")}</span></td><td><a href="?iid={n + 1}">c</a></td></tr>' for n in range(count))
     return f'{stamp}<table><tr class="catsection"><td>ایران خودرو</td></tr>{rows}</table>'
 
 
@@ -29,6 +32,12 @@ class Reply:
     def raise_for_status(self):
         pass
 
+    def iter_content(self, size):
+        return (self.content[i:i + size] for i in range(0, len(self.content), size))
+
+    def close(self):
+        pass
+
     def json(self):
         return self.body
 
@@ -38,16 +47,18 @@ class Session:
         self.cars, self.metal, self.names, self.failing = cars or page({}), metal, names, failing
         self.asked = []
         self.metal_time = "2026-12-23T10:00:00Z"
+        self.energy_days = ("2026-12-17", "2026-12-16", "2026-12-15")
 
-    def get(self, url, headers=None, params=None, timeout=None):
+    def get(self, url, headers=None, params=None, timeout=None, stream=False):
         if any(part in url for part in self.failing):
             raise TimeoutError
         if "showgroup" in url:
             return Reply(self.cars)
         if "seriesid" in url:
             assert params["api_key"] == "e"
-            return Reply({"response": {"data": [{"period": "2026-12-17", "value": "91.5"}, {"period": "2026-12-16", "value": None},
-                                                {"period": "2026-12-15", "value": 90.5}]}})
+            assert (params["sort[0][column]"], params["sort[0][direction]"]) == ("period", "desc")
+            return Reply({"response": {"data": [{"period": day, "value": value}
+                                                for day, value in zip(self.energy_days, ("91.5", None, 90.5))]}})
         symbol = url.rsplit("/", 1)[1]
         return Reply({"symbol": symbol, "currency": "USD", "price": self.metal, "updatedAt": self.metal_time})
 
@@ -67,7 +78,7 @@ def test_dates_convert_and_the_page_time_is_tehran_time():
     assert mk.gregorian(1405, 9, 30) == date(2026, 12, 21)
     assert mk.gregorian(1405, 1, 1) == date(2026, 3, 21)
     assert mk.gregorian(1403, 12, 30) == date(2025, 3, 20)
-    assert mk.updated_at(STAMP) == "2026-12-21T12:40:32Z"
+    assert mk.updated_at(mk.soup_of(STAMP)) == "2026-12-21T12:40:32Z"
 
 
 def test_first_run_writes_every_document(tmp_path):
@@ -101,9 +112,10 @@ def test_unchanged_sources_write_nothing_again(tmp_path):
 def test_sources_are_not_asked_again_before_their_interval(tmp_path):
     docs = {}
     run(tmp_path, docs, Session())
-    session = Session()
-    session.get = lambda *a, **k: pytest.fail("asked too early")
+    session, asked = Session(), []
+    session.get = lambda url, **kwargs: asked.append(url)
     assert run(tmp_path, docs, session, NOW + 600) == {}
+    assert asked == []
 
 
 def test_a_failing_source_keeps_the_last_good_group(tmp_path):
@@ -166,3 +178,139 @@ def test_new_names_come_from_the_model_only_when_the_numbers_match(tmp_path):
 
 def test_the_site_check_claims_the_new_documents():
     assert {"cars", "cars-history", "markets"} <= set(verify_sealed.relative_logicals(["core"], {"usd"}))
+
+
+NEXT_DAY = STAMP.replace("۳۰ آذر", "۱ دی")
+DAY_AFTER = STAMP.replace("۳۰ آذر", "۲ دی")
+
+
+def first_row(docs):
+    return docs[mk.CARS]["groups"][0]["rows"][0]
+
+
+def test_a_hanging_source_does_not_delay_the_others(tmp_path, monkeypatch):
+    monkeypatch.setattr(mk, "FETCH_SECONDS", 2)
+    monkeypatch.setattr(mk, "STEP_SECONDS", 3)
+    release, saved = threading.Event(), []
+
+    class Hanging(Session):
+        def get(self, url, **kwargs):
+            saved.append(json.loads((tmp_path / mk.STATE_FILE).read_text(encoding="utf-8"))["tried"])
+            if url.endswith("XAG"):
+                release.wait(30)
+            return super().get(url, **kwargs)
+
+    docs, started = {}, time.monotonic()
+    run(tmp_path, docs, Hanging())
+    release.set()
+    assert time.monotonic() - started < 10
+    assert all(tried["metals"] == NOW for tried in saved)
+    assert [g["id"] for g in docs[mk.CARS]["groups"]] == ["domestic", "imported"]
+    energy, metals = docs[mk.MARKETS]["groups"]
+    assert len(energy["rows"]) == 3
+    assert [r["code"] for r in metals["rows"]] == ["platinum", "palladium", "copper"]
+
+
+def test_a_missing_metal_keeps_its_last_row(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    session = Session(metal=43.0, failing=("XAG",))
+    session.metal_time = "2026-12-24T10:00:00Z"
+    run(tmp_path, docs, session, NOW + 90000)
+    rows = docs[mk.MARKETS]["groups"][1]["rows"]
+    assert [(r["code"], r["price"]) for r in rows[:2]] == [("silver", 42.1), ("platinum", 43.0)]
+
+
+def test_a_page_over_the_byte_cap_is_refused(monkeypatch):
+    monkeypatch.setattr(mk, "MAX_PAGE_BYTES", 100)
+    with pytest.raises(ValueError, match="too large"):
+        mk.fetch_cars(Session(), "domestic")
+
+
+def test_cars_are_skipped_without_the_parser_library(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "bs4", None)
+    docs = {}
+    run(tmp_path, docs, Session())
+    assert mk.CARS not in docs and mk.HISTORY not in docs
+    assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["energy", "metals"]
+
+
+def test_a_corrected_typo_recovers(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session(page({0: "۳۲,۹۰۰,۰۰۰,۰۰۰"})))
+    run(tmp_path, docs, Session(page({}, stamp=NEXT_DAY)), NOW + 4000)
+    assert first_row(docs)["market"] == 32900000000
+    run(tmp_path, docs, Session(page({}, stamp=DAY_AFTER)), NOW + 8000)
+    assert first_row(docs)["market"] == 3290000000
+
+
+def test_a_real_large_move_is_accepted_on_a_later_page(tmp_path):
+    docs, moved = {}, {0: "۷,۰۰۰,۰۰۰,۰۰۰"}
+    run(tmp_path, docs, Session())
+    run(tmp_path, docs, Session(page(moved, stamp=NEXT_DAY)), NOW + 4000)
+    run(tmp_path, docs, Session(page(moved, stamp=NEXT_DAY)), NOW + 8000)
+    assert first_row(docs)["market"] == 3290000000
+    run(tmp_path, docs, Session(page(moved, stamp=DAY_AFTER)), NOW + 12000)
+    assert first_row(docs)["market"] == 7000000000
+
+
+def test_a_page_of_jumps_is_never_accepted_with_time(tmp_path):
+    docs, wild = {}, {n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)}
+    run(tmp_path, docs, Session())
+    run(tmp_path, docs, Session(page(wild, stamp=NEXT_DAY)), NOW + 4000)
+    run(tmp_path, docs, Session(page(wild, stamp=STAMP.replace("۳۰ آذر", "۳۰ دی"))), NOW + 30 * 86400)
+    assert first_row(docs)["market"] == 3290000000
+
+
+def test_a_valid_change_survives_a_held_price_in_the_same_row(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    changed = page({0: "۳۲,۹۰۰,۰۰۰,۰۰۰"}, stamp=NEXT_DAY, second={0: "۳,۱۰۰,۰۰۰,۰۰۰"})
+    run(tmp_path, docs, Session(changed), NOW + 4000)
+    assert (first_row(docs)["market"], first_row(docs)["factory"]) == (3290000000, 3100000000)
+
+
+def test_a_price_after_a_gap_is_compared_with_the_last_known_one(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    run(tmp_path, docs, Session(page({0: "ناموجود"}, stamp=NEXT_DAY)), NOW + 4000)
+    assert (first_row(docs)["market"], first_row(docs)["previous"]) == (None, 3290000000)
+    run(tmp_path, docs, Session(page({0: "۳۲,۹۰۰,۰۰۰,۰۰۰"}, stamp=DAY_AFTER)), NOW + 8000)
+    assert first_row(docs)["market"] is None
+
+
+def test_a_page_from_the_future_is_refused(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session(page({}, stamp=STAMP.replace("۳۰ آذر", "۵ دی"))))
+    assert mk.CARS not in docs
+
+
+def test_a_point_without_prices_keeps_the_earlier_point_of_that_day():
+    history = {"1": [[DAY, 10, 9]]}
+    group = {"second": "factory", "updatedAt": "2026-12-21T12:00:00Z", "rows": [{"id": "1", "market": None, "factory": None}]}
+    assert mk.extend_history(history, group) == history
+
+
+def test_history_is_capped_and_long_unseen_cars_are_dropped():
+    old = [[f"2026-01-01-{n:03}", n + 1, 1] for n in range(130)]
+    group = {"second": "factory", "updatedAt": "2026-12-21T12:00:00Z", "rows": [{"id": "1", "market": 500, "factory": 1}]}
+    assert len(mk.extend_history({"1": old}, group)["1"]) == 120
+    seen = {"2": "2026-06-01", "3": "2026-12-01"}
+    kept = mk.pruned({"1": old, "2": old, "3": old, "4": old}, seen, [group], date(2026, 12, 21))
+    assert set(kept) == {"1", "3", "4"}
+    assert seen == {"1": "2026-12-21", "3": "2026-12-01", "4": "2026-12-21"}
+
+
+def test_old_energy_data_is_refused(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session(), NOW + 40 * 86400)
+    assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["metals"]
+
+
+def test_energy_older_than_the_published_day_is_refused(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    session = Session()
+    session.energy_days = ("2026-12-12", "2026-12-11", "2026-12-10")
+    run(tmp_path, docs, session, NOW + 4000)
+    assert docs[mk.MARKETS]["groups"][0]["rows"][0]["asOf"] == "2026-12-17T00:00:00Z"
