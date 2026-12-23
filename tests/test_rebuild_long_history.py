@@ -33,12 +33,12 @@ def _publish(tmp_path, codes, world=None, units=None) -> dict:
     return {c: json.loads((tmp_path / "v1" / "longhistory" / c).read_text(encoding="utf-8")) for c in codes}
 
 
-def test_switch_is_off_by_default_and_keeps_the_old_document(tmp_path, monkeypatch):
+def test_switch_is_off_by_default_and_drops_copied_dollar_history(tmp_path, monkeypatch):
     monkeypatch.delenv(r.SWITCH_ENV, raising=False)
     world = {"gbp": {"series": "G", "quote": r.USD_PER_UNIT, "rates": {f"{y}-12-05": 1.5 for y in YEARS}}}
     doc = _publish(tmp_path, ["usd", "gbp"], world)["gbp"]
     assert set(doc) == {"code", "days", "points", "source"}
-    assert doc["days"] == len(doc["points"]) == 51
+    assert doc["days"] == len(doc["points"]) == 11
     assert all(set(p) == {"date", "price"} for p in doc["points"])
 
 
