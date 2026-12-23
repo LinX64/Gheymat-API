@@ -189,9 +189,11 @@ def serve(minutes=30, **kwargs):
 
 
 def test_default_cadence_and_mark_change():
-    loop, env, code = serve(30, mirror=True)
+    loop, env = make(30, mirror=True)
+    env.script["slow"] = 1
+    code = loop.serve()
     assert code == 0
-    builds = env.times("prices") + env.times("slow")
+    builds = env.times("prices")
     builds.sort()
     assert len(builds) >= 9
     assert all(180 <= gap <= 195 for gap in zip_gaps(builds))
@@ -199,7 +201,7 @@ def test_default_cadence_and_mark_change():
         return "a" if t < T0 + 400 else "b"
 
     loop, env, _ = serve(10, mirror=True, marks=marks)
-    stamps = sorted(env.times("prices") + env.times("slow"))
+    stamps = sorted(env.times("prices"))
     assert any(45 <= gap < 180 for gap in zip_gaps(stamps))
 
 
@@ -209,16 +211,18 @@ def zip_gaps(values):
 
 def test_live_first_cadence_with_floor_and_jitter():
     loop, env = make(30, GHEYMAT_ORDER="live-first")
+    env.script["slow"] = 1
     env.jitter = 15
     loop.serve()
-    stamps = sorted(env.times("prices") + env.times("slow"))
+    stamps = sorted(env.times("prices"))
     gaps = zip_gaps(stamps)
     assert gaps and all(90 <= gap <= 120 for gap in gaps)
     assert set(env.rand_args) == {(-15, 15)}
     loop, env = make(30, GHEYMAT_ORDER="live-first")
+    env.script["slow"] = 1
     env.jitter = -15
     loop.serve()
-    gaps = zip_gaps(sorted(env.times("prices") + env.times("slow")))
+    gaps = zip_gaps(sorted(env.times("prices")))
     assert gaps and all(75 <= gap <= 105 for gap in gaps)
     assert min(gaps) >= 75
 
@@ -242,9 +246,10 @@ def test_live_first_from_date_switches_on():
 
 def test_quiet_state_falls_back_to_180():
     loop, env = make(30, GHEYMAT_ORDER="live-first")
+    env.script["slow"] = 1
     env.files[LIVE] = json.dumps({"quiet_until": T0 + 10**6})
     loop.serve()
-    gaps = zip_gaps(sorted(env.times("prices") + env.times("slow")))
+    gaps = zip_gaps(sorted(env.times("prices")))
     assert gaps and all(180 <= gap <= 195 for gap in gaps)
 
 
@@ -297,19 +302,26 @@ def test_no_mirror_waits_for_github_window():
     loop, env = make(30, mirror=False)
     env.gh_commit_time = T0 - 50
     loop.serve()
-    assert sorted(env.times("prices") + env.times("slow"))[1] >= T0 + 350
+    assert sorted(env.times("prices"))[1] >= T0 + 350
     assert "assemble" not in env.kinds()
 
 
-def test_first_build_is_slow_lane_then_prices_only():
+def test_prices_deploy_before_the_slow_lane():
     loop, env = make(30)
     loop.serve()
-    builds = [c[0] for c in env.calls if c[0] in ("slow", "prices")]
-    assert builds[0] == "slow"
-    assert builds[1] == "prices"
+    kinds = env.kinds()
+    assert kinds.index("prices") < kinds.index("deploy") < kinds.index("slow")
     slow_argv = next(c[1] for c in env.calls if c[0] == "slow")
     assert "--defer-news" in slow_argv and slow_argv[slow_argv.index("--pace") + 1] == "3"
     assert slow_argv[slow_argv.index("--backfill") + 1] == "12"
+
+
+def test_slow_lane_documents_deploy_in_a_follow_up():
+    loop, env = make(5)
+    env.durations["slow"] = 45
+    loop.serve()
+    slow_done = env.times("slow")[0] + 45
+    assert 0 <= env.times("deploy")[1] - slow_done < 15
 
 
 def test_backfill_40():
@@ -341,10 +353,9 @@ def test_failing_slow_lane_falls_back_and_backs_off():
     loop, env = make(30)
     env.script["slow"] = 5
     loop.serve()
-    assert any("slow lane failed (code 5), publishing prices only" in line for line in env.lines)
+    assert any("slow lane failed (code 5)" in line for line in env.lines)
     assert env.times("slow")[0] == T0
     assert env.counts["prices"] >= 2
-    assert env.kinds()[env.kinds().index("slow") + 1] == "prices"
     assert all(gap >= 600 for gap in zip_gaps(env.times("slow")))
 
 
@@ -406,12 +417,12 @@ def test_exit_three_ends_after_five():
 
 def test_exit_two_keeps_state_exit_three_drops_it():
     loop, env = make(4)
-    env.script["slow"] = 2
+    env.script["prices"] = 2
     loop.serve()
     assert loop.have_dist is True
     assert env.counts["fetch"] == 1
     loop, env = make(4)
-    env.script["slow"] = 3
+    env.script["prices"] = 3
     loop.serve()
     assert env.counts["fetch"] >= 2
 
@@ -450,7 +461,7 @@ def test_quick_retry_after_one_unpublished_iteration_and_limits():
     env.script["prices"] = 3
     env.script["slow"] = 3
     loop.serve()
-    stamps = sorted(env.times("prices") + env.times("slow"))
+    stamps = sorted(env.times("prices"))
     assert 45 <= stamps[1] - stamps[0] < 60
     assert loop.nothing == 0
     assert len(stamps) == 6
@@ -463,14 +474,15 @@ def test_quick_retry_not_counted_towards_limit():
     assert loop.failures < 5
 
 
-def test_news_refresh_forces_next_build_and_slow_lane():
+def test_news_refresh_runs_the_slow_lane_and_forces_a_publish():
     loop, env = make(10)
+    env.script["slow"] = lambda n: 1 if n == 1 else 0
     env.outputs["news"] = lambda n: "news: refreshed\n" if n == 1 else "news: unchanged\n"
     loop.serve()
     assert any(line == "#1 news refreshed" for line in env.lines)
-    builds = [c for c in env.calls if c[0] in ("slow", "prices")]
-    assert builds[1][0] == "slow"
-    assert 45 <= builds[1][5] - builds[0][5] < 60
+    kinds = env.kinds()
+    assert kinds.index("news") < kinds.index("slow")
+    assert 45 <= env.times("prices")[1] - env.times("prices")[0] < 60
 
 
 def test_news_child_log_lines_are_echoed():
@@ -1482,7 +1494,7 @@ def test_loop_started_inside_slot_keeps_serving_past_slot_end():
     assert loop.run() == 0
     assert env.t > slot_end
     assert cadence.in_window(env.t) is False
-    assert max(env.times("prices") + env.times("slow")) > slot_end
+    assert max(env.times("prices")) > slot_end
 
 
 def test_hint_sent_only_after_app_publish(hint_calls):
