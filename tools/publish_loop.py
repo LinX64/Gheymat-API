@@ -192,7 +192,7 @@ class Env:
         os.replace(temp, target)
 
 
-def make_poll():
+def make_poll(failures):
     state = {}
 
     def poll():
@@ -207,7 +207,8 @@ def make_poll():
             snap = state["snap"]
             mark = snap.hansha_mark(snap.fetch_hansha(state["session"]))
             return mark if isinstance(mark, str) else ""
-        except Exception:
+        except Exception as error:
+            failures.append(type(error).__name__)
             return ""
 
     return poll
@@ -1034,8 +1035,13 @@ class Loop:
 
 
 def main():
-    loop = Loop(Env(), os.environ, make_poll(), python=sys.executable)
-    return loop.run()
+    failures = []
+    loop = Loop(Env(), os.environ, make_poll(failures), python=sys.executable)
+    try:
+        return loop.run()
+    finally:
+        if failures:
+            loop.say(f"::warning::{len(failures)} freshness checks failed ({', '.join(sorted(set(failures)))})")
 
 
 if __name__ == "__main__":

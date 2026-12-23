@@ -13,6 +13,7 @@ const ACTIVE_WITHIN = 600;
 const BACKOFF_SECONDS = 600;
 const QUIET_CONCLUSIONS = new Set(["success", "cancelled", "skipped"]);
 const API = "https://api.github.com";
+const REQUEST_TIMEOUT_MS = 10_000;
 
 const seconds = (stamp) => Date.parse(stamp) / 1000;
 
@@ -74,6 +75,7 @@ async function dispatchReport(env, fetchFn) {
       method: "POST",
       headers: { ...authHeaders(env), "Content-Type": "application/json" },
       body: JSON.stringify({ ref: env.REF }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     return res.ok ? "report-dispatched" : `error:${res.status}`;
   } catch {
@@ -92,7 +94,7 @@ export async function tick(env, nowSeconds, fetchFn) {
   const headers = authHeaders(env);
   let runs;
   try {
-    const list = await fetchFn(`${base}/runs?per_page=5`, { method: "GET", headers });
+    const list = await fetchFn(`${base}/runs?per_page=5`, { method: "GET", headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     if (!list.ok) return `error:${list.status}`;
     runs = (await list.json()).workflow_runs;
   } catch {
@@ -106,6 +108,7 @@ export async function tick(env, nowSeconds, fetchFn) {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ ref: env.REF }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     return res.ok ? "dispatched" : `error:${res.status}`;
   } catch {

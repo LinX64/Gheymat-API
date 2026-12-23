@@ -1633,3 +1633,33 @@ def test_alerts_are_checked_before_the_deploy(monkeypatch):
     monkeypatch.setattr(pl.live_notify, "run_alerts", lambda *args, **kwargs: seen.append(env.kinds()[:]) or False)
     loop.serve()
     assert seen and "deploy" not in seen[0]
+
+
+def run_main_with_polls(monkeypatch, outcomes):
+    import gheymat_snapshot
+
+    pending = list(outcomes)
+
+    def fetch(session):
+        outcome = pending.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(gheymat_snapshot, "fetch_hansha", fetch)
+    monkeypatch.setattr(gheymat_snapshot, "hansha_mark", lambda rows: rows)
+    marks = []
+    monkeypatch.setattr(pl.Loop, "run", lambda loop: marks.extend(loop.poll() for _ in outcomes) or 0)
+    assert pl.main() == 0
+    return marks
+
+
+def test_failed_polls_give_one_counted_warning_with_type_names_only(monkeypatch, capsys):
+    marks = run_main_with_polls(monkeypatch, [ValueError("secret-host"), "m1", KeyError("secret-host"), ValueError("x")])
+    assert marks == ["", "m1", "", ""]
+    assert capsys.readouterr().out == "::warning::3 freshness checks failed (KeyError, ValueError)\n"
+
+
+def test_clean_or_empty_polls_give_no_warning(monkeypatch, capsys):
+    assert run_main_with_polls(monkeypatch, ["m1", None]) == ["m1", ""]
+    assert capsys.readouterr().out == ""
