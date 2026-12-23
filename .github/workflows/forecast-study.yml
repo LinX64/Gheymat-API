@@ -32,7 +32,8 @@ jobs:
         uses: ./.github/actions/setup-python-deps
 
       - name: Study tools
-        run: pip install -q --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt -r requirements-research.txt
+        run: |
+          pip install -q --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt -r requirements-research.txt
 
       - name: Study tests
         run: pytest -q -n auto research/tests
