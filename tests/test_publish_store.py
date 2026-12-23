@@ -86,7 +86,7 @@ def sync_calls(factory):
 
 
 def builds(env):
-    return sorted(env.times("prices") + env.times("slow"))
+    return env.times("prices")
 
 
 def test_off_mode_makes_no_factory_call_and_no_extra_command():
@@ -241,10 +241,9 @@ def test_pages_shell_deploys_exactly_once_on_first_build(store):
     loop.serve()
     assert env.counts["deploy"] == 1
     kinds = env.kinds()
-    first_build = min(kinds.index("slow"), kinds.index("prices") if "prices" in kinds else 10**6)
-    assert kinds.index("deploy") > first_build
-    assert kinds.count("slow") + kinds.count("prices") > 3
-    assert kinds.index("deploy") < [i for i, k in enumerate(kinds) if k in ("slow", "prices")][1]
+    prices = [i for i, kind in enumerate(kinds) if kind == "prices"]
+    assert len(prices) > 3
+    assert prices[0] < kinds.index("deploy") < prices[1]
 
 
 def test_pages_shell_installs_wrangler_pages_off_does_not():
