@@ -16,3 +16,4 @@ PLAY_PAGE = "https://play.google.com/store/apps/details?id=com.gheymat.app&hl=fa
 CAR_LIST = "https://www.iranjib.ir/showgroup/{}/"
 METAL_PRICE = "https://api.gold-api.com/price/{}"
 ENERGY_SERIES = "https://api.eia.gov/v2/seriesid/{}"
+POUND_RATE = "https://api.frankfurter.dev/v2/rates?base=EUR&quotes=SYP"
