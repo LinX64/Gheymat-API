@@ -37,7 +37,7 @@ All times are Tehran time.
 ## Behaviour
 
 - Inside the window (day window or a night slot), each minute: if any run of the publish workflow is active (created in the last 10 minutes and not completed), do nothing (`active`).
-- In the day window, if the only open run has started and the last finished run did not fail, dispatch one more (`queued`). The workflow runs one at a time, so it waits for the current run. After a red run nothing is queued, so the backoff below still applies.
+- In the day window, if the only open run has started and the last finished run did not fail, dispatch one more (`queued`). The workflow runs one at a time, so it waits for the current run. Nothing is queued behind a red run, but a run that was already waiting still starts. The backoff below applies once that one has ended red too.
 - If the newest run ended red or timed out in the last 10 minutes, wait (`backoff`), so a persistent failure does not become one red run a minute.
 - Otherwise dispatch the workflow on `master` (`dispatched`). Outside the window it makes no calls (`closed`).
 - Any `error:*` result makes the cron invocation fail, so it shows as a failure in the Worker's Cron Events. `error:401` or `error:403` usually means the token expired.
