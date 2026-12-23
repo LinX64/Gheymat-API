@@ -73,6 +73,9 @@ class FakeEnv(publish_loop.Env):
     def sleep(self, seconds):
         pass
 
+    def touch(self, path):
+        pass
+
     def emit(self, line):
         self.lines.append(line)
 
