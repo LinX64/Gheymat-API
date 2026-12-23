@@ -28,6 +28,7 @@ import news_summary
 import live_guard
 from live_close import _price
 import rate_checks
+import rebuild_long_history
 import usd_ticker
 
 BASE = endpoints.RATES_PRIMARY
@@ -904,18 +905,28 @@ def write_long_history(out: Path, archive_file: Path, units: dict[str, int] | No
     except (ValueError, OSError):
         return 0
     units = units or {}
+    rebuild = rebuild_long_history.enabled()
+    dollar = rebuild_long_history.dollar_points(data) if rebuild else {}
+    world = rebuild_long_history.load_world(archive_file.with_name("world_rates.json")) if rebuild else {}
     written = 0
     for item in data:
         code = item.get("ab")
         unit = units.get(code, 1)
-        pts = []
-        for p in item.get("ps", []):
-            price = p.get("sp") or p.get("bp")
-            if code and price and p.get("ts"):
-                pts.append({"date": p["ts"][:10], "price": float(price) * unit})
-        pts.sort(key=lambda x: x["date"])
+        if rebuild and code:
+            pts = rebuild_long_history.observed_points(item, dollar, unit)
+        else:
+            pts = []
+            for p in item.get("ps", []):
+                price = p.get("sp") or p.get("bp")
+                if code and price and p.get("ts"):
+                    pts.append({"date": p["ts"][:10], "price": float(price) * unit})
+            pts.sort(key=lambda x: x["date"])
         if len(pts) >= 10:
-            write(out / "v1" / "longhistory" / code, {"code": code, "days": len(pts), "points": pts, "source": "coarse-archive"})
+            doc = {"code": code, "days": len(pts), "points": pts, "source": "coarse-archive"}
+            if rebuild:
+                derived = rebuild_long_history.derived_points(code, unit, dollar, world, {p["date"] for p in pts})
+                doc |= {"derived": derived, "gaps": rebuild_long_history.gaps(code, pts + derived)}
+            write(out / "v1" / "longhistory" / code, doc)
             written += 1
     return written
 
