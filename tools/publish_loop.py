@@ -609,7 +609,7 @@ class Loop:
             self.fresh_restore or self.force_slow or now - self.last_slow >= SLOW_LANE_SPACING
         )
         if not due or (left is not None and left < SLOW_MIN_SECONDS):
-            return
+            return False
         backfill = self.environ.get("BACKFILL") or "12"
         code = self.run_visible(
             self.snapshot_argv("--history", "--ai", "--defer-news", "--backfill", backfill, "--pace", "3"),
@@ -623,7 +623,7 @@ class Loop:
             self.clean = False
             self.have_dist = False
             self.want_fetch = True
-            return
+            return False
         if code == 0:
             self.last_slow = now
             self.slow_ok_at = now
@@ -632,7 +632,7 @@ class Loop:
             self.fresh_restore = False
             self.force_slow = False
             self.slow_pending = True
-            self.force = True
+        return code == 0
 
     def assemble_site(self):
         log = []
@@ -799,6 +799,9 @@ class Loop:
         if self.want_fetch:
             self.restore()
         self.clean = False
+        cold = self.fresh_restore
+        if cold and self.have_dist:
+            self.run_slow_lane(now)
         code = self.build()
         build_seconds = self.env.now() - now
         if code == 0:
@@ -871,8 +874,9 @@ class Loop:
                 self.grace = False
         self.last_publish = now
         if code == 0 and not self.force:
+            if not cold and self.run_slow_lane(now):
+                self.force = True
             self.refresh_news()
-            self.run_slow_lane(now)
         if not self.slow_alarm and self.env.now() - self.slow_ok_at > SLOW_LANE_ALARM:
             self.say("::error::The slow lane has not succeeded for 90 minutes")
             self.red = True

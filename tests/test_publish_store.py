@@ -123,7 +123,7 @@ def test_shadow_syncs_once_per_build_with_matching_lane():
     calls = sync_calls(factory)
     assert factory.attempts == 1
     assert [call[1] for call in calls] == expected
-    assert any(expected) and calls[0][:2] == ("site", False)
+    assert any(expected) and calls[0][:2] == ("site", True)
 
 
 def test_shadow_after_verify_and_pages_deploy():

@@ -306,22 +306,25 @@ def test_no_mirror_waits_for_github_window():
     assert "assemble" not in env.kinds()
 
 
-def test_prices_deploy_before_the_slow_lane():
-    loop, env = make(30)
+def test_fresh_restore_ships_slow_documents_with_the_first_publish():
+    loop, env = make(2)
     loop.serve()
     kinds = env.kinds()
-    assert kinds.index("prices") < kinds.index("deploy") < kinds.index("slow")
+    assert kinds.index("slow") < kinds.index("prices") < kinds.index("deploy") < kinds.index("push")
     slow_argv = next(c[1] for c in env.calls if c[0] == "slow")
     assert "--defer-news" in slow_argv and slow_argv[slow_argv.index("--pace") + 1] == "3"
     assert slow_argv[slow_argv.index("--backfill") + 1] == "12"
 
 
-def test_slow_lane_documents_deploy_in_a_follow_up():
-    loop, env = make(5)
+def test_periodic_slow_lane_runs_after_the_deploy_and_ships_in_a_follow_up():
+    loop, env = make(40)
     env.durations["slow"] = 45
     loop.serve()
-    slow_done = env.times("slow")[0] + 45
-    assert 0 <= env.times("deploy")[1] - slow_done < 15
+    index = [i for i, kind in enumerate(env.kinds()) if kind == "slow"][1]
+    assert [kind for kind in env.kinds()[:index] if kind in ("prices", "deploy")][-1] == "deploy"
+    slow_done = env.times("slow")[1] + 45
+    follow_up = min(stamp for stamp in env.times("deploy") if stamp >= slow_done)
+    assert follow_up - slow_done < 15
 
 
 def test_backfill_40():
@@ -412,7 +415,7 @@ def test_exit_three_ends_after_five():
     assert code == 2
     assert loop.nothing == 0
     assert any("Nothing could be published 5 times in a row" in line for line in env.lines)
-    assert env.counts.get("slow", 0) + env.counts["prices"] == 6
+    assert env.counts["prices"] == 6
 
 
 def test_exit_two_keeps_state_exit_three_drops_it():
@@ -475,15 +478,13 @@ def test_quick_retry_not_counted_towards_limit():
     assert loop.failures < 5
 
 
-def test_news_refresh_runs_the_slow_lane_and_forces_a_publish():
+def test_news_refresh_forces_a_publish_then_the_slow_lane():
     loop, env = make(10)
-    env.script["slow"] = lambda n: 1 if n == 1 else 0
     env.outputs["news"] = lambda n: "news: refreshed\n" if n == 1 else "news: unchanged\n"
     loop.serve()
     assert any(line == "#1 news refreshed" for line in env.lines)
-    kinds = env.kinds()
-    assert kinds.index("news") < kinds.index("slow")
     assert 45 <= env.times("prices")[1] - env.times("prices")[0] < 60
+    assert env.times("slow")[1] >= env.times("deploy")[1]
 
 
 def test_news_child_log_lines_are_echoed():
