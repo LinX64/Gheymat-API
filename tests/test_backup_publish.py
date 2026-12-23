@@ -76,6 +76,12 @@ class FakeEnv(publish_loop.Env):
     def touch(self, path):
         pass
 
+    def exists(self, path):
+        return False
+
+    def remove(self, path):
+        self.calls.append("remove")
+
     def emit(self, line):
         self.lines.append(line)
 
@@ -114,6 +120,7 @@ def secrets(monkeypatch):
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "cf-account")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot")
     monkeypatch.setenv("MARKET_CAPS_KEY", "caps")
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", "elsewhere")
     monkeypatch.delenv("GHEYMAT_PAGES", raising=False)
     monkeypatch.delenv("GHEYMAT_ORDER", raising=False)
 
@@ -155,7 +162,7 @@ def test_the_default_is_a_dry_run_that_never_installs_or_deploys(site):
 def test_deploy_builds_once_and_checks_again_before_the_upload(site):
     env = FakeEnv()
     assert run(env, site, "--deploy") == 0
-    assert env.calls == ["gh", "git", "build", "verify", "assemble", "verify_site", "npm", "gh", "deploy"]
+    assert env.calls == ["gh", "git", "build", "verify", "assemble", "verify_site", "remove", "npm", "gh", "deploy"]
 
 
 def test_a_failed_upload_is_an_error(site):
@@ -176,6 +183,7 @@ def test_the_build_never_writes_plain_files_or_sends_messages(site):
     env = FakeEnv()
     run(env, site)
     child = env.envs["build"]
+    assert "GHEYMAT_STATE_DIR" not in child
     assert child["GHEYMAT_PLAIN"] == "0"
     assert "TELEGRAM_BOT_TOKEN" not in child and not child["MARKET_CAPS_KEY"]
     assert "CLOUDFLARE_API_TOKEN" not in env.envs["gh"] and "GHEYMAT_SIGNING_KEY" not in env.envs["git"]
