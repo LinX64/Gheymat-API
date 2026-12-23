@@ -13,7 +13,6 @@ from pathlib import Path
 import requests
 
 import endpoints
-import gheymat_signals
 
 CARS, HISTORY, MARKETS = "v1/cars", "v1/cars-history", "v1/markets"
 NAMES_FILE = Path(__file__).resolve().parent / "car_names.json"
@@ -28,11 +27,11 @@ CAR_CREDIT = {"en": "Iran Jib", "fa": "ایران جیب", "url": "https://www.i
 CREDITS = {"metals": {"en": "Gold-API.com", "fa": "Gold-API.com", "url": "https://gold-api.com/"},
            "energy": {"en": "U.S. Energy Information Administration", "fa": "اداره اطلاعات انرژی آمریکا",
                       "url": "https://www.eia.gov/"}}
-METALS = {"silver": ("XAG", "Silver", "نقره"), "platinum": ("XPT", "Platinum", "پلاتین"),
-          "palladium": ("XPD", "Palladium", "پالادیوم")}
-ENERGY = {"brent": ("DCOILBRENTEU", "Brent oil", "نفت برنت", "barrel"),
-          "wti": ("DCOILWTICO", "WTI oil", "نفت WTI", "barrel"),
-          "natgas": ("DHHNGSP", "Natural gas", "گاز طبیعی", "mmbtu")}
+METALS = {"silver": ("XAG", "Silver", "نقره", "ounce"), "platinum": ("XPT", "Platinum", "پلاتین", "ounce"),
+          "palladium": ("XPD", "Palladium", "پالادیوم", "ounce"), "copper": ("HG", "Copper", "مس", "pound")}
+ENERGY = {"brent": ("PET.RBRTE.D", "Brent oil", "نفت برنت", "barrel"),
+          "wti": ("PET.RWTC.D", "WTI oil", "نفت WTI", "barrel"),
+          "natgas": ("NG.RNGWHHD.D", "Natural gas", "گاز طبیعی", "mmbtu")}
 MAKES = {"ایران خودرو": "Iran Khodro", "سایپا": "Saipa", "مدیران خودرو": "MVM and Fownix", "کرمان موتور": "Kerman Motor",
          "بهمن موتور": "Bahman Motor", "سایر شرکت ها": "Other makers", "آئودی": "Audi", "گک": "GAC", "ام جی": "MG",
          "بی‌ام‌و": "BMW", "بی‌وای‌دی": "BYD", "چانگان": "Changan", "بنز": "Mercedes-Benz", "کیا موتورز": "Kia"}
@@ -122,24 +121,32 @@ def fetch_cars(session, group: str) -> dict:
 
 def fetch_metals(session) -> dict:
     rows = []
-    for code, (symbol, en, fa) in METALS.items():
+    for code, (symbol, en, fa, unit) in METALS.items():
         response = session.get(endpoints.METAL_PRICE.format(symbol), timeout=TIMEOUT)
         response.raise_for_status()
         found = response.json()
         price = float(found["price"])
         if found["symbol"] != symbol or found["currency"] != "USD" or not math.isfinite(price) or price <= 0:
             raise ValueError("bad quote")
-        rows.append({"code": code, "en": en, "fa": fa, "unit": "ounce", "quote": "usd", "price": round(price, 4),
+        rows.append({"code": code, "en": en, "fa": fa, "unit": unit, "quote": "usd", "price": round(price, 4),
                      "asOf": iso(parsed(found["updatedAt"]))})
     return {"id": "metals", "credit": CREDITS["metals"], "updatedAt": max(r["asOf"] for r in rows), "rows": rows}
 
 
-def fetch_energy(session) -> dict:
+def daily_prices(payload: dict) -> list[tuple[str, float]]:
+    days = {date.fromisoformat(r["period"]).isoformat(): float(r["value"]) for r in payload["response"]["data"]
+            if r.get("value") is not None}
+    return sorted((day, price) for day, price in days.items() if math.isfinite(price) and price > 0)
+
+
+def fetch_energy(session, key: str) -> dict:
     rows = []
     for code, (series, en, fa, unit) in ENERGY.items():
-        (_, before), (day, price) = gheymat_signals.fetch_fred(series, session, TIMEOUT)[-2:]
+        response = session.get(endpoints.ENERGY_SERIES.format(series), params={"api_key": key, "length": 30}, timeout=TIMEOUT)
+        response.raise_for_status()
+        (_, before), (day, price) = daily_prices(response.json())[-2:]
         rows.append({"code": code, "en": en, "fa": fa, "unit": unit, "quote": "usd", "price": price,
-                     "previous": before, "asOf": f"{day.isoformat()}T00:00:00Z"})
+                     "previous": before, "asOf": f"{day}T00:00:00Z"})
     return {"id": "energy", "credit": CREDITS["energy"], "updatedAt": max(r["asOf"] for r in rows), "rows": rows}
 
 
@@ -250,8 +257,8 @@ def read_state(path: Path | None) -> dict:
         return {}
 
 
-def fetch_due(session, tried: dict, now: float, log) -> dict:
-    jobs = {"metals": lambda: fetch_metals(session), "energy": lambda: fetch_energy(session),
+def fetch_due(session, tried: dict, now: float, energy_key: str, log) -> dict:
+    jobs = {"metals": lambda: fetch_metals(session), **({"energy": lambda: fetch_energy(session, energy_key)} if energy_key else {}),
             **{g: (lambda g=g: fetch_cars(session, g)) for g in CAR_GROUPS}}
     due = {name: job for name, job in jobs.items() if not 0 <= now - tried.get(name, 0) < INTERVALS[name]}
     found = {}
@@ -287,7 +294,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     now = time.time() if now is None else now
     path = Path(state_dir) / STATE_FILE if state_dir else None
     state = read_state(path)
-    fresh = fetch_due(session, state.setdefault("tried", {}), now, log)
+    fresh = fetch_due(session, state.setdefault("tried", {}), now, env.get("ENERGY_DATA_KEY") or "", log)
     stamp = iso(datetime.fromtimestamp(now, timezone.utc))
     markets = load(MARKETS)
     groups = merged(markets, fresh, ("energy", "metals"), {"energy": lambda new, old: new, "metals": checked_metals}, log)

@@ -39,13 +39,15 @@ class Session:
         self.asked = []
         self.metal_time = "2026-12-23T10:00:00Z"
 
-    def get(self, url, headers=None, timeout=None):
+    def get(self, url, headers=None, params=None, timeout=None):
         if any(part in url for part in self.failing):
             raise TimeoutError
         if "showgroup" in url:
             return Reply(self.cars)
-        if "graph" in url:
-            return Reply("observation_date,X\n2026-12-15,90.5\n2026-12-16,.\n2026-12-17,91.5\n")
+        if "seriesid" in url:
+            assert params["api_key"] == "e"
+            return Reply({"response": {"data": [{"period": "2026-12-17", "value": "91.5"}, {"period": "2026-12-16", "value": None},
+                                                {"period": "2026-12-15", "value": 90.5}]}})
         symbol = url.rsplit("/", 1)[1]
         return Reply({"symbol": symbol, "currency": "USD", "price": self.metal, "updatedAt": self.metal_time})
 
@@ -56,7 +58,7 @@ class Session:
 
 def run(tmp_path, docs, session, now=NOW, env=None):
     written = {}
-    mk.publish(docs.get, written.__setitem__, tmp_path, env or {}, session, now, lambda line: None)
+    mk.publish(docs.get, written.__setitem__, tmp_path, {"ENERGY_DATA_KEY": "e", **(env or {})}, session, now, lambda line: None)
     docs.update(written)
     return written
 
@@ -80,7 +82,14 @@ def test_first_run_writes_every_document(tmp_path):
     energy, metals = docs[mk.MARKETS]["groups"]
     assert (energy["rows"][0]["price"], energy["rows"][0]["previous"], energy["rows"][0]["asOf"]) \
         == (91.5, 90.5, "2026-12-17T00:00:00Z")
-    assert {r["code"] for r in metals["rows"]} == {"silver", "platinum", "palladium"}
+    assert {r["code"] for r in metals["rows"]} == {"silver", "platinum", "palladium", "copper"}
+    assert metals["rows"][3]["unit"] == "pound"
+
+
+def test_energy_is_absent_without_a_key(tmp_path):
+    docs = {}
+    mk.publish(docs.get, docs.__setitem__, tmp_path, {}, Session(failing=("seriesid",)), NOW, lambda line: None)
+    assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["metals"]
 
 
 def test_unchanged_sources_write_nothing_again(tmp_path):
@@ -101,7 +110,7 @@ def test_a_failing_source_keeps_the_last_good_group(tmp_path):
     docs = {}
     run(tmp_path, docs, Session())
     before = json.dumps(docs, sort_keys=True)
-    run(tmp_path, docs, Session(failing=("showgroup", "graph", "price")), NOW + 4000)
+    run(tmp_path, docs, Session(failing=("showgroup", "seriesid", "price")), NOW + 4000)
     assert json.dumps(docs, sort_keys=True) == before
 
 
