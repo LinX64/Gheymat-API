@@ -50,3 +50,9 @@ def test_publish_workflow_limits():
     for path in ("requirements.txt", "tools/**"):
         assert f"      - '{path}'\n" in publish
     assert "hashFiles('tools/wrangler/package-lock.json')" in publish
+
+
+def test_the_publish_install_includes_the_page_parser():
+    lock = (ROOT / "requirements.txt").read_text()
+    for name in ("beautifulsoup4", "soupsieve", "typing-extensions"):
+        assert re.search(rf"^{name}==\d", lock, re.M), name

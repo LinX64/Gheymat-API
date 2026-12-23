@@ -74,6 +74,7 @@ ALERT_STORE = "Feed: store failing"
 ALERT_SLOW = "Feed: slow lane stalled"
 ALERT_BUILD = "Feed: build or GitHub publish failing"
 STORE_SECRETS = ("FEED_STORE_KEY_ID", "FEED_STORE_SECRET", "FEED_STORE_BUCKET")
+SNAPSHOT_KEYS = ("MARKET_CAPS_KEY", "ENERGY_DATA_KEY")
 APP_SECRETS = (
     "GH_TOKEN",
     "GHEYMAT_PAYLOAD_KEY",
@@ -84,6 +85,7 @@ APP_SECRETS = (
     "GHEYMAT_AI_SOURCES_EXTRA",
     "GHEYMAT_AI_SOURCES_MORE",
     "MARKET_CAPS_KEY",
+    "ENERGY_DATA_KEY",
     "LIVE_NOTIFY_SECRET",
     "FCM_SERVICE_ACCOUNT",
     "TELEGRAM_BOT_TOKEN",
@@ -386,7 +388,7 @@ class Loop:
 
     def child_env(self, *dropped, **extra):
         child = dict(self.environ)
-        for key in (*STORE_SECRETS, "MARKET_CAPS_KEY", *dropped):
+        for key in (*STORE_SECRETS, *SNAPSHOT_KEYS, *dropped):
             child.pop(key, None)
         child.update(extra)
         return child
@@ -590,7 +592,7 @@ class Loop:
         return [self.python, SNAPSHOT, "--out", "dist", *arguments]
 
     def caps(self):
-        return {"MARKET_CAPS_KEY": self.environ.get("MARKET_CAPS_KEY", "")}
+        return {key: self.environ.get(key, "") for key in SNAPSHOT_KEYS}
 
     def verify_dist(self):
         return 0 if self.run_visible([self.python, VERIFY, "dist"]) == 0 else 90
@@ -663,6 +665,7 @@ class Loop:
                 "GHEYMAT_AI_SOURCES_EXTRA",
                 "GHEYMAT_AI_SOURCES_MORE",
                 "MARKET_CAPS_KEY",
+                "ENERGY_DATA_KEY",
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
                 "GHEYMAT_STATE_KEY",

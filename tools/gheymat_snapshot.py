@@ -1545,6 +1545,13 @@ def _publish(args) -> int:
             except Exception:
                 pass
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
+    if args.history and not quiet:
+        try:
+            import gheymat_markets
+            gheymat_markets.publish(lambda logical: load_published(out, logical, SEALER),
+                                    lambda logical, obj: write(out / logical, obj), state_dir)
+        except Exception as e:
+            print(f"markets: skipped: {type(e).__name__}")
     try:
         import metal_closes
         metal_closes.run(state_dir, sampled["rates"], datetime.now(timezone.utc),

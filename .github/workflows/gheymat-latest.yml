@@ -112,6 +112,7 @@ jobs:
           GHEYMAT_AI_SOURCES_EXTRA: ${{ secrets.GHEYMAT_AI_SOURCES_EXTRA }}
           GHEYMAT_AI_SOURCES_MORE: ${{ secrets.GHEYMAT_AI_SOURCES_MORE }}
           MARKET_CAPS_KEY: ${{ secrets.COINCAP_API_KEY }}
+          ENERGY_DATA_KEY: ${{ secrets.ENERGY_DATA_KEY }}
           FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
           FCM_HINT_DRY_RUN: ${{ vars.FCM_HINT_DRY_RUN || '1' }}
           LIVE_NOTIFY_SECRET: ${{ secrets.LIVE_NOTIFY_SECRET }}
