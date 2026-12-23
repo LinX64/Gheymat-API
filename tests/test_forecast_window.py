@@ -12,9 +12,9 @@ import gheymat_forecast as fc
 def gapped_returns():
     rng = random.Random(7)
     closes, day, price = [], date(2020, 1, 1), 100.0
-    for _ in range(700):
+    for _ in range(900):
         closes.append((day, price))
-        day += timedelta(days=rng.choice((1, 1, 1, 2, 3, 9)))
+        day += timedelta(days=rng.choice((1, 1, 1, 1, 1, 2, 3, 9)))
         price *= 1 + rng.uniform(-0.02, 0.02)
     return fc.Series(closes).horizon_returns()
 
