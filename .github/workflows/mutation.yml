@@ -1,0 +1,62 @@
+name: Mutation
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'tools/**'
+      - 'tests/**'
+      - 'requirements*.txt'
+      - '.github/workflows/mutation.yml'
+      - '.github/actions/**'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 6'
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: master
+
+jobs:
+  mutate:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - live_guard
+          - rate_checks
+          - usd_ticker
+          - gheymat_seal
+          - verify_sealed
+          - window
+          - cadence
+          - price_holds
+          - price_compare
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Source libraries and test tools
+        run: pip install -q --require-hashes -r requirements.txt -r requirements-sources.txt -r requirements-dev.txt
+
+      - name: Mutation check
+        env:
+          TARGET: ${{ matrix.target }}
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: python tests/mutation/mutate.py "$TARGET" ${BASE:+--base "$BASE"}
