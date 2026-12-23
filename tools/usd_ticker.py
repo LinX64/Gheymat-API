@@ -173,7 +173,7 @@ def primary_prices(session, deadline: float) -> dict[str, float]:
 
 def combine(values: list[float], primary: float | None) -> float | None:
     if len(values) == 2:
-        if abs(values[0] - values[1]) > SPREAD * min(values) and primary is not None:
+        if abs(values[0] - values[1]) > SPREAD * min(values):
             return primary
         return statistics.fmean(values)
     return statistics.median(values) if values else None
