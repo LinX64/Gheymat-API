@@ -2,6 +2,7 @@ target-version = "py312"
 
 [lint]
 select = ["B", "E7", "E9", "F", "PLE", "PLR0915", "RUF100"]
+ignore = ["B905", "E731", "E741"]
 
 [lint.pylint]
 max-statements = 55

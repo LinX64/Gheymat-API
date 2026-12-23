@@ -98,7 +98,7 @@ def get_token(session: requests.Session) -> str:
 
 
 def fetch_raw(session: requests.Session) -> dict:
-    for attempt in range(2):
+    for _ in range(2):
         token = get_token(session)
         r = session.post(f"{BASE}/json", headers=headers(True), cookies=COOKIES,
                          data={"param": token}, timeout=20)
@@ -106,7 +106,7 @@ def fetch_raw(session: requests.Session) -> dict:
         try:
             raw = r.json()
         except ValueError:
-            raise SourceBlocked("format")
+            raise SourceBlocked("format") from None
         if not isinstance(raw, dict):
             raise SourceBlocked("format")
         if "reset" not in raw:
@@ -205,7 +205,7 @@ def fetch_hansha(session: requests.Session) -> list:
     try:
         rows = r.json()
     except ValueError:
-        raise SourceError("hansha: /latest did not return JSON")
+        raise SourceError("hansha: /latest did not return JSON") from None
     if not isinstance(rows, list):
         raise SourceError("hansha: /latest is not a JSON array")
     return rows
@@ -924,28 +924,28 @@ def fill_days(session: requests.Session, daily: dict, dates: list[str], pace: fl
     previous = None
     identical_run = 0
     pending: list[tuple[str, dict]] = []
-    for date in dates:
+    for day in dates:
         try:
-            shown, values = fetcher(date)
+            shown, values = fetcher(day)
         except (requests.RequestException, SystemExit) as e:
-            print(f"archive {date}: {type(e).__name__}", file=sys.stderr)
+            print(f"archive {day}: {type(e).__name__}", file=sys.stderr)
             break
-        if shown != date or len(values) < 20:
-            print(f"archive {date}: page shows {shown}, {len(values)} values; stopping", file=sys.stderr)
+        if shown != day or len(values) < 20:
+            print(f"archive {day}: page shows {shown}, {len(values)} values; stopping", file=sys.stderr)
             break
         if previous is not None and values == previous:
             identical_run += 1
         else:
             identical_run = 0
         previous = values
-        pending.append((date, values))
+        pending.append((day, values))
         if identical_run >= BLOCK_RUN:
-            print(f"archive: {BLOCK_RUN + 1} identical payloads ending {date}; suspected soft-block, discarding them", file=sys.stderr)
+            print(f"archive: {BLOCK_RUN + 1} identical payloads ending {day}; suspected soft-block, discarding them", file=sys.stderr)
             pending = pending[: -(BLOCK_RUN + 1)]
             break
         time.sleep(max(0.0, pace + random.uniform(-0.4, 0.6)))
-    for date, values in pending:
-        merge_day(daily, date, values)
+    for day, values in pending:
+        merge_day(daily, day, values)
         fetched += 1
     return fetched
 
@@ -980,11 +980,11 @@ def write_history_files(out: Path, daily: dict) -> int:
     written = 0
     for code, series in daily["codes"].items():
         points = []
-        for date in sorted(series):
-            buy, sell = series[date]
+        for day in sorted(series):
+            buy, sell = series[day]
             price = sell if sell is not None else buy
             if _price(price):
-                points.append({"date": date, "price": float(price), "buy": buy, "sell": sell})
+                points.append({"date": day, "price": float(price), "buy": buy, "sell": sell})
         if points:
             write(out / "v1" / "history" / code, {"code": code, "days": len(points), "points": points})
             written += 1

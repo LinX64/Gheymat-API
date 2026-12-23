@@ -782,7 +782,7 @@ def test_candidates_are_merged_in_source_order_whatever_the_completion_order():
         rng = random.Random(seed)
         feeds = {s["url"]: rss([entry(f"Headline number {i} appears here", f"p{i}", host=f"s{i}.example")]) for i, s in enumerate(sources)}
         http = Gate(feeds, delays={s["url"]: rng.random() * 0.2 for s in sources})
-        got = news.fetch_all(lambda: http, sources, NOW, time.monotonic)
+        got = news.fetch_all(lambda http=http: http, sources, NOW, time.monotonic)
         assert [g[0][0]["source"] for g in got] == [s["name"] for s in sources]
         assert {g[1] for g in got} == {"ok"}
 
