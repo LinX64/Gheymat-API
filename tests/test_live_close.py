@@ -182,6 +182,6 @@ def test_hook_does_not_change_prices(tmp_path):
 def test_snapshot_hook_wrapped_and_reuses_prices():
     text = (TOOLS / "gheymat_snapshot.py").read_text()
     i = text.index("live_close.day_hook")
-    block = text[text.rindex("if args.ai:", 0, i):i]
+    block = text[text.rindex("def ai_step(", 0, i):i]
     assert "try:" in block and "live_prices" in block
-    assert "live_prices_for(" in text[text.rindex("if args.ai:", 0, i):i].split("gheymat_ai.run_step")[0]
+    assert "live_prices_for(" in text[text.rindex("def ai_step(", 0, i):i].split("gheymat_ai.run_step")[0]
