@@ -39,7 +39,7 @@ ITERATION_MIN = 60
 INSTALL_CAP = 60
 FLUSH_MIN = 20
 NEWS_MIN_SECONDS = 40
-SLOW_MIN_SECONDS = 110
+SLOW_MIN_SECONDS = 125
 DEPLOY_CAP = 90
 NOTIFY_CAP = 30
 STAMP_FIELDS = ("last_publish", "last_gh", "last_slow", "slow_ok_at")
@@ -454,11 +454,6 @@ class Loop:
             self.mirror = False
             self.say(f"::error::Cloudflare deploy is off: Wrangler install failed{' 3 times' if tried == 3 else ''}")
             return
-        self.env.run(
-            [WRANGLER, "pages", "project", "create", CLOUDFLARE_PROJECT, "--production-branch", "master"],
-            env=self.child_env(*APP_SECRETS, WRANGLER_SEND_METRICS="false"),
-            timeout=self.capped(120),
-        )
         self.mirror = True
 
     def apply_knobs(self):

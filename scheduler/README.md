@@ -2,7 +2,7 @@
 
 A Cloudflare Worker that is the only thing that starts the publish workflow, on a one-minute cron. Each minute it checks whether a publish run is already active and whether the publishing window is open. If no run is active and the window is open, it dispatches the publish workflow. Otherwise it does nothing.
 
-The workflow's own gate job stays authoritative. It still decides whether to publish, so the Worker only starts runs; it never publishes on its own.
+The workflow's own window step stays authoritative. It still decides whether to publish, so the Worker only starts runs; it never publishes on its own.
 
 ## Why
 
