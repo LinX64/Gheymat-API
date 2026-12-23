@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import endpoints
+from archive_store import write_atomic
 
 STATE_FILE = "live-notify.json"
 DEFAULT_URL = endpoints.LIVE_NOTIFY
@@ -80,17 +79,6 @@ def _load(path: Path) -> dict:
         return {}
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def run(env, state_dir, rates, daily, today: str, as_of: str, log=print, post=None, load_doc=None) -> bool:
     secret = (env or {}).get("LIVE_NOTIFY_SECRET")
     if not secret:
@@ -114,7 +102,7 @@ def run(env, state_dir, rates, daily, today: str, as_of: str, log=print, post=No
         if path:
             last.update({row["code"]: row["sell"] for row in payload["rates"]})
             path.parent.mkdir(parents=True, exist_ok=True)
-            _write_atomic(path, json.dumps(last, separators=(",", ":"), sort_keys=True))
+            write_atomic(path, json.dumps(last, separators=(",", ":"), sort_keys=True).encode("utf-8"))
         log(f"live-notify: sent {len(payload['rates'])}")
         return True
     except Exception as e:

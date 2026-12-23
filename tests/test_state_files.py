@@ -78,7 +78,7 @@ def test_close_log_is_skipped_when_it_cannot_be_backed_up(tmp_path, monkeypatch)
 def test_a_failed_close_write_keeps_the_old_log_and_no_leftovers(tmp_path, monkeypatch):
     lc.record(tmp_path, "2026-11-09", {"a": 1.0}, KEY)
     before = (tmp_path / lc.FILE_NAME).read_bytes()
-    monkeypatch.setattr(lc.os, "replace", refuse)
+    monkeypatch.setattr(archive_store.os, "replace", refuse)
     with pytest.raises(OSError):
         lc.record(tmp_path, "2026-11-10", {"a": 2.0}, KEY)
     assert (tmp_path / lc.FILE_NAME).read_bytes() == before
@@ -127,7 +127,7 @@ def test_a_refused_alert_check_is_reported(tmp_path):
 
 def test_a_failed_notify_state_write_leaves_no_temporary_file(tmp_path, monkeypatch):
     logs = []
-    monkeypatch.setattr(ln.os, "replace", refuse)
+    monkeypatch.setattr(archive_store.os, "replace", refuse)
     assert ln.run({"LIVE_NOTIFY_SECRET": "s"}, str(tmp_path), [{"code": "usd", "sell": 1.0}], {}, "2026-11-18",
                   "t", logs.append, lambda url, **kw: Answer()) is False
     assert logs == ["live-notify: skipped (OSError)"]

@@ -8,6 +8,7 @@ import requests
 
 import endpoints
 import usd_ticker
+from archive_store import write_atomic
 
 LOGICAL = "v1/crypto/markets"
 CAPS_SECONDS = 86400
@@ -109,9 +110,9 @@ def with_caps(doc: dict, state_dir, session, key: str, now: float) -> dict:
         at, caps = None, {}
     if key and (at is None or now - at >= CAPS_SECONDS):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"at": now, "caps": caps}), encoding="utf-8")
+        write_atomic(path, json.dumps({"at": now, "caps": caps}).encode("utf-8"))
         fresh = fetch_caps(session, key, {c["code"]: c["usdPrice"] for c in doc["coins"]})
         print(f"market-cap: {len(fresh)} codes" if fresh else "market-cap: unavailable")
         caps = {**caps, **fresh}
-        path.write_text(json.dumps({"at": now, "caps": caps}), encoding="utf-8")
+        write_atomic(path, json.dumps({"at": now, "caps": caps}).encode("utf-8"))
     return {**doc, "coins": [{**c, **caps.get(c["code"], {})} for c in doc["coins"]]}

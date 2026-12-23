@@ -94,7 +94,7 @@ def test_ciphertext_only_at_rest(tmp_path):
     hl.append(tmp_path, [secret], key_of(), NOW)
     raw = (tmp_path / hl.FILE_NAME).read_bytes()
     assert b"Secret" not in raw and b"headline" not in raw.lower().replace(b"headline-log", b"")
-    assert not list(tmp_path.glob("*.tmp"))
+    assert not list(tmp_path.glob(".tmp-*"))
 
 
 def test_wrong_key_fails_cleanly(tmp_path, monkeypatch, capsys):

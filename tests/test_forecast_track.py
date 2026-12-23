@@ -335,7 +335,7 @@ def test_atomic_write_leaves_no_temp_file(tmp_path, monkeypatch):
 
     def boom(*_a):
         raise OSError("disk")
-    monkeypatch.setattr(ft.os, "replace", boom)
+    monkeypatch.setattr(ft.archive_store.os, "replace", boom)
     before = (tmp_path / LOG_FILE).read_bytes()
     assert ft.flush(state, lambda *_: None) is False
     assert sorted(p.name for p in tmp_path.iterdir()) == [LOG_FILE]
