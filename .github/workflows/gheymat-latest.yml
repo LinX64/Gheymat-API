@@ -25,29 +25,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
-  gate:
-    name: Window
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 2
-    permissions:
-      contents: read
-    outputs:
-      open: ${{ steps.window.outputs.open }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: tools
-      - id: window
-        env:
-          GHEYMAT_HOURS: ${{ vars.GHEYMAT_HOURS || 'on' }}
-        run: python3 tools/window.py
-
   publish:
     name: Publish
-    needs: gate
-    if: needs.gate.outputs.open == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:
@@ -60,10 +39,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - id: window
+        env:
+          GHEYMAT_HOURS: ${{ vars.GHEYMAT_HOURS || 'on' }}
+        run: python3 tools/window.py
+
       - name: Python and dependencies
+        if: steps.window.outputs.open == 'true'
         uses: ./.github/actions/setup-python-deps
 
       - name: Restore feed state
+        if: steps.window.outputs.open == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -73,7 +59,7 @@ jobs:
           restore-keys: feed-state-
 
       - name: Bring back state copy
-        if: inputs.state_run != ''
+        if: inputs.state_run != '' && steps.window.outputs.open == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -90,6 +76,7 @@ jobs:
 
       - name: Restore package downloads
         id: packages
+        if: steps.window.outputs.open == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
@@ -98,6 +85,7 @@ jobs:
 
       - name: Run loop
         id: publish
+        if: steps.window.outputs.open == 'true'
         timeout-minutes: 4
         run: |
           mkdir -p .feed-state
@@ -144,11 +132,11 @@ jobs:
           PUBLISH_HARD_SECONDS: "230"
 
       - name: Tidy feed state
-        if: always() && github.ref == 'refs/heads/master'
+        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
         run: rm -rf dist/.git
 
       - name: Save feed state
-        if: always() && github.ref == 'refs/heads/master'
+        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -157,7 +145,7 @@ jobs:
           key: feed-state-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save package downloads
-        if: always() && github.ref == 'refs/heads/master' && steps.packages.outputs.cache-hit != 'true'
+        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master' && steps.packages.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -165,7 +153,7 @@ jobs:
           key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
 
       - name: Drop old feed state
-        if: always() && github.ref == 'refs/heads/master'
+        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -173,7 +161,7 @@ jobs:
         run: gh cache list --key feed-state- --sort created_at --order desc --limit 100 --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete
 
       - name: Instagram price story
-        if: success() && github.ref == 'refs/heads/master'
+        if: success() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
         continue-on-error: true
         timeout-minutes: 1
         run: |
