@@ -159,3 +159,35 @@ def test_fingerprint_is_twelve_characters_and_ignores_row_order():
     rates = [{"code": "a", "sell": 1}, {"code": "b", "sell": 2}]
     assert mod.rates_fingerprint(rates) == mod.rates_fingerprint(rates[::-1])
     assert len(mod.rates_fingerprint(rates)) == 12
+
+
+def held(state, live, primary):
+    return mod.price_holds(results(live, primary), state, NOW)
+
+
+def test_no_hold_without_both_sources():
+    assert held({}, 100, None) == set()
+
+
+def test_five_percent_apart_ends_a_split():
+    state = {"usd": {"confirmed": 100.0, "split": [NOW - 10, NOW - 5]}}
+    assert held(state, 105, 100) == set()
+    assert state == {"usd": {"confirmed": 100.0}}
+
+
+def test_sources_equally_far_from_the_reference_start_no_split():
+    state = {"usd": {"confirmed": 12.0}}
+    assert held(state, 18, 8) == set()
+    assert state == {"usd": {"confirmed": 12.0}}
+
+
+def test_only_codes_usable_on_both_sides_are_shared():
+    live = snap(LIVE, {"a": 1, "b": None, "c": 1})
+    primary = snap(PRIMARY, {"a": 1, "b": 1})
+    assert list(mod.shared_sells(live, primary)) == ["a"]
+
+
+def test_an_unsaved_guard_state_says_so(tmp_path):
+    assert mod.save_guard_state(None, {}) is False
+    (tmp_path / "file").write_text("", encoding="utf-8")
+    assert mod.save_guard_state((tmp_path / "file" / "state", (bytes(32),)), {}) is False

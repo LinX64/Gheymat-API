@@ -216,15 +216,22 @@ def test_a_version_live_on_both_stores_is_announced(monkeypatch, capsys):
     assert "announced 99.0.0 (message 5)" in capsys.readouterr().out
 
 
+def already_announced(monkeypatch):
+    listed = dict(GOOD, announce_on=datetime.date(2026, 12, 5))
+    monkeypatch.setattr(channel, "load_releases", lambda: [listed])
+
+
 def test_nothing_new_announces_nothing(monkeypatch, capsys):
-    stores(monkeypatch, channel.load_releases()[0]["version"])
+    already_announced(monkeypatch)
+    stores(monkeypatch, GOOD["version"])
     assert run(monkeypatch, "release", Bot(**ALL)) == []
     assert "no new version" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("version,line", [("99.0.0", "due today: 99.0.0"), (None, "due today: nothing")])
 def test_detect_reports_without_posting(monkeypatch, capsys, version, line):
-    stores(monkeypatch, version or channel.load_releases()[0]["version"])
+    already_announced(monkeypatch)
+    stores(monkeypatch, version or GOOD["version"])
     bot = Bot()
     run(monkeypatch, "detect", bot)
     out = capsys.readouterr().out
