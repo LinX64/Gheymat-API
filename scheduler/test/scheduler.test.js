@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import worker, { inWindow, inNightSlot, hasActiveRun, shouldBackOff, tick } from "../index.js";
+import worker, { inWindow, inNightSlot, hasActiveRun, canQueueNext, shouldBackOff, tick } from "../index.js";
 
 const tehran = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h, mi) / 1000 - 12600;
 
@@ -54,6 +54,20 @@ test("shouldBackOff", () => {
   assert.equal(shouldBackOff(done("timed_out", 60), now), true);
 });
 
+test("canQueueNext needs one started run and no red run before it", () => {
+  const run = (status, conclusion = null) => ({ status, conclusion });
+  assert.equal(canQueueNext([run("in_progress")]), true);
+  assert.equal(canQueueNext([run("queued")]), false);
+  assert.equal(canQueueNext([run("pending"), run("in_progress")]), false);
+  assert.equal(canQueueNext([]), false);
+  for (const quiet of ["success", "cancelled", "skipped"]) {
+    assert.equal(canQueueNext([run("in_progress"), run("completed", quiet)]), true);
+  }
+  for (const red of ["failure", "timed_out"]) {
+    assert.equal(canQueueNext([run("in_progress"), run("completed", red), run("completed", "success")]), false);
+  }
+});
+
 const OPEN_NOW = tehran(2026, 11, 15, 10, 0);
 const CLOSED_NOW = tehran(2026, 11, 20, 10, 0);
 const env = {
@@ -87,6 +101,22 @@ test("active only GETs", async () => {
   assert.equal(await tick(env, OPEN_NOW, f), "active");
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].init.method, "GET");
+});
+
+const serving = (now) => ({ status: 200, body: { workflow_runs: [{ status: "in_progress", created_at: iso(now - 150) }] } });
+
+test("a started run gets the next one queued", async () => {
+  const f = makeFetch([serving(OPEN_NOW), { status: 204 }]);
+  assert.equal(await tick(env, OPEN_NOW, f), "queued");
+  assert.equal(f.calls[1].init.method, "POST");
+  assert.equal(await tick(env, OPEN_NOW, makeFetch([serving(OPEN_NOW), { status: 422 }])), "error:422");
+});
+
+test("nothing is queued in a night slot", async () => {
+  const slot = tehran(2026, 11, 20, 20, 33);
+  const f = makeFetch([serving(slot)]);
+  assert.equal(await tick(env, slot, f), "active");
+  assert.equal(f.calls.length, 1);
 });
 
 test("idle dispatches", async () => {

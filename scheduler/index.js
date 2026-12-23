@@ -60,6 +60,13 @@ export function shouldBackOff(runs, nowSeconds) {
   return nowSeconds - seconds(newest.updated_at) < BACKOFF_SECONDS;
 }
 
+export function canQueueNext(runs) {
+  const open = runs.filter((run) => run.status !== "completed");
+  if (open.length !== 1 || open[0].status !== "in_progress") return false;
+  const last = runs.find((run) => run.status === "completed");
+  return !last || QUIET_CONCLUSIONS.has(last.conclusion);
+}
+
 const authHeaders = (env) => ({
   Authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`,
   Accept: "application/vnd.github+json",
@@ -101,7 +108,8 @@ export async function tick(env, nowSeconds, fetchFn) {
     return "error:network";
   }
   if (!Array.isArray(runs)) return "error:shape";
-  if (hasActiveRun(runs, nowSeconds)) return "active";
+  const active = hasActiveRun(runs, nowSeconds);
+  if (active && !(inDayWindow(nowSeconds) && canQueueNext(runs))) return "active";
   if (shouldBackOff(runs, nowSeconds)) return "backoff";
   try {
     const res = await fetchFn(`${base}/dispatches`, {
@@ -110,7 +118,8 @@ export async function tick(env, nowSeconds, fetchFn) {
       body: JSON.stringify({ ref: env.REF }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    return res.ok ? "dispatched" : `error:${res.status}`;
+    if (res.ok) return active ? "queued" : "dispatched";
+    return `error:${res.status}`;
   } catch {
     return "error:network";
   }
