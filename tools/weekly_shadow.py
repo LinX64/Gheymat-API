@@ -176,9 +176,13 @@ def step(env, now: datetime, http, load_daily, log) -> None:
         if current[0]["processing_status"] == "ended":
             collect(http, key, state, current[0], week, now, log)
         return
-    wanted = build_requests(state, load_daily() or {"codes": {}},
+    daily = load_daily()
+    if daily is None:
+        raise Stop("no history")
+    wanted = build_requests(state, daily,
                             headline_log.read_rows(folder, headline_log.state_keys(env)), week)
     if not wanted:
+        log(f"weekly: nothing to ask, 0 of {len(MAIN_CODES)} ready")
         return
     if spent_ceiling(batches, more, now) + len(wanted) * WORST_REQUEST_USD > MONTHLY_CAP_USD:
         raise Stop("monthly cap")

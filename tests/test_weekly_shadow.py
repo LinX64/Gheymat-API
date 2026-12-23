@@ -21,6 +21,7 @@ NOW = datetime(2026, 12, 20, 8, 0, tzinfo=timezone.utc)
 BASIS = "2026-12-19"
 TARGET = "2026-12-26"
 BATCH = "msgbatch_01abc"
+NOTHING = "weekly: nothing to ask, 0 of 5 ready"
 PUBLISH = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
 
 
@@ -146,12 +147,17 @@ def test_prices_after_the_basis_or_different_from_the_record_are_not_used(env):
 def test_a_request_over_the_size_limit_is_not_sent(env, monkeypatch):
     monkeypatch.setattr(ws, "MAX_REQUEST_BYTES", 100)
     http = Http()
-    assert run(env, http) == [] and http.posted() == []
+    assert run(env, http) == [NOTHING] and http.posted() == []
 
 
 def test_a_record_from_last_week_is_not_used(env):
     http = Http()
-    assert run(env, http, now=NOW + timedelta(days=7)) == [] and http.posted() == []
+    assert run(env, http, now=NOW + timedelta(days=7)) == [NOTHING] and http.posted() == []
+
+
+def test_an_unreadable_history_is_named(env):
+    http = Http()
+    assert run(env, http, daily=None) == ["weekly: stopped (no history)"] and http.posted() == []
 
 
 def test_the_week_is_asked_once_even_when_local_state_is_lost(env):
