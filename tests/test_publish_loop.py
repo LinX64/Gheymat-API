@@ -598,12 +598,7 @@ def test_wrangler_setup_success():
     assert npm[0][3] == 300
     for key in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", "ENERGY_DATA_KEY", *STORE_KEYS):
         assert key not in npm[0][2]
-    create = [c for c in env.calls if c[0] == "create"][0]
-    assert create[1][-5:] == ["project", "create", "gheymat-feed", "--production-branch", "master"]
-    assert create[2]["WRANGLER_SEND_METRICS"] == "false" and create[3] == 120
-    for key in ("GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", "ENERGY_DATA_KEY", *STORE_KEYS):
-        assert key not in create[2]
-    assert create[2]["CLOUDFLARE_API_TOKEN"] == "cft" and create[2]["CLOUDFLARE_ACCOUNT_ID"] == "cfa"
+    assert "create" not in env.counts
 
 
 def test_wrangler_retries_then_succeeds():
@@ -619,7 +614,6 @@ def test_wrangler_retries_then_succeeds():
 def test_wrangler_off_after_three_failures():
     env = FakeEnv()
     env.script["npm"] = 1
-    env.script["create"] = 1
     loop = pl.Loop(env, base_environ(), lambda: "", python="python")
     loop.start()
     assert env.counts["npm"] == 3 and "create" not in env.counts
@@ -637,14 +631,6 @@ def test_wrangler_off_without_secrets():
     assert loop.mirror is False
     assert env.counts.get("npm", 0) == 0
     assert "::warning::Cloudflare deploy is off: repository secrets are missing" in env.lines
-
-
-def test_failed_project_create_is_ignored():
-    env = FakeEnv()
-    env.script["create"] = 1
-    loop = pl.Loop(env, base_environ(), lambda: "", python="python")
-    loop.start()
-    assert loop.mirror is True
 
 
 def test_run_returns_zero_when_only_an_alarm_is_red():
@@ -1125,7 +1111,7 @@ def test_news_and_slow_lane_respect_the_remaining_budget():
     assert loop.last_slow == 0
 
 
-@pytest.mark.parametrize("hung", ["npm", "create", "slow", "prices", "deploy", "push", "news", "fetch", "verify"])
+@pytest.mark.parametrize("hung", ["npm", "slow", "prices", "deploy", "push", "news", "fetch", "verify"])
 @pytest.mark.parametrize("fails_first", [False, True])
 def test_run_ends_inside_the_hard_budget_whichever_command_hangs(hung, fails_first):
     env = TimedEnv()
@@ -1272,7 +1258,7 @@ def test_a_due_slow_lane_runs_after_a_short_install():
 
 def test_a_deferred_slow_lane_runs_first_in_the_next_run():
     env = TimedEnv()
-    env.durations = {"npm": 55, "create": 45}
+    env.durations = {"npm": 55, "fetch": 45}
     first = run_loop(env, 3, **HARD, **state_environ())
     first.run()
     assert env.counts.get("slow", 0) == 0
@@ -1283,6 +1269,15 @@ def test_a_deferred_slow_lane_runs_first_in_the_next_run():
     run_loop(env, 3, **HARD, **state_environ()).run()
     assert env.counts["fetch"] == fetches
     assert env.counts["slow"] == 1
+
+
+@pytest.mark.parametrize("left,runs", [(124, 0), (125, 1)])
+def test_slow_lane_starts_only_when_its_work_fits_before_the_kill(left, runs):
+    loop, env = make(3)
+    loop.hard = env.t + pl.CHAIN_RESERVE + left
+    loop.run_slow_lane(env.t)
+    assert env.counts.get("slow", 0) == runs
+    assert all(call[3] >= 61 for call in env.calls if call[0] == "slow")
 
 
 def tehran(day, hour):
@@ -1550,7 +1545,7 @@ def test_state_key_reaches_only_the_snapshot():
     loop.run()
     snapshots = env.envs("prices") + env.envs("slow")
     assert snapshots and all(e["GHEYMAT_STATE_KEY"] == STATE_KEY_B64 for e in snapshots)
-    for kind in ("npm", "create", "deploy", "assemble"):
+    for kind in ("npm", "deploy", "assemble"):
         assert all("GHEYMAT_STATE_KEY" not in e for e in env.envs(kind)), kind
     assert f"::add-mask::{STATE_KEY_B64}" in env.lines
     assert not any("GHEYMAT_STATE_KEY" in line and "::warning::" in line for line in env.lines)

@@ -48,12 +48,24 @@ def test_publish_workflow_has_no_idle_report_or_self_start():
         assert not re.search(rf"^  {name}:", PUBLISH, re.M)
     assert "idle.py" not in PUBLISH and "force_report" not in PUBLISH
     assert not (WORKFLOWS / "watchdog.yml").exists()
-    assert "gate:" in PUBLISH and "publish:" in PUBLISH
+    assert not re.search(r"^  gate:", PUBLISH, re.M) and "needs" not in PUBLISH and "publish:" in PUBLISH
 
 
 def test_publish_step_gets_the_extra_sources_secret_and_deploy_steps_do_not():
     assert "GHEYMAT_AI_SOURCES_EXTRA: ${{ secrets.GHEYMAT_AI_SOURCES_EXTRA }}" in PUBLISH
     assert PUBLISH.count("GHEYMAT_AI_SOURCES_EXTRA:") == 1
+
+
+def test_every_publish_step_after_the_window_check_needs_an_open_window():
+    steps = PUBLISH.split("\n    steps:\n")[1].split("\n      - ")
+    ids = [index for index, body in enumerate(steps) if "id: window" in body]
+    assert len(ids) == 1 and "run: python3 tools/window.py" in steps[ids[0]]
+    later = steps[ids[0] + 1:]
+    assert later
+    for body in later:
+        condition = re.search(r"^        if: (.+)$", body, re.M)
+        assert condition and "steps.window.outputs.open == 'true'" in condition.group(1), body
+        assert "||" not in condition.group(1), body
 
 
 def test_report_runs_on_a_schedule_through_the_closed_hours():
