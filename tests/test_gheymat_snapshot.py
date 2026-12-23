@@ -1,5 +1,6 @@
 import importlib.util
 import pathlib
+from datetime import datetime, timezone
 
 import pytest
 import requests
@@ -46,7 +47,7 @@ def test_build_snapshot_never_produces_computed_rows():
     instruments = mod.load_instruments()
     computed_codes = {i["code"] for i in instruments if i.get("computed")}
     assert computed_codes == {"pln", "nzd", "krw", "mxn", "zar", "idr", "czk", "huf", "gel", "uzs", "tjs", "kzt", "php", "vnd", "pkr",
-                              "bdt", "ron", "bgn", "isk", "brl", "ars"}
+                              "bdt", "ron", "bgn", "isk", "brl", "ars", "kgs", "tmt", "syp"}
     snap = mod.build_snapshot(RAW, instruments)
     assert {r["code"] for r in snap["rates"]}.isdisjoint(computed_codes)
 
@@ -126,6 +127,90 @@ def test_compute_cross_rates_formula_and_per_key_skip():
     assert by["pln"]["computed"] is True and by["pln"]["price"] is None
     assert by["pln"]["buy"] == round(1 * 294600 * (1.0 / 4.36856))
     assert by["pln"]["sell"] == round(1 * 294800 * (1.0 / 4.36856))
+
+
+class _PoundSession:
+    def __init__(self, rate, day="2026-12-23"):
+        self.rate, self.day, self.calls = rate, day, 0
+
+    def get(self, url, timeout=None):
+        self.calls += 1
+        if self.rate is None:
+            raise mod.requests.ConnectionError
+        return _PoundReply([{"date": self.day, "base": "EUR", "quote": "SYP", "rate": self.rate}])
+
+
+class _PoundReply:
+    def __init__(self, body):
+        self.body = body
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.body
+
+
+POUND_NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp()
+
+
+def test_pound_rate_is_refreshed_once_in_six_hours_and_survives_a_failure(tmp_path):
+    session = _PoundSession(130.54)
+    mod.refresh_pound_rate(session, tmp_path, POUND_NOW)
+    mod.refresh_pound_rate(session, tmp_path, POUND_NOW + 3600)
+    assert session.calls == 1
+    mod.refresh_pound_rate(_PoundSession(None), tmp_path, POUND_NOW + 25000)
+    assert mod.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
+
+
+def test_reading_the_pound_rate_never_asks_the_network(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(mod.time, "time", lambda: POUND_NOW)
+    instruments = [i for i in mod.load_instruments() if i["code"] in ("syp", "kgs")]
+    direct = [{"code": "eur", "buy": 294600, "sell": 294800}]
+    rows = mod.fetch_computed_rates(None, direct, instruments, lambda s: {"EUR": 1.0, "KGS": 93.3})
+    assert [r["code"] for r in rows] == ["kgs"]
+
+
+def test_a_stale_or_out_of_range_pound_file_is_ignored(tmp_path):
+    mod.refresh_pound_rate(_PoundSession(13872.5), tmp_path, POUND_NOW)
+    assert mod.pound_rate(tmp_path, POUND_NOW) is None
+    mod.refresh_pound_rate(_PoundSession(130.54), tmp_path, POUND_NOW + 25000)
+    assert mod.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
+    assert mod.pound_rate(tmp_path, POUND_NOW + 9 * 86400) is None
+    assert mod.pound_rate(None, POUND_NOW) is None
+
+
+def test_the_pound_attempt_is_saved_before_the_request(tmp_path):
+    seen = []
+
+    class Checking(_PoundSession):
+        def get(self, url, timeout=None):
+            seen.append(mod.json.loads((tmp_path / mod.POUND_FILE).read_text(encoding="utf-8"))["tried"])
+            return super().get(url, timeout)
+
+    mod.refresh_pound_rate(Checking(130.54), tmp_path, POUND_NOW)
+    assert seen == [POUND_NOW]
+
+
+def test_an_unwritable_state_folder_never_raises(tmp_path):
+    blocked = tmp_path / "file"
+    blocked.write_text("x", encoding="utf-8")
+    session = _PoundSession(130.54)
+    mod.refresh_pound_rate(session, blocked, POUND_NOW)
+    assert session.calls == 0
+    assert mod.pound_rate(blocked, POUND_NOW) is None
+
+
+def test_the_pound_row_never_uses_the_converter_value(monkeypatch):
+    monkeypatch.setattr(mod, "pound_rate", lambda *args: None)
+    instruments = [i for i in mod.load_instruments() if i["code"] in ("syp", "kgs")]
+    direct = [{"code": "eur", "buy": 294600, "sell": 294800}]
+    table = {"EUR": 1.0, "SYP": 13872.5, "KGS": 93.3}
+    assert [r["code"] for r in mod.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))] == ["kgs"]
+    monkeypatch.setattr(mod, "pound_rate", lambda *args: 130.54)
+    rows = {r["code"]: r for r in mod.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))}
+    assert (rows["syp"]["buy"], rows["syp"]["sell"]) == (2257, 2258)
 
 
 def test_compute_cross_rates_carries_unrounded_buy_raw_sell_raw():
