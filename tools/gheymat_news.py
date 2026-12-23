@@ -996,8 +996,7 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
     items = sorted(ranked, key=lambda i: (i["published"], i["id"]), reverse=True)
     published_ids = {i["id"] for i in items}
     stats["dropped"] += sum(1 for i in kept if i.get("shadowEffect") != "unknown" and i["id"] not in published_ids)
-    rendered = [render(i) for i in items]
-    write_doc(LOGICAL, with_icons({"generatedAt": iso(generated), "checkedAt": iso(now), "items": rendered},
+    write_doc(LOGICAL, with_icons({"generatedAt": iso(generated), "checkedAt": iso(now), "items": [render(i) for i in items]},
                                   news_icons.load(env.get("GHEYMAT_STATE_DIR"))))
     log(f"news: fetched {reached}/{len(sources)} ok, items {len(fresh)}, summarised {stats['new']}, published {len(items)}")
     log(f"news: dropped {stats['dropped']}")
