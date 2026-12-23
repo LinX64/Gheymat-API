@@ -16,6 +16,7 @@ KEY_LEN = 32
 TRACK_LIMIT = 12
 FINAL_AFTER_DAYS = 7
 WEEK_START = 5
+COIN_KEY = "coins"
 TRACK_KEYS = ("basisDate", "target", "likely", "low", "high", "actual", "hit")
 
 _warned = False
@@ -92,6 +93,9 @@ def _with_backup(path: Path, key: bytes, records: list[dict]) -> list[dict] | No
     for r in older:
         newer = merged.get(r["date"], {})
         merged[r["date"]] = {**newer, **r, "codes": {**newer.get("codes", {}), **r.get("codes", {})}}
+        coins = {**newer.get(COIN_KEY, {}), **r.get(COIN_KEY, {})}
+        if coins:
+            merged[r["date"]][COIN_KEY] = coins
     return [merged[d] for d in sorted(merged)]
 
 
@@ -199,12 +203,12 @@ def _unresolved(entry) -> bool:
     return isinstance(entry, dict) and entry.get("actual") is None and not entry.get("final")
 
 
-def resolve_pending(state: dict, code: str, series) -> None:
+def resolve_pending(state: dict, code: str, series, key: str = "codes") -> None:
     if not series.dates:
         return
     latest = series.dates[-1]
     for basis_text, record in state["records"].items():
-        entry = record.get("codes", {}).get(code) if isinstance(record.get("codes"), dict) else None
+        entry = record.get(key, {}).get(code) if isinstance(record.get(key), dict) else None
         if not _unresolved(entry):
             continue
         basis, target = _day(basis_text), _day(entry.get("target"))
@@ -294,10 +298,9 @@ def record_forecast(state: dict | None, doc: dict, log=print) -> None:
         return
     try:
         basis = doc["basis"]["date"]
-        record = state["records"].get(basis)
-        if record is None or not isinstance(record.get("codes"), dict):
-            record = {"date": basis, "codes": {}}
-            state["records"][basis] = record
+        record = state["records"].setdefault(basis, {"date": basis})
+        if not isinstance(record.get("codes"), dict):
+            record["codes"] = {}
         if doc["code"] in record["codes"]:
             return
         record["codes"][doc["code"]] = {
@@ -307,6 +310,65 @@ def record_forecast(state: dict | None, doc: dict, log=print) -> None:
         state["changed"] = True
     except Exception as e:
         _skip_code(e, log)
+
+
+def _coin_entries(state: dict, code: str):
+    for basis_text, record in state["records"].items():
+        coins = record.get(COIN_KEY)
+        if isinstance(coins, dict) and isinstance(coins.get(code), dict):
+            yield basis_text, coins[code]
+
+
+def seal_week(state: dict | None, doc: dict, sealed_at: str, log=print) -> bool:
+    if state is None or state["dead"]:
+        return False
+    try:
+        code, basis = doc["code"], doc["basis"]["date"]
+        week = _week_of(basis)
+        if week is None or sealed_at[:10] >= doc["target"]:
+            return False
+        if any(_week_of(b) == week for b, _ in _coin_entries(state, code)):
+            return False
+        record = state["records"].setdefault(basis, {"date": basis})
+        record.setdefault(COIN_KEY, {})[code] = {
+            "sealedAt": sealed_at, "target": doc["target"], "low": doc["low"], "likely": doc["likely"],
+            "high": doc["high"], "basis": doc["basis"]["price"], "method": doc.get("method"),
+            "actual": None, "actualDate": None, "hit": None}
+        state["changed"] = True
+        return True
+    except Exception as e:
+        _skip_code(e, log)
+        return False
+
+
+def coin_scores(state: dict | None) -> dict:
+    out = {}
+    for code in fc.COINS if state else ():
+        entries = [e for _, e in _coin_entries(state, code)]
+        hits = [e["hit"] for e in entries if isinstance(e.get("hit"), bool)]
+        out[code] = {"sealed": len(entries), "scored": len(hits), "inside": sum(hits)}
+    return out
+
+
+def seal_coins(state: dict | None, points_by_code: dict, today, generated_at: str, log=print) -> dict:
+    withheld = {}
+    if state is None or state["dead"]:
+        return withheld
+    for code in fc.COINS:
+        try:
+            points = points_by_code.get(code) or []
+            recorded = [p for p in points if not p.get("backfill")]
+            resolve_pending(state, code, fc.Series(fc.clean_series(recorded)), COIN_KEY)
+            doc, reason = fc.coin_forecast(code, points, today, generated_at)
+            if doc is None:
+                withheld[code] = reason
+            else:
+                seal_week(state, doc, generated_at, log)
+        except Exception as e:
+            _skip_code(e, log)
+    for code, score in coin_scores(state).items():
+        log(f"ai: sealed {code}: {score['inside']}/{score['scored']} inside, {score['sealed']} sealed")
+    return withheld
 
 
 def _write_atomic(root, key: bytes, records: list[dict]) -> None:

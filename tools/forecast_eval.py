@@ -505,18 +505,41 @@ def regimes_report(result: dict) -> list[str]:
     return lines
 
 
+def gates(daily: dict, codes=None) -> list[str]:
+    wanted = sorted(daily.get("codes", {}))
+    if codes:
+        wanted = [c for c in wanted if c in set(codes)]
+    lines = []
+    for code in wanted:
+        points = points_from_daily(daily["codes"][code])
+        if not points:
+            lines.append(f"{code} fail no-history")
+            continue
+        today = fc.date.fromisoformat(points[-1]["date"]) + timedelta(days=1)
+        doc, reason = fc.build_forecast(code, points, today, "")
+        if doc is None:
+            lines.append(f"{code} fail {reason}")
+            continue
+        recent = evaluate(points, fc.DEFAULT_METHOD)["coverageRecent"]
+        lines.append(f"{code} pass weeks={doc['backtestWeeks']} cov={doc['coverage']:.3f} cov52={recent:.3f}")
+    return lines
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Compare the forecast methods walk-forward on a local daily history file.")
     ap.add_argument("--daily", required=True, help="a local daily history JSON file")
     ap.add_argument("--codes", help="comma separated codes to evaluate; default: all")
     ap.add_argument("--json", action="store_true", help="print one JSON object instead of lines")
     ap.add_argument("--regimes", action="store_true", help="report range coverage by volatility regime")
+    ap.add_argument("--gates", action="store_true", help="report which codes pass the release gates")
     ap.add_argument("--perm", type=int, default=0, help="with --regimes: permutation count for the primary code")
     args = ap.parse_args(argv)
     try:
         daily = json.loads(Path(args.daily).read_text(encoding="utf-8"))
         codes = [c for c in args.codes.split(",") if c] if args.codes else None
-        if args.regimes:
+        if args.gates:
+            print("\n".join(gates(daily, codes)))
+        elif args.regimes:
             result = regimes(daily, codes, n_perm=args.perm)
             print(json.dumps(result) if args.json else "\n".join(regimes_report(result)))
         elif args.json:

@@ -11,6 +11,7 @@ import gheymat_blend
 import gheymat_forecast as fc
 import gheymat_news
 import gheymat_signals
+import metal_closes
 import news_archive
 import news_icons
 import news_summary
@@ -135,6 +136,17 @@ def safe_summary(state_dir, previous, now: datetime, log, env=None) -> dict:
         return {}
 
 
+def publish_coins(track_state, state_dir, write_doc, today, generated_at: str, log) -> None:
+    if not (fc.COIN_SEALING_ENABLED or fc.COIN_FORECASTS_ENABLED):
+        return
+    try:
+        points = metal_closes.joined(state_dir, today.isoformat(), log)
+        forecast_track.seal_coins(track_state, points, today, generated_at, log)
+        fc.publish_coin_forecasts(points, write_doc, today, generated_at)
+    except Exception as e:
+        log(f"ai: coins skipped: {type(e).__name__}")
+
+
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
@@ -199,6 +211,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         forecast_track.record_forecast(track_state, doc, log)
         published.append(code)
         rebuilt += 1
+    publish_coins(track_state, archive_root, write_doc, today, generated_at, log)
     forecast_track.flush(track_state, log)
     featured = [c for c in published if c not in crypto]
     en, fa = brief_text(len(featured))

@@ -6,6 +6,7 @@ from statistics import median
 
 import requests
 import endpoints
+import rebuild_long_history
 
 PAIRS = {"btc": "XBTUSD", "eth": "ETHUSD", "xrp": "XRPUSD", "bch": "BCHUSD", "ltc": "LTCUSD", "usdt": "USDTUSD",
          "sol": "SOLUSD", "doge": "DOGEUSD", "ton": "TONUSD", "trx": "TRXUSD", "ada": "ADAUSD", "link": "LINKUSD",
@@ -138,6 +139,19 @@ def sharpen(existing, new) -> list[dict]:
     return [better(p) for p in existing]
 
 
+def long_document(code: str, coarse: list[dict], old, first_daily: dict) -> dict:
+    rebuild = rebuild_long_history.enabled()
+    if rebuild:
+        points = [{"basis": "observed", "confidence": "unverified", **p} for p in coarse]
+    else:
+        points = [{"date": p["date"], "price": p["price"]} for p in coarse]
+    doc = {"code": code, "days": len(points), "points": points, "source": "coarse-archive"}
+    if rebuild:
+        derived = (old or {}).get("derived") or []
+        doc |= {"derived": derived, "gaps": rebuild_long_history.gaps(code, points + derived + [first_daily])}
+    return doc
+
+
 def agrees(points, deeper) -> bool:
     known = {p["date"]: p["price"] for p in points}
     gaps = [abs(p["price"] / known[p["date"]] - 1) for p in deeper if known.get(p["date"])]
@@ -248,6 +262,6 @@ def run(session, instruments, daily, load, write, today: str | None = None, pace
         coarse = merge_points((long_old or {}).get("points"), coarse)
         coarse = [p for p in coarse if p["date"] < points[0]["date"]]
         if coarse or long_old:
-            write(f"v1/longhistory/{code}", {"code": code, "days": len(coarse), "points": coarse, "source": "coarse-archive"})
+            write(f"v1/longhistory/{code}", long_document(code, coarse, long_old, points[0]))
         written += 1
     return written

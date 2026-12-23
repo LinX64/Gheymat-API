@@ -12,6 +12,7 @@ STATE_FILE = "live-notify.json"
 DEFAULT_URL = endpoints.LIVE_NOTIFY
 MAX_CODES = 20
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
+ALERTS_URL = DEFAULT_URL.replace("/v1/live/notify", "/v1/live/alerts/notify")
 
 
 def _sell(rate) -> float | None:
@@ -118,4 +119,44 @@ def run(env, state_dir, rates, daily, today: str, as_of: str, log=print, post=No
         return True
     except Exception as e:
         log(f"live-notify: skipped ({type(e).__name__})")
+        return False
+
+
+def _load_latest(dist):
+    import gheymat_seal
+
+    return gheymat_seal.load_published(Path(dist), "v1/latest", gheymat_seal.Sealer.from_env())
+
+
+def run_alerts(env, dist, read_at, log=print, post=None, load_latest=None) -> bool:
+    env = env or {}
+    secret = env.get("LIVE_NOTIFY_SECRET")
+    if env.get("GHEYMAT_SERVER_ALERTS") != "on" or not secret:
+        return False
+    try:
+        snapshot = (load_latest or _load_latest)(dist)
+        rows = []
+        for r in snapshot["rates"]:
+            sell = _sell(r)
+            if sell is not None and r.get("code"):
+                rows.append({"code": r["code"], "sell": sell})
+        payload = {
+            "asOf": snapshot["fetchedAt"],
+            "readAt": datetime.fromtimestamp(read_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "rates": rows,
+        }
+        if post is None:
+            import requests
+            post = requests.post
+        override = env.get("ALERTS_NOTIFY_URL")
+        url = override if isinstance(override, str) and override.startswith("https://") else ALERTS_URL
+        resp = post(url, json=payload, timeout=(3, 5), headers={"Authorization": f"Bearer {secret}"})
+        status = getattr(resp, "status_code", 0)
+        if status != 200:
+            log(f"alerts-notify: not accepted ({status})")
+            return False
+        log(f"alerts-notify: checked {len(rows)}")
+        return True
+    except (Exception, SystemExit) as e:
+        log(f"alerts-notify: skipped ({type(e).__name__})")
         return False
