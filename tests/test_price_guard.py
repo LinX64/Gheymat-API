@@ -2,6 +2,7 @@ import base64
 import importlib
 import json
 import time
+from datetime import datetime
 
 import pytest
 
@@ -542,9 +543,24 @@ def test_a_missing_source_does_not_restart_the_hold():
         == [True, False, False, True, False]
 
 
-def test_long_gap_restarts_the_hold():
-    steps = [(t, 1.1, 1.0) for t in (0, 500, 1101, 1600, 2001)]
-    assert split_run(steps)[0] == [True, True, True, True, False]
+def test_a_gap_never_restarts_the_hold():
+    steps = [(t, 1.1, 1.0) for t in (0, 899, 900, 11700, 54000)]
+    assert split_run(steps)[0] == [True, True, False, False, False]
+    interrupted = [(0, 1.1, 1.0), (300, 1.1, None), (11700, 1.1, 1.0), (11760, 1.0, 1.0), (11820, 1.1, 1.0)]
+    assert split_run(interrupted)[0] == [True, False, False, False, True]
+
+
+@pytest.mark.parametrize("clock,expected", [
+    ("2026-12-23T08:00", True), ("2026-12-23T16:44", True), ("2026-12-23T16:45", False), ("2026-12-23T16:59", False),
+    ("2026-12-23T20:30", False), ("2026-12-24T12:44", True), ("2026-12-24T12:45", False), ("2026-12-25T12:00", False)])
+def test_a_hold_is_used_only_when_it_can_end_the_same_day(clock, expected):
+    assert mod.hold_can_end(datetime.fromisoformat(f"{clock}:00+03:30").timestamp()) is expected
+
+
+def test_no_hold_near_closing_time(monkeypatch, tmp_path):
+    paired(monkeypatch, tmp_path, {}, {}, "live-first", previous=CODES)
+    rates = paired(monkeypatch, tmp_path, {"usd": 1.1}, {}, "live-first", can_end=False)
+    assert level(rates, "usd") == round(base_level("usd") * 1.1)
 
 
 def test_no_confirmed_level_means_no_hold():
@@ -552,7 +568,8 @@ def test_no_confirmed_level_means_no_hold():
     assert held_at == [False] and state == {}
 
 
-def paired(monkeypatch, tmp_path, primary, live, mode, **kwargs):
+def paired(monkeypatch, tmp_path, primary, live, mode, can_end=True, **kwargs):
+    monkeypatch.setattr(mod, "hold_can_end", lambda now: can_end)
     kwargs.setdefault("previous", None)
     kwargs.setdefault("key", KEY)
     monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "state"))

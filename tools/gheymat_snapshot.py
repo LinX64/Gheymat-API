@@ -17,6 +17,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gheymat_seal import Sealer, finite, load_published
+import cadence
 import crypto_history
 import crypto_markets
 import endpoints
@@ -544,14 +545,16 @@ def price_holds(results: list[dict], state: dict, now: float) -> set[str]:
             entry.pop("split", None)
             continue
         live_nearer = max(live, ref) / min(live, ref) < max(primary, ref) / min(primary, ref)
-        since, seen = entry.pop("split", (now, now))
-        if now - seen > HOLD_GAP_SECONDS:
-            since = now
+        since, _ = entry.pop("split", (now, now))
         if live_nearer or since < now:
             entry["split"] = [since, now]
         if live_nearer and now - since < HOLD_SECONDS:
             held.add(code)
     return held
+
+
+def hold_can_end(now: float) -> bool:
+    return cadence.in_day_window(now) and cadence.in_day_window(now + HOLD_SECONDS)
 
 
 def equal_line(live: dict, primary: dict) -> str:
@@ -1338,6 +1341,8 @@ def _publish(args) -> int:
     accepted: set[str] = set()
     conflicts = price_conflicts(results, last_rows, instruments, guard_state, now, accepted)
     held_live = price_holds(results, guard_state, now)
+    if not hold_can_end(now):
+        held_live = set()
     if not save_guard_state(store, guard_state):
         held_live = set()
     live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
