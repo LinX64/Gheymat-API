@@ -4,7 +4,6 @@ import base64
 import binascii
 import json
 import os
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,6 +11,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from archive_store import write_atomic
 
 FILE_NAME = "headline-log.jsonl"
 MAX_ROWS = 2000
@@ -93,14 +94,7 @@ def read_sealed(path, key):
 def write_sealed(path, key, obj) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".bin")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(seal(key, json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    write_atomic(path, seal(key, json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
 
 
 def log_path(state_dir) -> Path:
@@ -158,9 +152,7 @@ def append(state_dir, rows: list[dict], key: bytes, now: datetime | None = None)
     kept = kept[-MAX_ROWS:]
     path = log_path(state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text("".join(encrypt_row(key, r) + "\n" for r in kept), encoding="ascii")
-    os.replace(tmp, path)
+    write_atomic(path, "".join(encrypt_row(key, r) + "\n" for r in kept).encode("ascii"))
     if older:
         aside.unlink(missing_ok=True)
     return kept

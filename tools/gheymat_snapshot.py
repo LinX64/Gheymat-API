@@ -16,6 +16,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from archive_store import write_atomic
 from gheymat_seal import Sealer, finite, load_published
 import cadence
 import crypto_history
@@ -767,7 +768,7 @@ def refresh_pound_rate(session, state_dir, now: float) -> None:
 
     def save():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"tried": now, "day": day, "rate": rate}), encoding="utf-8")
+        write_atomic(path, json.dumps({"tried": now, "day": day, "rate": rate}).encode("utf-8"))
 
     def request():
         r = session.get(endpoints.POUND_RATE, timeout=5)

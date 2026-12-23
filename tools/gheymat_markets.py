@@ -12,6 +12,7 @@ from pathlib import Path
 import requests
 
 import endpoints
+from archive_store import write_atomic
 
 CARS, HISTORY, MARKETS = "v1/cars", "v1/cars-history", "v1/markets"
 NAMES_FILE = Path(__file__).resolve().parent / "car_names.json"
@@ -382,7 +383,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     def save():
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            write_atomic(path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
 
     fresh = fetch_due(session, state, save, now, env.get("ENERGY_DATA_KEY") or "", log)
     stamp = iso(moment)

@@ -49,3 +49,30 @@ def test_bad_inputs(tmp_path):
 def test_ignored_by_assemble_site():
     import assemble_site
     assert "archive" in assemble_site.DROP
+
+
+@pytest.mark.parametrize("fsync,synced", [(False, 0), (True, 1)])
+def test_write_atomic_replaces_with_an_owner_only_file(tmp_path, monkeypatch, fsync, synced):
+    calls = []
+    monkeypatch.setattr(a.os, "fsync", calls.append)
+    target = tmp_path / "state.bin"
+    target.write_bytes(b"old")
+    a.write_atomic(target, b"new", fsync=fsync)
+    assert target.read_bytes() == b"new"
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["state.bin"]
+    assert len(calls) == synced
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_write_atomic_failure_keeps_the_old_file(tmp_path, monkeypatch, error):
+    def boom(*_args):
+        raise error("stop")
+
+    target = tmp_path / "state.bin"
+    target.write_bytes(b"old")
+    monkeypatch.setattr(a.os, "replace", boom)
+    with pytest.raises(error):
+        a.write_atomic(target, b"new")
+    assert target.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["state.bin"]
