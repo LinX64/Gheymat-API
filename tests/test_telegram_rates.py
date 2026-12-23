@@ -81,12 +81,12 @@ def test_rates_appear_in_fixed_order(tmp_path):
     assert text.index("۸۵٬۲۰۰") < text.index("۶٬۸۰۰٬۰۰۰") < text.index("۷۲٬۵۰۰٬۰۰۰")
 
 
-def test_waits_five_minutes_between_posts(tmp_path):
+def test_waits_two_hours_between_posts(tmp_path):
     send = Send()
     assert go(tmp_path, send)
     moved = [dict(r, sell=r["sell"] + 100) for r in RATES]
-    assert not go(tmp_path, send, rates=moved, now=NOW.replace(minute=8))
-    assert go(tmp_path, send, rates=moved, now=NOW.replace(hour=17, minute=10))
+    assert not go(tmp_path, send, rates=moved, now=NOW.replace(hour=12, minute=4))
+    assert go(tmp_path, send, rates=moved, now=NOW.replace(hour=12, minute=5))
     assert len(send.texts) == 2
 
 

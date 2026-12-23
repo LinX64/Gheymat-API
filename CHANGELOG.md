@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.14.2 (2026-12-23)
+
+Channel and history release. No client changes needed.
+
+- Telegram price posts go out at most once every 2 hours instead of every 6.
+- Long history no longer shows dollar prices as other currencies before 2018.
+
 ## 1.14.1 (2026-12-23)
 
 Faster publishing release. No client changes needed.
