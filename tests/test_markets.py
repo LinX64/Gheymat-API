@@ -12,6 +12,7 @@ import verify_sealed
 NOW = 1798040000.0
 STAMP = '<div class="group-refreshdate-wrapper">دوشنبه ۳۰ آذر ۱۴۰۵ ساعت ۱۶:۱۰:۳۲</div>'
 DAY = "2026-12-21"
+SCALE = {"XAG": 1, "XPT": 30, "XPD": 20, "HG": 0.1}
 
 
 def page(prices, count=110, stamp=STAMP, second=None):
@@ -46,6 +47,7 @@ class Session:
     def __init__(self, cars=None, metal=42.1, names=None, failing=()):
         self.cars, self.metal, self.names, self.failing = cars or page({}), metal, names, failing
         self.asked = []
+        self.scale = dict(SCALE)
         self.metal_time = "2026-12-23T10:00:00Z"
         self.energy_days = ("2026-12-17", "2026-12-16", "2026-12-15")
 
@@ -60,7 +62,7 @@ class Session:
             return Reply({"response": {"data": [{"period": day, "value": value}
                                                 for day, value in zip(self.energy_days, ("91.5", None, 90.5))]}})
         symbol = url.rsplit("/", 1)[1]
-        return Reply({"symbol": symbol, "currency": "USD", "price": self.metal, "updatedAt": self.metal_time})
+        return Reply({"symbol": symbol, "currency": "USD", "price": self.metal * self.scale[symbol], "updatedAt": self.metal_time})
 
     def post(self, url, headers=None, json=None, timeout=None):
         self.asked.append(json)
@@ -218,7 +220,7 @@ def test_a_missing_metal_keeps_its_last_row(tmp_path):
     session.metal_time = "2026-12-24T10:00:00Z"
     run(tmp_path, docs, session, NOW + 90000)
     rows = docs[mk.MARKETS]["groups"][1]["rows"]
-    assert [(r["code"], r["price"]) for r in rows[:2]] == [("silver", 42.1), ("platinum", 43.0)]
+    assert [(r["code"], r["price"]) for r in rows[:2]] == [("silver", 42.1), ("platinum", 1290.0)]
 
 
 def test_a_page_over_the_byte_cap_is_refused(monkeypatch):
@@ -314,3 +316,62 @@ def test_energy_older_than_the_published_day_is_refused(tmp_path):
     session.energy_days = ("2026-12-12", "2026-12-11", "2026-12-10")
     run(tmp_path, docs, session, NOW + 4000)
     assert docs[mk.MARKETS]["groups"][0]["rows"][0]["asOf"] == "2026-12-17T00:00:00Z"
+
+
+def car_group(group, market, second):
+    column = mk.CAR_GROUPS[group][1]
+    rows = [{"id": str(n), "market": market, column: second} for n in range(5)]
+    return {"id": group, "second": column, "updatedAt": "2026-12-21T12:00:00Z", "rows": rows}
+
+
+@pytest.mark.parametrize("group, market, second", [
+    ("domestic", 48_000_000_000, 35_000_000_000), ("domestic", 480_000_000, 350_000_000),
+    ("imported", 157_000_000_000, 102_000_000_000), ("imported", 1_570_000_000, 1_020_000_000),
+    ("domestic", 4_800_000_000, 35_000_000_000), ("imported", None, 1_020_000_000)])
+def test_a_first_page_with_implausible_prices_is_refused(group, market, second):
+    with pytest.raises(ValueError, match="implausible"):
+        mk.checked_cars(car_group(group, market, second), None, {}, {}, mk.parsed("2026-12-21T13:00:00Z"))
+
+
+@pytest.mark.parametrize("group, market, second", [
+    ("domestic", 4_800_000_000, 3_500_000_000), ("imported", 15_700_000_000, 10_200_000_000),
+    ("imported", 15_700_000_000, None)])
+def test_a_first_page_at_current_levels_is_accepted(group, market, second):
+    fresh = car_group(group, market, second)
+    assert mk.checked_cars(fresh, None, {}, {}, mk.parsed("2026-12-21T13:00:00Z")) == fresh
+
+
+def test_a_correct_page_is_accepted_after_a_refused_first_page(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session(page({n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)})))
+    assert [g["id"] for g in docs[mk.CARS]["groups"]] == ["imported"]
+    run(tmp_path, docs, Session(page({}, stamp=NEXT_DAY)), NOW + 4000)
+    assert first_row(docs)["market"] == 3290000000
+    assert docs[mk.CARS]["groups"][0]["id"] == "domestic"
+
+
+def metal_rows(docs):
+    return {r["code"]: r for r in mk.group_of(docs[mk.MARKETS], "metals")["rows"]}
+
+
+def test_one_jumping_metal_keeps_its_row_and_the_others_update(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    before = metal_rows(docs)["silver"]
+    session = Session(metal=43.0)
+    session.scale["XAG"] = 2
+    session.metal_time = "2026-12-23T11:00:00Z"
+    run(tmp_path, docs, session, NOW + 1000)
+    after = metal_rows(docs)
+    assert after["silver"] == before
+    assert [after[code]["price"] for code in ("platinum", "palladium", "copper")] == [1290.0, 860.0, 4.3]
+
+
+@pytest.mark.parametrize("symbol, code, factor", [
+    (symbol, code, factor) for symbol, code in (("XAG", "silver"), ("XPT", "platinum"), ("XPD", "palladium"), ("HG", "copper"))
+    for factor in (10, 0.1)])
+def test_an_implausible_first_metal_value_is_left_out(tmp_path, symbol, code, factor):
+    docs, session = {}, Session()
+    session.scale[symbol] *= factor
+    run(tmp_path, docs, session)
+    assert set(metal_rows(docs)) == {"silver", "platinum", "palladium", "copper"} - {code}
