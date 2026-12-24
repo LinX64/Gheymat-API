@@ -74,6 +74,7 @@ const env = {
   REPO: "o/r",
   WORKFLOW: "w.yml",
   REF: "master",
+  RECORD_REF: "develop",
   HOURS: "on",
   GH_DISPATCH_TOKEN: "tok",
 };
@@ -263,6 +264,37 @@ test("report dispatch errors surface", async () => {
   assert.equal(await tick(env, tehran(2026, 11, 20, 1, 0), makeFetch([new Error("x")])), "error:network");
   const { GH_DISPATCH_TOKEN, ...noToken } = env;
   assert.equal(await tick(noToken, tehran(2026, 11, 20, 1, 0), makeFetch([])), "error:config");
+});
+
+test("the day record is asked for at 01:30, 03:30 and 05:30 only", async () => {
+  for (const [h, m, expected] of [[1, 30, "record-dispatched"], [3, 30, "record-dispatched"], [5, 30, "record-dispatched"], [1, 29, "closed"], [1, 31, "closed"], [2, 30, "closed"], [3, 0, "closed"], [4, 30, "closed"], [7, 30, "closed"]]) {
+    const f = makeFetch([{ status: 204 }]);
+    assert.equal(await tick(env, tehran(2026, 11, 20, h, m), f), expected, `${h}:${m}`);
+    assert.equal(f.calls.length, expected === "closed" ? 0 : 1);
+  }
+});
+
+test("the day record starts only its own job, on its own ref", async () => {
+  const f = makeFetch([{ status: 204 }]);
+  await tick({ ...env, HOURS: "off" }, tehran(2026, 11, 20, 1, 30), f);
+  assert.equal(f.calls[0].url, "https://api.github.com/repos/o/r/actions/workflows/report.yml/dispatches");
+  assert.equal(f.calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(f.calls[0].init.body), { ref: "develop", inputs: { job: "day-record" } });
+  assert.equal(f.calls[0].init.headers.Authorization, "Bearer tok");
+});
+
+test("day record errors surface", async () => {
+  const now = tehran(2026, 11, 20, 1, 30);
+  assert.equal(await tick(env, now, makeFetch([{ status: 422 }])), "error:422");
+  assert.equal(await tick(env, now, makeFetch([new Error("x")])), "error:network");
+  const { GH_DISPATCH_TOKEN, ...noToken } = env;
+  assert.equal(await tick(noToken, now, makeFetch([])), "error:config");
+});
+
+test("the settings name the job and the ref that exist", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.match(read("../wrangler.toml"), /^RECORD_REF = "develop"$/m);
+  assert.match(read("../../.github/workflows/report.yml"), /options: \[[^\]]*\bday-record\b/);
 });
 
 test("friday noon slot edges", () => {
