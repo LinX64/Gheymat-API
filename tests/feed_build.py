@@ -6,14 +6,19 @@ import math
 import os
 import random
 import runpy
+import socket
+import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from pathlib import Path
 
 import requests
 
-TOOLS = Path(__file__).resolve().parent.parent / "tools"
+HERE = Path(__file__).resolve().parent
+TOOLS = HERE.parent / "tools"
 START = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 
 
@@ -27,24 +32,44 @@ class Frozen(datetime):
         return cls.fromtimestamp(Clock.now.timestamp(), tz)
 
 
-clock.datetime = Frozen
-time.time = lambda: Clock.now.timestamp()
-time.sleep = lambda seconds: None
+def no_lookup(*args, **rest):
+    raise OSError("not recorded")
+
+
+if __name__ == "__main__":
+    clock.datetime = Frozen
+    time.time = lambda: Clock.now.timestamp()
+    time.sleep = lambda seconds: None
+    os.urandom = bytes
+    socket.getaddrinfo = no_lookup
 sys.path.insert(0, str(TOOLS))
 
 import crypto_history
 import endpoints
+import gheymat_markets
 import usd_ticker
 
 INSTRUMENTS = json.loads((TOOLS / "instruments.json").read_text(encoding="utf-8"))
-SEALING = {"GHEYMAT_PAYLOAD_KEY": base64.b64encode(bytes(range(32))).decode(),
-           "GHEYMAT_SIGNING_KEY": base64.b64encode(bytes(range(32, 64))).decode()}
+TEST_KEYS = [base64.b64encode(bytes(range(n, n + 32))).decode() for n in (0, 32, 64)]
+SETTINGS = {"GHEYMAT_ORDER": "live-first", "GHEYMAT_PLAIN": "1", "GHEYMAT_PRICE_CHECK": "usd,gram", "ANTHROPIC_API_KEY": "test",
+            "GHEYMAT_PAYLOAD_KEY": TEST_KEYS[0], "GHEYMAT_SIGNING_KEY": TEST_KEYS[1], "GHEYMAT_STATE_KEY": TEST_KEYS[2],
+            "GHEYMAT_AI_SOURCES": json.dumps([{"name": "Wire", "url": "https://feed.example/rss", "category": "markets"}])}
+MESSAGES = {"LIVE_NOTIFY_SECRET": "test", "TELEGRAM_BOT_TOKEN": "test"}
+SLOW = ["--history", "--ai", "--backfill", "2"]
 RUNS = [
-    (0, 1.0, {}, ["--history", "--ai", "--backfill", "2"]),
-    (5, 1.002, {"GHEYMAT_ORDER": "live-first"}, ["--ai", "--defer-news"]),
-    (12, 1.4, {"GHEYMAT_ORDER": "live-first"}, ["--history", "--ai"]),
+    (0, 1.0, {"GHEYMAT_ORDER": "default"}, SLOW),
+    (5, 1.002, {}, ["--ai", "--defer-news"]),
+    (12, 1.4, {}, [*SLOW, "--defer-news"]),
     (20, 1.003, {"GHEYMAT_ORDER": "primary-only"}, []),
+    (25, 1.003, {}, ["--news-only"]),
+    (26, 1.003, MESSAGES, ["--notify"]),
+    (30, 1.004, {}, ["--mark"]),
+    (40, None, {}, []),
+    (42, 1.004, {}, ["--history"]),
+    (500, 1.01, {"GHEYMAT_PLAIN": "0"}, SLOW),
+    (505, 1.01, {"GHEYMAT_PLAIN": "0", "GHEYMAT_PAYLOAD_KEY": "", "GHEYMAT_SIGNING_KEY": ""}, SLOW),
 ]
+SENT = []
 
 
 def stamp(moment):
@@ -110,7 +135,19 @@ def spot():
               "change_percentage": "1.25", "last": str(tickers(c))} for c in codes])
 
 
-def reply(method, url, params, scale):
+def feed():
+    titles = ["Gold prices climb as dollar slips", "Iran rial weakens against dollar", "Oil markets steady before meeting"]
+    items = "".join(f"<item><title>{title}</title><link>https://feed.example/{n}-{Clock.now.hour}</link>"
+                    f"<pubDate>{format_datetime(Clock.now - timedelta(minutes=30 + n))}</pubDate>"
+                    f"<description>{title}</description></item>" for n, title in enumerate(titles))
+    return f"<?xml version='1.0'?><rss version='2.0'><channel><title>t</title>{items}</channel></rss>"
+
+
+def reply(method, url, params, data, scale):
+    if scale is None and url.startswith(endpoints.RATES_PRIMARY):
+        return None
+    if url == f"{endpoints.RATES_PRIMARY}/archive":
+        return (HERE / "fixtures" / "archive-2020-03-20.html").read_text(encoding="utf-8").replace("2020-03-20", data["date"])
     if url == f"{endpoints.RATES_PRIMARY}/json":
         return live_page(scale)
     if url == f"{endpoints.RATES_PRIMARY}/converter":
@@ -133,18 +170,53 @@ def reply(method, url, params, scale):
         return [{"date": "2026-12-06", "base": "EUR", "quote": "SYP", "rate": 130.5}]
     if url.startswith(endpoints.MACRO_SERIES.split("{")[0]):
         return series(url)
+    if url == endpoints.CHECK_USD:
+        return {"bids": [[str(level(INSTRUMENTS[0]) * 0.999), "1"]], "asks": [[str(level(INSTRUMENTS[0])), "1"]]}
+    if url.startswith(endpoints.METAL_PRICE.split("{")[0]):
+        symbols = [metal[0] for metal in gheymat_markets.METALS.values()] + ["XAU"]
+        symbol = url.rsplit("/", 1)[1]
+        return {"symbol": symbol, "currency": "USD", "price": 30.5 * (1 + symbols.index(symbol)), "updatedAt": stamp(Clock.now)}
+    if url == endpoints.AI_MESSAGES:
+        text = {"en": "Gold prices rose as the dollar slipped", "fa": "قیمت طلا بالا رفت", "effect": "gold_up", "confidence": "high"}
+        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(text)}],
+                "usage": {"input_tokens": 300, "output_tokens": 60}}
+    if url == "https://feed.example/rss":
+        return feed()
+    if url.startswith(endpoints.LIVE_NOTIFY):
+        return {"ok": True}
     raise requests.ConnectionError("not recorded")
 
 
 def answer(scale):
-    def request(self, method, url, params=None, **rest):
-        body = reply(method.upper(), url, params, scale)
+    def request(self, method, url, params=None, data=None, **rest):
+        if rest.get("json") is not None:
+            SENT.append([url, rest["json"]])
+        body = reply(method.upper(), url, params, data, scale)
         response = requests.Response()
-        response.status_code = 200
+        response.status_code = 200 if body is not None else 403
         response.encoding = "utf-8"
         response._content = (body if isinstance(body, str) else json.dumps(body)).encode()
+        response._content_consumed = True
         return response
     return request
+
+
+class Accepted:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        return None
+
+    def read(self):
+        return b'{"ok": true, "result": {"message_id": 1}}'
+
+
+def message(request, timeout=None):
+    SENT.append([request.full_url, (request.data or b"").decode()])
+    return Accepted()
 
 
 def seed(out):
@@ -161,32 +233,39 @@ def seed(out):
     (out / "v1" / "daily.json").write_text(json.dumps({"start": "2012-10-09", "codes": codes}), encoding="utf-8")
 
 
-def digests(out):
-    return {file.relative_to(out).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
-            for file in sorted(out.rglob("*")) if file.is_file() and file.relative_to(out).parts[0] != "d"}
+def digests(folder):
+    groups = {}
+    for file in sorted(f for name in ("out", "state") for f in (folder / name).rglob("*") if f.is_file()):
+        where = file.relative_to(folder)
+        groups.setdefault(where.parent.as_posix(), []).append(f"{where.name} {hashlib.sha256(file.read_bytes()).hexdigest()}")
+    return groups
+
+
+def one(folder, number):
+    minutes, scale, settings, args = RUNS[number]
+    Clock.now = START + timedelta(minutes=minutes)
+    requests.Session.request = answer(scale)
+    urllib.request.urlopen = message
+    state = folder / "state"
+    os.environ.update({**SETTINGS, "GHEYMAT_STATE_DIR": str(state), "GHEYMAT_LIVE_STATE": str(state / "live.json"), **settings})
+    random.seed(number)
+    sys.argv = ["gheymat_snapshot.py", "--out", str(folder / "out"), *args]
+    try:
+        runpy.run_path(str(TOOLS / "gheymat_snapshot.py"), run_name="__main__")
+    finally:
+        (folder / "state" / "sent.json").write_text(json.dumps(sorted(map(json.dumps, SENT))), encoding="utf-8")
 
 
 def build(folder):
-    out, state = folder / "out", folder / "state"
-    state.mkdir(parents=True)
-    seed(out)
-    results, before = [], {}
-    for number, (minutes, scale, settings, args) in enumerate(RUNS):
-        Clock.now = START + timedelta(minutes=minutes)
-        requests.Session.request = answer(scale)
-        os.environ.update({"GHEYMAT_ORDER": "default", **SEALING, "GHEYMAT_PLAIN": "1", "GHEYMAT_STATE_DIR": str(state),
-                           "GHEYMAT_LIVE_STATE": str(state / "live.json"), **settings})
-        random.seed(number)
-        sys.argv = ["gheymat_snapshot.py", "--out", str(out), *args]
-        try:
-            runpy.run_path(str(TOOLS / "gheymat_snapshot.py"), run_name="__main__")
-        except SystemExit as done:
-            after = digests(out)
-            results.append({"exit": done.code, "files": len(after),
-                            "changed": {name: digest for name, digest in after.items() if before.get(name) != digest}})
-            before = after
-    (folder / "result.json").write_text(json.dumps(results), encoding="utf-8")
+    (folder / "state").mkdir(parents=True)
+    seed(folder / "out")
+    results = []
+    for number in range(len(RUNS)):
+        done = subprocess.run([sys.executable, __file__, str(folder), str(number)], capture_output=True, text=True)
+        results.append({"exit": done.returncode, "out": done.stdout.splitlines(), "err": done.stderr.splitlines(),
+                        "files": digests(folder)})
+    return results
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]))
+    one(Path(sys.argv[1]), int(sys.argv[2]))
