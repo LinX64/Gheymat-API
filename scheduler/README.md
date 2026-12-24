@@ -53,8 +53,8 @@ The agent cannot do these steps. Run them yourself.
 
 1. Confirm the Cloudflare account has a free cron trigger slot. The free plan allows 5 cron triggers per account.
 2. Create a fine-grained GitHub token: resource owner `LinX64`, only the repository `Gheymat-API`, repository permission Actions read and write (Metadata read is added automatically), and an expiry date. Put the expiry in your calendar.
-3. From `scheduler/`, run `npx wrangler login`, then `npx wrangler deploy`.
-4. Copy the token, then run `pbpaste | npx wrangler secret put GH_DISPATCH_TOKEN`, then clear the clipboard. Never type the token on a command line and never commit it.
+3. From `scheduler/`, run `npx wrangler@4.176.0 login`, then `npx wrangler@4.176.0 deploy`.
+4. Copy the token, then run `pbpaste | npx wrangler@4.176.0 secret put GH_DISPATCH_TOKEN`, then clear the clipboard. Never type the token on a command line and never commit it.
 5. In the GitHub Actions tab, check that runs with the event `workflow_dispatch` appear when no run is active. In the Cloudflare dashboard, open the Worker's logs or Cron Events and check for `active`, `queued`, `dispatched` or `backoff` each minute inside the window.
 6. Renewal: when the token expires the Worker reports `error:401`. Create a new token and repeat step 4.
-7. Rollback: run `npx wrangler delete`. Nothing else starts the publish workflow, so start it by hand (`workflow_dispatch`) until the Worker is back.
+7. Rollback: run `npx wrangler@4.176.0 delete`. Nothing else starts the publish workflow, so start it by hand (`workflow_dispatch`) until the Worker is back.
