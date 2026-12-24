@@ -228,7 +228,7 @@ def test_notify_mode_sends_from_the_published_documents(tmp_path, monkeypatch):
     calls = []
     docs = {"v1/latest": {"rates": RATES, "fetchedAt": "2026-12-09T09:58:00Z"}}
     monkeypatch.setattr(snap, "load_published", lambda out, logical, sealer: docs.get(logical))
-    monkeypatch.setattr(snap.Sealer, "from_env", classmethod(lambda cls: None))
+    monkeypatch.setattr(snap.gheymat_reader.Reader, "from_env", classmethod(lambda cls: None))
     monkeypatch.setattr(live_notify, "run", lambda env, state, rates, daily, today, as_of, **kwargs:
                         calls.append(("live", rates, as_of)))
     monkeypatch.setattr(tr, "run", lambda env, state, rates, now, **kwargs:
