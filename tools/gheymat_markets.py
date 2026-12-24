@@ -439,6 +439,8 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     groups = merged(markets, fresh, ("energy", "metals"), checks, log)
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
+    if fresh.keys() & checks.keys():
+        log("markets: " + ", ".join(f"{len(g['rows'])} {g['id']}" for g in groups))
     cars = load(CARS)
     groups = (cars or {}).get("groups", [])
     if fresh.keys() & CAR_GROUPS.keys():
