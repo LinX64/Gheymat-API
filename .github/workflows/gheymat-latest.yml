@@ -124,6 +124,7 @@ jobs:
           GHEYMAT_HOURS: ${{ vars.GHEYMAT_HOURS || 'on' }}
           GHEYMAT_CADENCE_TIERS: ${{ vars.GHEYMAT_CADENCE_TIERS || 'on' }}
           GHEYMAT_SIGNAL_SHADOW: ${{ vars.GHEYMAT_SIGNAL_SHADOW }}
+          GHEYMAT_PRICE_CHECK: ${{ vars.GHEYMAT_PRICE_CHECK || 'off' }}
           GHEYMAT_LIVE_STATE: .feed-state/live-guard.json
           GHEYMAT_STATE_DIR: .feed-state
           PUBLISH_LOOP_MINUTES: "3"
