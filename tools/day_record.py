@@ -19,11 +19,11 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import feed_sources
 import gheymat_ai
 import gheymat_forecast as fc
 import gheymat_reader
 import gheymat_seal
-import gheymat_snapshot
 import headline_log
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -236,7 +236,7 @@ def hourly_points(fetch, day: date, problems: list[str]) -> list[list]:
         points = sorted([stamp, p.get("sp"), p.get("bp")]
                         for row in rows if isinstance(row, dict) and row.get("ab") == TETHER
                         for p in row.get("ps") or []
-                        if (stamp := gheymat_snapshot.normalize_ts(p.get("ts"))))
+                        if (stamp := feed_sources.normalize_ts(p.get("ts"))))
         if not any(local(point[0]).date() == day for point in points):
             problems.append("hourly missing")
         return points
@@ -385,7 +385,7 @@ def record(env, log, now: datetime, hub: GitHub, fetch) -> int:
 def main(env=None, log=print) -> int:
     env = os.environ if env is None else env
     try:
-        return record(env, log, datetime.now(timezone.utc), GitHub(env), gheymat_snapshot.fetch_hansha)
+        return record(env, log, datetime.now(timezone.utc), GitHub(env), feed_sources.fetch_hansha)
     except NotReady as e:
         log(f"::error::day record: not sealed, {e}")
     except Exception as e:

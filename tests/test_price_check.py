@@ -14,6 +14,7 @@ import accuracy_report as ar
 import endpoints
 import headline_log
 import price_check as pc
+import feed_sources
 from test_live_first import both, mod, quiet_state_file, run_main
 
 KEY = base64.b64encode(bytes(range(32))).decode()
@@ -304,7 +305,7 @@ def published(monkeypatch, tmp_path, name, flag, get):
     monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / name / "state"))
     run_main(monkeypatch, tmp_path / name, both, args=("--history",))
     monkeypatch.setenv("GHEYMAT_STATE_KEY", KEY)
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda *args: {})
+    monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda *args: {})
     monkeypatch.setattr(mod, "refresh_pound_rate", lambda *args: None)
     monkeypatch.setattr(mod, "write_crypto_markets", lambda *args: None)
     monkeypatch.setattr(requests, "get", get)
