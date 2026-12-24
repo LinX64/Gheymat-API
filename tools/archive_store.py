@@ -29,14 +29,14 @@ def load(root, name: str, log=print) -> list[dict]:
     return [r for r in data if isinstance(r, dict) and isinstance(r.get("date"), str)]
 
 
-def _write_atomic(path: Path, records: list[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
+def write_atomic(path: Path, data: bytes, fsync: bool = False) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(records, f, separators=(",", ":"), sort_keys=True)
-            f.flush()
-            os.fsync(f.fileno())
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            if fsync:
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -44,6 +44,11 @@ def _write_atomic(path: Path, records: list[dict]) -> None:
         except OSError:
             pass
         raise
+
+
+def _write_atomic(path: Path, records: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, json.dumps(records, separators=(",", ":"), sort_keys=True).encode("utf-8"), fsync=True)
 
 
 def append(root, name: str, record: dict, log=print) -> bool:

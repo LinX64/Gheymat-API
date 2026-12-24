@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right, insort
 from datetime import date, timedelta
+from operator import itemgetter
 from statistics import median
 
 METHODS = {"fhs": "filtered-quantile-v1", "eq": "empirical-quantile-v1", "fhs2": "filtered-quantile-v2",
@@ -191,7 +192,9 @@ def band_at(returns, basis_date, sigma_now=None, method=DEFAULT_METHOD):
     if method not in FILTERED_METHODS and method not in EMPIRICAL_METHODS:
         raise ValueError(method)
     earliest = basis_date - timedelta(days=LOOKBACK_DAYS)
-    window = [(r, s) for b, t, r, s in returns if t <= basis_date and b >= earliest]
+    start = bisect_left(returns, earliest, key=itemgetter(0))
+    end = bisect_right(returns, basis_date, key=itemgetter(0))
+    window = [(r, s) for _, t, r, s in returns[start:end] if t <= basis_date]
     if len(window) < MIN_RETURNS_FOR_BAND:
         return None
     if method in FILTERED_METHODS:

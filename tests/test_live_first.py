@@ -9,6 +9,7 @@ import pytest
 import requests
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
+import gheymat_markets
 import live_guard
 
 SPEC = importlib.util.spec_from_file_location(
@@ -207,6 +208,7 @@ def run_main(monkeypatch, tmp_path, collect, args=(), min_direct=1):
     monkeypatch.setattr(mod, "recent_missing_dates", lambda daily, days: ["2026-11-01"])
     monkeypatch.setattr(mod, "backfill_dates", lambda daily, n: ["2026-10-01"])
     monkeypatch.setattr(mod.crypto_history, "run", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(gheymat_markets, "publish", lambda *args: None)
     monkeypatch.setattr(mod, "MIN_DIRECT", min_direct)
     for name in ("SEALER", "PLAIN_ALSO", "_DIST_ROOT"):
         monkeypatch.setattr(mod, name, getattr(mod, name))

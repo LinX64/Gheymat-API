@@ -10,13 +10,15 @@ import random
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from archive_store import write_atomic
 from gheymat_seal import Sealer, finite, load_published
+import cadence
 import crypto_history
 import crypto_markets
 import endpoints
@@ -466,9 +468,9 @@ def load_guard_state() -> tuple[tuple[Path, tuple[bytes, ...]] | None, dict]:
         return (path, key), {}
 
 
-def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) -> None:
+def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) -> bool:
     if store is None:
-        return
+        return False
     path, key = store
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -477,6 +479,8 @@ def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) 
         os.replace(tmp, path)
     except OSError as e:
         print(f"price guard: state not saved ({type(e).__name__})", file=sys.stderr)
+        return False
+    return True
 
 
 def price_conflicts(results: list[dict], previous: dict, instruments: list[dict],
@@ -519,6 +523,45 @@ def price_conflicts(results: list[dict], previous: dict, instruments: list[dict]
         keep = min(near, key=lambda n: max(near[n], ref) / min(near[n], ref)) if near else None
         drops[code] = set(levels) - {keep}
     return drops
+
+
+def shared_sells(live: dict, primary: dict) -> dict[str, tuple[dict, dict]]:
+    mine = {r["code"]: r for r in primary["rates"]}
+    return {r["code"]: (r, mine[r["code"]]) for r in live["rates"]
+            if _shared_usable(r) and _shared_usable(mine.get(r["code"]))}
+
+
+def price_holds(results: list[dict], state: dict, now: float) -> set[str]:
+    pair = {s["source"]: s for s in results}
+    if LIVE_NAME not in pair or PRIMARY_NAME not in pair:
+        return set()
+    held = set()
+    for code, rows in shared_sells(pair[LIVE_NAME], pair[PRIMARY_NAME]).items():
+        live, primary = map(_sell_of, rows)
+        entry = state.get(code, {})
+        ref = entry.get("confirmed")
+        if ref is None or _wild(live, primary):
+            continue
+        if abs(live - primary) <= REPLACE_PCT * primary:
+            entry.pop("split", None)
+            continue
+        live_nearer = max(live, ref) / min(live, ref) < max(primary, ref) / min(primary, ref)
+        since, _ = entry.pop("split", (now, now))
+        if live_nearer or since < now:
+            entry["split"] = [since, now]
+        if live_nearer and now - since < HOLD_SECONDS:
+            held.add(code)
+    return held
+
+
+def hold_can_end(now: float) -> bool:
+    return cadence.in_day_window(now) and cadence.in_day_window(now + HOLD_SECONDS)
+
+
+def equal_line(live: dict, primary: dict) -> str:
+    pairs = [(a, b) for a, b in shared_sells(live, primary).values() if a["kind"] == "currency"]
+    equal = sum((a["buy"], a["sell"]) == (b["buy"], b["sell"]) for a, b in pairs)
+    return f"inputs: {equal} of {len(pairs)} shared currencies equal"
 
 
 def note_carried(state: dict, codes: list[str], now: float) -> int:
@@ -617,6 +660,13 @@ def changed_rows_line(previous, rates: list[dict], instruments: list[dict]) -> s
     return "Changed rows: " + ", ".join(f"{k} {n}" for k, n in counts.items()) + f" (of {len(rates)})"
 
 
+POUND_FILE = "pound_rate.json"
+POUND_SECONDS = 6 * 3600
+POUND_MAX_AGE = 7 * 86400
+POUND_RANGE = (80, 260)
+POUND_DEADLINE = 8
+
+
 def parse_converter_table(obj) -> dict | None:
     if not isinstance(obj, dict):
         return None
@@ -700,6 +750,49 @@ def cross_rate_pivot(session: requests.Session, results: list[dict], instruments
     return bonbast_eur_row(collect_sources(session, instruments, [LIVE_NAME], fetch=fetch))
 
 
+def read_pound(path: Path) -> tuple[float, str, float]:
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return float(saved["tried"]), str(saved["day"]), float(saved["rate"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0, "", 0.0
+
+
+def refresh_pound_rate(session, state_dir, now: float) -> None:
+    if not state_dir:
+        return
+    path = Path(state_dir) / POUND_FILE
+    tried, day, rate = read_pound(path)
+    if 0 <= now - tried < POUND_SECONDS:
+        return
+
+    def save():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(path, json.dumps({"tried": now, "day": day, "rate": rate}).encode("utf-8"))
+
+    def request():
+        r = session.get(endpoints.POUND_RATE, timeout=5)
+        r.raise_for_status()
+        return r.json()[0]
+
+    try:
+        save()
+        row = gheymat_news.call_bounded(request, POUND_DEADLINE)
+        if row["base"] == "EUR" and row["quote"] == "SYP" and POUND_RANGE[0] <= float(row["rate"]) <= POUND_RANGE[1]:
+            day, rate = date.fromisoformat(row["date"]).isoformat(), float(row["rate"])
+            save()
+    except Exception as e:
+        print(f"pound rate: {type(e).__name__}", file=sys.stderr)
+
+
+def pound_rate(state_dir, now: float) -> float | None:
+    if not state_dir:
+        return None
+    _, day, rate = read_pound(Path(state_dir) / POUND_FILE)
+    fresh = day >= datetime.fromtimestamp(now - POUND_MAX_AGE, timezone.utc).date().isoformat()
+    return rate if fresh and POUND_RANGE[0] <= rate <= POUND_RANGE[1] else None
+
+
 def fetch_computed_rates(session: requests.Session, direct_rates: list[dict], instruments: list[dict],
                           fetcher=None) -> list[dict]:
     eur = next((r for r in direct_rates if r["code"] == "eur"), None)
@@ -708,6 +801,7 @@ def fetch_computed_rates(session: requests.Session, direct_rates: list[dict], in
     table = (fetcher or fetch_converter)(session)
     if table is None:
         return []
+    table["SYP"] = pound_rate(os.environ.get("GHEYMAT_STATE_DIR"), time.time())
     return compute_cross_rates(table, eur["buy"], eur["sell"], instruments)
 
 
@@ -1298,17 +1392,26 @@ def _publish(args) -> int:
         guard_state = {c: {"last": _level(r)} for c, r in last_rows.items() if _level(r) is not None}
     accepted: set[str] = set()
     conflicts = price_conflicts(results, last_rows, instruments, guard_state, now, accepted)
-    save_guard_state(store, guard_state)
+    held_live = price_holds(results, guard_state, now)
+    if not hold_can_end(now):
+        held_live = set()
+    if not save_guard_state(store, guard_state):
+        held_live = set()
+    live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
+    pair = {x["source"]: x for x in results}
+    both = LIVE_NAME in pair and PRIMARY_NAME in pair
+    if both:
+        print(equal_line(pair[LIVE_NAME], pair[PRIMARY_NAME]), file=sys.stderr)
+        if check_divergence(pair[LIVE_NAME], pair[PRIMARY_NAME], live_kept)[0] is None:
+            held_live = set()
     if live_first:
-        live_kept = {c for c, dropped in conflicts.items() if LIVE_NAME not in dropped}
-        results, _ = apply_live_first_guards(results, now, instruments, live_kept)
-    else:
-        pair = {x["source"]: x for x in results}
-        if LIVE_NAME in pair and PRIMARY_NAME in pair:
-            print(f"live: {count_apart(pair[LIVE_NAME], pair[PRIMARY_NAME])} codes "
-                  f"{round(DIVERGE_PCT * 100)}% apart", file=sys.stderr)
+        results, _ = apply_live_first_guards(results, now, instruments, live_kept | held_live)
+    elif both:
+        print(f"live: {count_apart(pair[LIVE_NAME], pair[PRIMARY_NAME])} codes "
+              f"{round(DIVERGE_PCT * 100)}% apart", file=sys.stderr)
     live_snap = next((s for s in results if s["source"] == LIVE_NAME), None)
     if live_snap is not None:
+        conflicts.update({c: {PRIMARY_NAME} for c in held_live})
         _note_clean()
         print(live_guard.status_line("ok", fp=rates_fingerprint(live_snap["rates"])))
     elif _LIVE_RUN["outcome"] is not None:
@@ -1405,6 +1508,8 @@ def _publish(args) -> int:
           f"fp {fingerprint}")
     sampled = dict(snapshot, rates=[r for r in snapshot["rates"] if r not in carried])
     print(f"intraday: {append_intraday(out, sampled, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
+    if args.history and not quiet:
+        refresh_pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), now)
     if args.history or args.backfill:
         dates = recent_missing_dates(daily, 7) if args.history else []
         if args.backfill and not quiet:
@@ -1441,6 +1546,13 @@ def _publish(args) -> int:
             except Exception:
                 pass
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
+    if args.history and not quiet:
+        try:
+            import gheymat_markets
+            gheymat_markets.publish(lambda logical: load_published(out, logical, SEALER),
+                                    lambda logical, obj: write(out / logical, obj), state_dir)
+        except Exception as e:
+            print(f"markets: skipped: {type(e).__name__}")
     try:
         import metal_closes
         metal_closes.run(state_dir, sampled["rates"], datetime.now(timezone.utc),

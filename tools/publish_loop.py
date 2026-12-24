@@ -39,7 +39,7 @@ ITERATION_MIN = 60
 INSTALL_CAP = 60
 FLUSH_MIN = 20
 NEWS_MIN_SECONDS = 40
-SLOW_MIN_SECONDS = 110
+SLOW_MIN_SECONDS = 125
 DEPLOY_CAP = 90
 NOTIFY_CAP = 30
 STAMP_FIELDS = ("last_publish", "last_gh", "last_slow", "slow_ok_at")
@@ -74,6 +74,7 @@ ALERT_STORE = "Feed: store failing"
 ALERT_SLOW = "Feed: slow lane stalled"
 ALERT_BUILD = "Feed: build or GitHub publish failing"
 STORE_SECRETS = ("FEED_STORE_KEY_ID", "FEED_STORE_SECRET", "FEED_STORE_BUCKET")
+SNAPSHOT_KEYS = ("MARKET_CAPS_KEY", "ENERGY_DATA_KEY")
 APP_SECRETS = (
     "GH_TOKEN",
     "GHEYMAT_PAYLOAD_KEY",
@@ -84,6 +85,7 @@ APP_SECRETS = (
     "GHEYMAT_AI_SOURCES_EXTRA",
     "GHEYMAT_AI_SOURCES_MORE",
     "MARKET_CAPS_KEY",
+    "ENERGY_DATA_KEY",
     "LIVE_NOTIFY_SECRET",
     "FCM_SERVICE_ACCOUNT",
     "TELEGRAM_BOT_TOKEN",
@@ -190,7 +192,7 @@ class Env:
         os.replace(temp, target)
 
 
-def make_poll():
+def make_poll(failures):
     state = {}
 
     def poll():
@@ -205,7 +207,8 @@ def make_poll():
             snap = state["snap"]
             mark = snap.hansha_mark(snap.fetch_hansha(state["session"]))
             return mark if isinstance(mark, str) else ""
-        except Exception:
+        except Exception as error:
+            failures.append(type(error).__name__)
             return ""
 
     return poll
@@ -385,7 +388,7 @@ class Loop:
 
     def child_env(self, *dropped, **extra):
         child = dict(self.environ)
-        for key in (*STORE_SECRETS, "MARKET_CAPS_KEY", *dropped):
+        for key in (*STORE_SECRETS, *SNAPSHOT_KEYS, *dropped):
             child.pop(key, None)
         child.update(extra)
         return child
@@ -451,11 +454,6 @@ class Loop:
             self.mirror = False
             self.say(f"::error::Cloudflare deploy is off: Wrangler install failed{' 3 times' if tried == 3 else ''}")
             return
-        self.env.run(
-            [WRANGLER, "pages", "project", "create", CLOUDFLARE_PROJECT, "--production-branch", "master"],
-            env=self.child_env(*APP_SECRETS, WRANGLER_SEND_METRICS="false"),
-            timeout=self.capped(120),
-        )
         self.mirror = True
 
     def apply_knobs(self):
@@ -589,7 +587,7 @@ class Loop:
         return [self.python, SNAPSHOT, "--out", "dist", *arguments]
 
     def caps(self):
-        return {"MARKET_CAPS_KEY": self.environ.get("MARKET_CAPS_KEY", "")}
+        return {key: self.environ.get(key, "") for key in SNAPSHOT_KEYS}
 
     def verify_dist(self):
         return 0 if self.run_visible([self.python, VERIFY, "dist"]) == 0 else 90
@@ -662,6 +660,7 @@ class Loop:
                 "GHEYMAT_AI_SOURCES_EXTRA",
                 "GHEYMAT_AI_SOURCES_MORE",
                 "MARKET_CAPS_KEY",
+                "ENERGY_DATA_KEY",
                 "GHEYMAT_SIGNING_KEY",
                 "GHEYMAT_PAYLOAD_KEY",
                 "GHEYMAT_STATE_KEY",
@@ -1031,8 +1030,13 @@ class Loop:
 
 
 def main():
-    loop = Loop(Env(), os.environ, make_poll(), python=sys.executable)
-    return loop.run()
+    failures = []
+    loop = Loop(Env(), os.environ, make_poll(failures), python=sys.executable)
+    try:
+        return loop.run()
+    finally:
+        if failures:
+            loop.say(f"::warning::{len(failures)} freshness checks failed ({', '.join(sorted(set(failures)))})")
 
 
 if __name__ == "__main__":

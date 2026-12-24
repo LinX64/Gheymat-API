@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import math
-import os
-import tempfile
 from pathlib import Path
+
+from archive_store import write_atomic
 
 FILE_NAME = "live-close.bin"
 ENV_KEY = "GHEYMAT_PAYLOAD_KEY"
@@ -82,23 +82,6 @@ def _load(path: Path, key: bytes, log) -> tuple[dict | None, bool]:
     return {}, False
 
 
-def _write_atomic(path: Path, key: bytes, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".bin")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(_encrypt(key, data))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def _current(path: Path, key) -> bool:
     import headline_log
     try:
@@ -132,7 +115,8 @@ def record(directory, day, prices, key, log=print) -> bool:
             del data[old]
     if len(data) < loaded:
         return False
-    _write_atomic(path, key, data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, _encrypt(key, data), fsync=True)
     if restored:
         try:
             path.with_name(path.name + ".corrupt").unlink(missing_ok=True)

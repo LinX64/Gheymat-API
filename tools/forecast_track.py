@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -374,19 +372,7 @@ def seal_coins(state: dict | None, points_by_code: dict, today, generated_at: st
 def _write_atomic(root, key: bytes, records: list[dict]) -> None:
     folder = Path(root)
     folder.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-", suffix=".bin")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(_encrypt(key, records))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, folder / FILE_NAME)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    archive_store.write_atomic(folder / FILE_NAME, _encrypt(key, records), fsync=True)
 
 
 def flush(state: dict | None, log=print) -> bool:

@@ -249,7 +249,7 @@ def test_pages_shell_deploys_exactly_once_on_first_build(store):
 def test_pages_shell_installs_wrangler_pages_off_does_not():
     loop, env, factory = build(1, GHEYMAT_STORE="on", GHEYMAT_PAGES="shell")
     loop.start()
-    assert env.counts["npm"] == 1 and env.counts["create"] == 1
+    assert env.counts["npm"] == 1 and "create" not in env.counts
     loop, env, factory = build(1, GHEYMAT_STORE="on", GHEYMAT_PAGES="off")
     loop.start()
     assert "npm" not in env.kinds() and "create" not in env.kinds()
