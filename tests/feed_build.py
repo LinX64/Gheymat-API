@@ -46,7 +46,6 @@ sys.path.insert(0, str(TOOLS))
 
 import crypto_history
 import endpoints
-import gheymat_markets
 import usd_ticker
 
 INSTRUMENTS = json.loads((TOOLS / "instruments.json").read_text(encoding="utf-8"))
@@ -148,9 +147,9 @@ def archive(date):
 
 
 def metal(url):
-    symbols = [row[0] for row in gheymat_markets.METALS.values()] + ["XAU"]
+    prices = {"XAG": 58.2, "XPT": 1650.0, "XPD": 1480.0, "HG": 5.4, "XAU": 4200.0}
     symbol = url.rsplit("/", 1)[1]
-    return {"symbol": symbol, "currency": "USD", "price": 30.5 * (1 + symbols.index(symbol)), "updatedAt": stamp(Clock.now)}
+    return {"symbol": symbol, "currency": "USD", "price": prices[symbol], "updatedAt": stamp(Clock.now)}
 
 
 def summary():
@@ -230,7 +229,7 @@ def message(request, timeout=None):
 
 def seed(out):
     codes = {}
-    for ins in [i for i in INSTRUMENTS if i["code"] in ("usd", "eur", "azadi")]:
+    for ins in [i for i in INSTRUMENTS if i["code"] in ("usd", "eur", "gbp", "aed", "cad", "try", "chf", "azadi")]:
         wave, price, days = random.Random(ins["code"]), float(level(ins)), {}
         for n in range(1, 1700):
             day = (START - timedelta(days=n)).date()
