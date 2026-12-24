@@ -64,11 +64,5 @@
     "line": "for base, dirs, files in os.walk(site, followlinks=False):",
     "change": "False -> True",
     "reason": "a link is rejected while listing its parent, before the walk could follow it"
-  },
-  {
-    "file": "tools/gheymat_snapshot.py",
-    "line": "f\"{round(DIVERGE_PCT * 100)}% apart\", file=sys.stderr)",
-    "change": "100 -> 101",
-    "reason": "the limit is 3%, and 3.03 rounds to the same 3 in the log line"
   }
 ]

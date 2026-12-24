@@ -9,7 +9,6 @@ from statistics import median
 METHODS = {"fhs": "filtered-quantile-v1", "eq": "empirical-quantile-v1", "fhs2": "filtered-quantile-v2",
            "regime": "regime-quantile-v1", "mix": "blended-quantile-v1", "mix2": "blended-quantile-v2"}
 DEFAULT_METHOD = "fhs"
-METHOD = METHODS[DEFAULT_METHOD]
 EWMA_LAMBDA = 0.94
 EWMA_SEED_RETURNS = 30
 BLEND_WEIGHT = 0.5
@@ -346,7 +345,8 @@ def price_digits(value):
     return round(value, 2) if value >= 1 else float(f"{value:.6g}")
 
 
-def blended_forecast(code, series, returns, signal_ctx, weeks, basis_date, basis_price, method, widest):
+def blended_forecast(code, series, returns, signal_ctx, weeks, basis, method, widest):
+    basis_date, basis_price = basis
     try:
         import gheymat_blend
         pick = gheymat_blend.choose(code, series, returns, signal_ctx, weeks, basis_date, method)
@@ -358,8 +358,9 @@ def blended_forecast(code, series, returns, signal_ctx, weeks, basis_date, basis
     likely, mape = apply_skill(likely, basis_price, pick["mape"], pick["naive"], pick["skilled"])
     if not (0 < low <= likely <= high and high / low <= widest):
         return None
-    return (low, likely, high, mape, pick["naive"], gheymat_blend.method_name(method, pick["suffix"]),
-            pick["signals"], pick["coverage"], pick["weeks"])
+    return {"low": low, "likely": likely, "high": high, "mape": mape, "naive": pick["naive"],
+            "method": gheymat_blend.method_name(method, pick["suffix"]), "signals": pick["signals"],
+            "coverage": pick["coverage"], "weeks": pick["weeks"]}
 
 
 def unusual_move(series, returns, basis_date, basis_price):
@@ -371,70 +372,90 @@ def unusual_move(series, returns, basis_date, basis_price):
     return False
 
 
-def build_forecast(code, points, today, generated_at, history_close=None, method=DEFAULT_METHOD, signal_ctx=None):
-    closes = clean_series(points)
-    if not closes:
-        return None, "no-history"
-    series = Series(closes)
-    basis_date, basis_price = closes[-1]
+def basis_problem(series, basis, today, history_close):
+    basis_date, basis_price = basis
     if history_close is not None and (basis_date.isoformat(), basis_price) != (history_close["date"], history_close["price"]):
-        return None, "basis-mismatch"
+        return "basis-mismatch"
     if not basis_is_fresh(basis_date, today):
-        return None, "basis-stale"
+        return "basis-stale"
     gap = max_recent_gap(series, today)
     if gap is None or gap > MAX_RECENT_GAP_DAYS:
-        return None, "recent-gap"
-    composed = method in COMPOSED_METHODS
-    returns = series.returns_for(None if composed else method)
-    weeks = backtest(series, returns, method)
+        return "recent-gap"
+    return None
+
+
+def backtest_problem(weeks):
     if len(weeks) < MIN_BACKTEST_WEEKS:
-        return None, "history"
-    cov_all = coverage(weeks)
-    cov_recent = coverage(weeks[-RECENT_WEEKS:])
-    if not COVERAGE_ALL[0] <= cov_all <= COVERAGE_ALL[1]:
-        return None, "calibration"
-    if not COVERAGE_RECENT[0] <= cov_recent <= COVERAGE_RECENT[1]:
-        return None, "calibration-recent"
-    if composed:
-        band = method_band(series, basis_date, method)
-    else:
-        band = band_at(returns, basis_date, series.sigma_at(basis_date, method), method)
-    if band is None:
-        return None, "history"
+        return "history"
+    if not COVERAGE_ALL[0] <= coverage(weeks) <= COVERAGE_ALL[1]:
+        return "calibration"
+    if not COVERAGE_RECENT[0] <= coverage(weeks[-RECENT_WEEKS:]) <= COVERAGE_RECENT[1]:
+        return "calibration-recent"
+    return None
+
+
+def latest_band(series, returns, basis_date, method):
+    if method in COMPOSED_METHODS:
+        return method_band(series, basis_date, method)
+    return band_at(returns, basis_date, series.sigma_at(basis_date, method), method)
+
+
+def own_forecast(band, basis_price, weeks, method):
     low, likely, high = (basis_price * math.exp(x) for x in band)
     mape = median(w["err"] for w in weeks) * 100
     naive = median(w["naiveErr"] for w in weeks) * 100
     likely, mape = apply_skill(likely, basis_price, mape, naive, beats_no_change(weeks))
-    all_r = [r for _, _, r, _ in returns]
-    widest = math.exp(max(all_r) - min(all_r))
-    if not (0 < low <= likely <= high) or high / low > widest:
-        return None, "sanity"
-    method_name, signals, cov_out, weeks_out = METHODS[method], [], cov_all, len(weeks)
-    if signal_ctx is not None and method not in BLEND_METHODS and not composed:
-        blended = blended_forecast(code, series, returns, signal_ctx, weeks, basis_date, basis_price, method, widest)
-        if blended is not None:
-            low, likely, high, mape, naive, method_name, signals, cov_out, weeks_out = blended
-    unusual = unusual_move(series, returns, basis_date, basis_price)
-    target = basis_date + timedelta(days=HORIZON_DAYS)
-    doc = {
+    return {"low": low, "likely": likely, "high": high, "mape": mape, "naive": naive, "method": METHODS[method],
+            "signals": [], "coverage": coverage(weeks), "weeks": len(weeks)}
+
+
+def forecast_document(code, generated_at, basis, found, unusual):
+    basis_date, basis_price = basis
+    return {
         "code": code,
         "generatedAt": generated_at,
         "basis": {"date": basis_date.isoformat(), "price": basis_price},
         "horizonDays": HORIZON_DAYS,
-        "target": target.isoformat(),
-        "likely": price_digits(likely),
-        "low": price_digits(low),
-        "high": price_digits(high),
+        "target": (basis_date + timedelta(days=HORIZON_DAYS)).isoformat(),
+        "likely": price_digits(found["likely"]),
+        "low": price_digits(found["low"]),
+        "high": price_digits(found["high"]),
         "band": BAND,
-        "coverage": round(cov_out, 3),
-        "backtestWeeks": weeks_out,
-        "error": {"mape": round(mape, 2), "naiveMape": round(naive, 2)},
+        "coverage": round(found["coverage"], 3),
+        "backtestWeeks": found["weeks"],
+        "error": {"mape": round(found["mape"], 2), "naiveMape": round(found["naive"], 2)},
         "unusual": unusual,
-        "method": method_name,
+        "method": found["method"],
         "track": [],
-        "signals": signals,
+        "signals": found["signals"],
     }
-    return doc, None
+
+
+def build_forecast(code, points, today, generated_at, history_close=None, method=DEFAULT_METHOD, signal_ctx=None):
+    closes = clean_series(points)
+    if not closes:
+        return None, "no-history"
+    series, basis = Series(closes), closes[-1]
+    problem = basis_problem(series, basis, today, history_close)
+    if problem:
+        return None, problem
+    composed = method in COMPOSED_METHODS
+    returns = series.returns_for(None if composed else method)
+    weeks = backtest(series, returns, method)
+    problem = backtest_problem(weeks)
+    if problem:
+        return None, problem
+    band = latest_band(series, returns, basis[0], method)
+    if band is None:
+        return None, "history"
+    found = own_forecast(band, basis[1], weeks, method)
+    all_r = [r for _, _, r, _ in returns]
+    widest = math.exp(max(all_r) - min(all_r))
+    if not (0 < found["low"] <= found["likely"] <= found["high"]) or found["high"] / found["low"] > widest:
+        return None, "sanity"
+    if signal_ctx is not None and method not in BLEND_METHODS and not composed:
+        found = blended_forecast(code, series, returns, signal_ctx, weeks, basis, method, widest) or found
+    return forecast_document(code, generated_at, basis, found, unusual_move(series, returns, *basis)), None
 
 
 def coin_forecast(code, points, today, generated_at):

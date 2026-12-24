@@ -127,35 +127,26 @@ def to_int(v) -> int | None:
     return n or None
 
 
+def quoted_values(ins: dict, raw: dict) -> dict | None:
+    key = ins["bonbast_key"]
+    if ins["kind"] not in ("currency", "coin"):
+        price = positive(raw.get(key))
+        return None if price is None else {"price": price}
+    quoted = raw.get(f"{key}1" if ins["kind"] == "currency" else key), raw.get(f"{key}2")
+    if any(map(usd_ticker.invalid, quoted)):
+        return None
+    sell, buy = map(to_int, quoted)
+    return None if sell is None and buy is None else {"buy": buy, "sell": sell}
+
+
 def build_snapshot(raw: dict, instruments: list[dict]) -> dict:
     rates = []
     for ins in instruments:
-        if ins.get("computed"):
+        if ins.get("computed") or not ins.get("bonbast_key"):
             continue
-        key = ins.get("bonbast_key")
-        if not key:
-            continue
-        rate = rate_row(ins)
-        if ins["kind"] == "currency":
-            if usd_ticker.invalid(raw.get(f"{key}1")) or usd_ticker.invalid(raw.get(f"{key}2")):
-                continue
-            sell, buy = to_int(raw.get(f"{key}1")), to_int(raw.get(f"{key}2"))
-            if sell is None and buy is None:
-                continue
-            rate["sell"], rate["buy"] = sell, buy
-        elif ins["kind"] == "coin":
-            if usd_ticker.invalid(raw.get(key)) or usd_ticker.invalid(raw.get(f"{key}2")):
-                continue
-            sell, buy = to_int(raw.get(key)), to_int(raw.get(f"{key}2"))
-            if sell is None and buy is None:
-                continue
-            rate["sell"], rate["buy"] = sell, buy
-        else:
-            price = positive(raw.get(key))
-            if price is None:
-                continue
-            rate["price"] = price
-        rates.append(rate)
+        values = quoted_values(ins, raw)
+        if values is not None:
+            rates.append(rate_row(ins, **values))
     return {
         "seq": int(time.time()),
         "fetchedAt": utc_now_iso(),
@@ -449,6 +440,30 @@ def save_guard_state(store: tuple[Path, tuple[bytes, ...]] | None, state: dict) 
     return True
 
 
+def _lone_value_passes(state: dict, code: str, value: float, refs: tuple, hold, now: float,
+                       accepted: set | None) -> bool:
+    last, _ = refs
+    if last is None or any(ref is not None and not _wild(value, ref) for ref in refs):
+        return True
+    steady = hold is not None and now - hold[2] <= HOLD_GAP_SECONDS \
+        and abs(value - hold[0]) <= REPLACE_PCT * hold[0]
+    since = hold[1] if steady else now
+    state.setdefault(code, {})["hold"] = [value, since, now]
+    if now - since < HOLD_SECONDS:
+        return False
+    if accepted is not None:
+        accepted.add(code)
+    return True
+
+
+def _nearest_source(levels: dict[str, float], refs: tuple) -> str | None:
+    for ref in refs:
+        near = {} if ref is None else {n: v for n, v in levels.items() if not _wild(v, ref)}
+        if near:
+            return min(near, key=lambda n: max(near[n], ref) / min(near[n], ref))
+    return None
+
+
 def price_conflicts(results: list[dict], previous: dict, instruments: list[dict],
                     state: dict, now: float, accepted: set | None = None) -> dict[str, set[str]]:
     rows = {s["source"]: {r["code"]: r for r in s["rates"]} for s in results}
@@ -470,24 +485,9 @@ def price_conflicts(results: list[dict], previous: dict, instruments: list[dict]
             if abs(levels[LIVE_NAME] - levels[PRIMARY_NAME]) <= REPLACE_PCT * levels[PRIMARY_NAME]:
                 state.setdefault(code, {})["confirmed"] = levels[PRIMARY_NAME]
             continue
-        if len(levels) == 1:
-            (value,) = levels.values()
-            if last is None or any(ref is not None and not _wild(value, ref) for ref in (last, confirmed)):
-                continue
-            steady = hold is not None and now - hold[2] <= HOLD_GAP_SECONDS \
-                and abs(value - hold[0]) <= REPLACE_PCT * hold[0]
-            since = hold[1] if steady else now
-            state.setdefault(code, {})["hold"] = [value, since, now]
-            if now - since >= HOLD_SECONDS:
-                if accepted is not None:
-                    accepted.add(code)
-                continue
-        for ref in (confirmed, last):
-            near = {} if ref is None else {n: v for n, v in levels.items() if not _wild(v, ref)}
-            if near:
-                break
-        keep = min(near, key=lambda n: max(near[n], ref) / min(near[n], ref)) if near else None
-        drops[code] = set(levels) - {keep}
+        if len(levels) == 1 and _lone_value_passes(state, code, *levels.values(), (last, confirmed), hold, now, accepted):
+            continue
+        drops[code] = set(levels) - {_nearest_source(levels, (confirmed, last))}
     return drops
 
 
@@ -1350,8 +1350,9 @@ def open_guard(last_rows: dict) -> tuple[tuple[Path, tuple[bytes, ...]] | None, 
     return store, guard_state
 
 
-def guard_results(results: list[dict], last_rows: dict, instruments: list[dict], store, guard_state: dict,
+def guard_results(results: list[dict], last_rows: dict, instruments: list[dict], guard: tuple,
                   now: float, live_first: bool, accepted: set[str]) -> tuple[list[dict], dict, set[str]]:
+    store, guard_state = guard
     conflicts = price_conflicts(results, last_rows, instruments, guard_state, now, accepted)
     held_live = price_holds(results, guard_state, now)
     if not hold_can_end(now):
@@ -1369,7 +1370,7 @@ def guard_results(results: list[dict], last_rows: dict, instruments: list[dict],
         results, _ = apply_live_first_guards(results, now, instruments, live_kept | held_live)
     elif both:
         print(f"live: {count_apart(pair[LIVE_NAME], pair[PRIMARY_NAME])} codes "
-              f"{round(DIVERGE_PCT * 100)}% apart", file=sys.stderr)
+              f"{DIVERGE_PCT:.0%} apart", file=sys.stderr)
     return results, conflicts, held_live
 
 
@@ -1416,7 +1417,8 @@ def compute_rates(session: requests.Session, results: list[dict], snapshot: dict
 
 
 def guard_computed(computed_rates: list[dict], passed: list[dict], carried: list[dict], last_rows: dict,
-                   instruments: list[dict], store, guard_state: dict, now: float, accepted: set[str]) -> list[dict]:
+                   instruments: list[dict], guard: tuple, now: float, accepted: set[str]) -> list[dict]:
+    store, guard_state = guard
     held = price_conflicts([{"source": PRIMARY_NAME, "rates": computed_rates}], last_rows, instruments,
                            guard_state, now, accepted)
     held_rows = [last_rows[c] for c in held if _level(last_rows.get(c)) is not None]
@@ -1561,6 +1563,17 @@ def _open_output(out: Path) -> None:
     print("sealed channel:", "on" if SEALER else "off (no keys)", "| plain files:", "on" if PLAIN_ALSO or SEALER is None else "off")
 
 
+def refusal(snapshot: dict, out: Path, daily: dict) -> int | None:
+    if len(snapshot["rates"]) < MIN_DIRECT:
+        print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
+        return 2
+    shrank = archive_shrank(out, daily)
+    if shrank is not None:
+        print(f"archive state shrank from {shrank[0]} to {shrank[1]} days; refusing to publish", file=sys.stderr)
+        return 3
+    return None
+
+
 def _publish(args) -> int:
     out = Path(args.out)
     _open_output(out)
@@ -1570,10 +1583,9 @@ def _publish(args) -> int:
     quiet = live_first_active(now) and live_guard.is_quiet(_LIVE_STATE, now)
     results, live_first = collect_planned(session, instruments, now, quiet)
     previous, last_rows = load_previous(out)
-    store, guard_state = open_guard(last_rows)
+    guard = open_guard(last_rows)
     accepted: set[str] = set()
-    results, conflicts, held_live = guard_results(results, last_rows, instruments, store, guard_state, now,
-                                                  live_first, accepted)
+    results, conflicts, held_live = guard_results(results, last_rows, instruments, guard, now, live_first, accepted)
     live_snap = next((s for s in results if s["source"] == LIVE_NAME), None)
     if live_snap is not None:
         conflicts.update({c: {PRIMARY_NAME} for c in held_live})
@@ -1582,18 +1594,13 @@ def _publish(args) -> int:
     snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
     passed = list(snapshot["rates"])
     carried = carry_over(snapshot, previous, last_rows, conflicts, instruments)
-    if len(snapshot["rates"]) < MIN_DIRECT:
-        print(f"only {len(snapshot['rates'])} rates from all sources; refusing to publish", file=sys.stderr)
-        return 2
-    fingerprint = rates_fingerprint(snapshot["rates"])
     daily = load_daily(out)
-    shrank = archive_shrank(out, daily)
-    if shrank is not None:
-        print(f"archive state shrank from {shrank[0]} to {shrank[1]} days; refusing to publish", file=sys.stderr)
-        return 3
+    refused = refusal(snapshot, out, daily)
+    if refused:
+        return refused
+    fingerprint = rates_fingerprint(snapshot["rates"])
     computed_rates = compute_rates(session, results, snapshot, conflicts, instruments, quiet)
-    computed_rates = guard_computed(computed_rates, passed, carried, last_rows, instruments, store, guard_state,
-                                    now, accepted)
+    computed_rates = guard_computed(computed_rates, passed, carried, last_rows, instruments, guard, now, accepted)
     direct_rates = snapshot["rates"]
     usd_prices, ticker_stats = add_tickers(session, snapshot, computed_rates, conflicts, instruments)
     report_rows(previous, snapshot, direct_rates, instruments)
