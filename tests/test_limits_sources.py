@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import live_guard
-from test_live_first import clean_env, mod
+from test_live_first import mod
 
 AT = datetime(2026, 11, 7, 12, 0, 0, tzinfo=timezone.utc)
 LIVE, PRIMARY = mod.LIVE_NAME, mod.PRIMARY_NAME

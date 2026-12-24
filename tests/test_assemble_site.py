@@ -310,3 +310,16 @@ def test_main_draws_the_price_story(src, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["assemble_site.py", "--src", str(src), "--out", str(out)])
     assert asm.main() == 0
     assert len(list((out / "social").glob("rates-*.jpg"))) == 1
+
+
+@pytest.mark.parametrize("damage", [
+    lambda site: (site / "_headers").unlink(),
+    lambda site: (site / "versions.json").write_text('{"schema": 0}', encoding="utf-8"),
+])
+def test_the_gate_refuses_a_site_without_headers_or_registry(src, tmp_path, damage):
+    site = tmp_path / "site"
+    asm.assemble(src, site, SEALER, log=lambda *_: None)
+    assert vs.verify_site(site, MASTER, PUBLIC)
+    damage(site)
+    with pytest.raises(ValueError):
+        vs.verify_site(site, MASTER, PUBLIC)
