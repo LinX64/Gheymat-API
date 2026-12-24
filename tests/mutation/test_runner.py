@@ -1,6 +1,7 @@
 import ast
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ def project(tmp_path, test):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8")
-    return mutate.run(tmp_path, "tools/m.py", ["tests/test_m.py"], mutate.mutants(SOURCE), workers=2)
+    return mutate.run(tmp_path, "tools/m.py", ["tests/test_m.py"], mutate.mutants(SOURCE), None, 2, threading.Semaphore(2))[0]
 
 
 def survivors(results):
@@ -90,9 +91,9 @@ def test_every_named_definition_still_exists(target):
 def fake_run(monkeypatch, changed, outcome="killed"):
     seen = []
 
-    def run(root, file, tests, chosen, names, workers):
+    def run(root, file, tests, chosen, names, workers, slots):
         seen.append(file)
-        return [dict(chosen[0], outcome=outcome)]
+        return [dict(chosen[0], outcome=outcome)], 0
 
     monkeypatch.setattr(mutate, "run", run)
     monkeypatch.setattr(mutate, "git", lambda *args: "\n".join(changed) if "--name-only" in args else "@@ -1 +1,9999 @@")
@@ -103,7 +104,7 @@ def fake_run(monkeypatch, changed, outcome="killed"):
 def test_a_run_without_a_base_covers_every_target(monkeypatch, capsys):
     seen = fake_run(monkeypatch, [])
     assert mutate.main([]) == 0
-    assert seen == [target["file"] for target in TARGETS.values()]
+    assert sorted(seen) == sorted(target["file"] for target in TARGETS.values())
     out = capsys.readouterr().out
     assert all(f"PASS {name} " in out for name in TARGETS)
 
