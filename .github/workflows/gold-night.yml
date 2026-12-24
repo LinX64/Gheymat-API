@@ -55,6 +55,7 @@ jobs:
           path: .study-out/owner/result.bin
           retention-days: 90
           include-hidden-files: true
+          if-no-files-found: error
 
       - name: Keep the study's sealed result
         if: env.STEP != 'off'
@@ -64,3 +65,4 @@ jobs:
           path: .study-out/study/result.bin
           retention-days: 1
           include-hidden-files: true
+          if-no-files-found: error

@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -40,6 +41,7 @@ def test_the_hours_are_local_also_in_past_summers(day, evening, morning):
     gold, world = made(1)
     row = study.nights(gold, world).loc[day]
     assert (row.evening, row.morning) == (world[pd.Timestamp(evening)], world[pd.Timestamp(morning)])
+    assert row.night == pytest.approx(np.log(row.morning / row.evening))
     assert row.move == pytest.approx(np.log(gold[pd.Timestamp(day)] / gold[pd.Timestamp(day) - study.DAY]))
 
 
@@ -55,3 +57,20 @@ def test_an_old_world_price_is_not_used():
     gold, world = made(1)
     holed = world.drop(world["2024-01-10T00:00Z":"2024-01-10T06:00Z"].index)
     assert pd.Timestamp("2024-01-10") not in study.nights(gold, holed).index
+
+
+def test_a_world_price_counts_from_the_end_of_its_hour(monkeypatch):
+    body = {"data": [["1700000000", "1", "2", "3", "0", "4", "5"]]}
+    reply = SimpleNamespace(raise_for_status=lambda: None, json=lambda: body)
+    monkeypatch.setattr(study.requests.Session, "get", lambda *_, **__: reply)
+    assert study.world_gold().to_dict() == {pd.Timestamp(1700003600, unit="s", tz="UTC"): 2.0}
+
+
+def test_a_run_with_another_number_of_days_is_void(monkeypatch, tmp_path):
+    gold, world = made(1)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(study, "saved_gold", lambda: gold)
+    monkeypatch.setattr(study, "world_gold", lambda: world)
+    with pytest.raises(SystemExit, match="void"):
+        study.main("run")
+    assert not list(tmp_path.iterdir())

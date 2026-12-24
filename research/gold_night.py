@@ -23,7 +23,8 @@ PARTS = {"first half": (FIRST, "2023-10-31"), "second half": ("2023-11-01", LAST
 WEIGHT, EVENING, MORNING = 0.3, pd.Timedelta("-2h"), pd.Timedelta("8h")
 MAX_MOVE, MAX_AGE = 0.25, pd.Timedelta("3h")
 BLOCK, DRAWS, SEED = 14, 10_000, 20261224
-TAILS = (0.005, 0.025, 0.975, 0.995)
+TAILS = (0.0025, 0.025, 0.975, 0.9975)
+EXPECTED_DAYS = 1410
 PAGE, DAY = pd.Timedelta("1500h"), pd.Timedelta("1D")
 KEYS = {"owner": "GHEYMAT_OWNER_PUBKEY", "study": "STUDY_PUBKEY"}
 
@@ -83,12 +84,15 @@ def study(gold: pd.Series, world: pd.Series) -> dict:
         "weights": {weight: score(days, weight) for weight in (0.5, 0.66, 1.0)},
         "years": {year: score(part) for year, part in days.groupby(days.index.year)},
         "changed days": score(days[days.move != 0]),
+        "without the average night": score(days.assign(night=days.night - days.night.mean())),
     }
 
 
 def main(step: str) -> None:
     gold, world = saved_gold(), world_gold()
     found = {"step": step, **study(gold if step == "run" else shuffled(gold), world)}
+    if step == "run" and found["whole"]["days"] != EXPECTED_DAYS:
+        raise SystemExit(f"gold night: void, {found['whole']['days']} days")
     for name, key in KEYS.items():
         folder = Path(".study-out", name)
         folder.mkdir(parents=True)
