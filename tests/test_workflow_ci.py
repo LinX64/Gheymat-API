@@ -1,10 +1,13 @@
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
+MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest\.config\.mjs|"
+            r"(scheduler|giveaway)/index\.js")
 
 
 def test_pytest_step_prints_python_coverage_with_an_exact_pin():
@@ -41,11 +44,17 @@ def test_pull_requests_install_and_start_the_deploy_tool():
     assert "tools/wrangler/node_modules/.bin/wrangler --version" in step
 
 
+def test_every_code_file_is_in_a_measured_place():
+    patterns = [f"*.{extension}" for extension in ("py", "js", "mjs", "cjs", "ts")]
+    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", *patterns],
+                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    code = [name for name in listed if name and not re.search(r"(^|/)tests?/", name)]
+    assert code
+    assert [name for name in code if not re.fullmatch(MEASURED, name)] == []
+
+
 @pytest.mark.parametrize("worker", ["scheduler", "giveaway"])
-def test_the_total_line_threshold_of_a_node_worker_covers_its_only_source_file(worker):
-    sources = [path.relative_to(ROOT / worker).as_posix() for path in (ROOT / worker).rglob("*.*js")]
-    sources += [path.relative_to(ROOT / worker).as_posix() for path in (ROOT / worker).rglob("*.ts")]
-    assert [name for name in sources if not name.startswith(("test/", "node_modules/", ".wrangler/"))] == ["index.js"]
+def test_a_node_worker_requires_line_coverage_of_its_source_file(worker):
     assert (f"run: node --test --experimental-test-coverage --test-coverage-include={worker}/index.js "
             f"--test-coverage-lines=80 {worker}/test/*.test.js\n") in TEXT
 
