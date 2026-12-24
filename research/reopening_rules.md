@@ -36,3 +36,5 @@ Written before any tether value of these days was paired with any coin or dollar
 **Readings that decide nothing.** Each coin; each year; without May to November 2023, where most tether dates are missing; one closed day and longer closures; 0.5 replaced by 1; the dollar. (changed) The second question of the first version, about the dollar, is only a reading now, and the other readings of that version are dropped. 18K gold was dropped after the count, before checks 1 to 3 and any score, because the snapshot has no closes for it.
 
 **What a pass would show:** after closed days this fixed rule beat "no change" on five years of past closes. **What it would not show:** anything about ordinary days, where the forecast stays "no change", about direction in general, or that it holds live. The live record decides whether it lasts.
+
+**Outcome.** Stopped before any score. Check 1 did not hold for 2024: the clock is midnight, but the median distance is just above 0.5%. Checks 2 to 4 held.
