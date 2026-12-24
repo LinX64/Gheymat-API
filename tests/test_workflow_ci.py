@@ -54,10 +54,11 @@ def test_publish_workflow_limits():
 
 def test_only_the_package_downloads_are_cached_for_the_deploy_tool():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    assert "node_modules" not in publish
+    assert "path: tools/wrangler/node_modules" not in publish
     steps = [part for part in publish.split("\n      - ") if "path: ~/.npm\n" in part]
     assert len(steps) == 2
     assert len({re.search(r" key: (.*)", step).group(1) for step in steps}) == 1
+    assert "hashFiles('tools/wrangler/node_modules/.package-lock.json') != ''" in steps[1]
 
 
 def test_the_loop_ends_before_its_step_is_killed():

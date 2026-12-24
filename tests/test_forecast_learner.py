@@ -326,7 +326,7 @@ def test_a_damaged_week_is_left_out_with_one_line(env):
 
 def test_failures_are_quiet_and_keep_the_log(env, monkeypatch):
     before = path_of(env).read_bytes()
-    assert run(env, daily=None) == ["learner: no history"]
+    assert run(env, daily=None) == ["::warning::learner: no history"]
     assert run(env, daily={"codes": 1})[-1] == "learner: failed (TypeError)"
     assert path_of(env).read_bytes() == before
     assert run({**env, "GHEYMAT_PAYLOAD_KEY": ""})[-1:] in ([], ["ai: track off (no key)"])
