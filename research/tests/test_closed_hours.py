@@ -169,7 +169,7 @@ def test_the_log_shows_only_a_status(tmp_path, monkeypatch, strong):
     monkeypatch.chdir(tmp_path)
     source, lines = tmp_path / "in.json", []
     source.write_text(json.dumps(strong))
-    key = "AQ" + "A" * 41 + "="
+    key = "CQ" + "A" * 41 + "="
     assert ch.main(["check", str(source)], {ch.STUDY_KEY: key}, lines.append) == 0
     assert lines == ["study: check sealed 1"]
     assert (tmp_path / ".study-out/check/study/result.bin").is_file()
