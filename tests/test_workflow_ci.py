@@ -61,6 +61,17 @@ def test_the_deploy_tool_cache_needs_an_exact_match_and_a_finished_install():
     assert "hashFiles('tools/wrangler/node_modules/.installed') != ''" in steps[1]
 
 
+def test_a_broken_deploy_tool_is_dropped_before_the_new_one_is_saved():
+    publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
+    steps = {part.split("\n", 1)[0]: part for part in publish.split("\n      - ")}
+    names = list(steps)
+    assert names.index("name: Drop broken deploy tool") < names.index("name: Save deploy tool")
+    drop, save = steps["name: Drop broken deploy tool"], steps["name: Save deploy tool"]
+    assert "hashFiles('tools/wrangler/.replace') != ''" in drop
+    assert "cache-hit != 'true' || hashFiles('tools/wrangler/.replace') != ''" in save
+    assert re.search(r"TOOL_KEY: (.*)", drop).group(1) == re.search(r" key: (.*)", save).group(1)
+
+
 def test_the_loop_ends_before_its_step_is_killed():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
     step = publish[publish.index("- name: Run loop"):]
