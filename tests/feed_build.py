@@ -1,5 +1,6 @@
 import base64
 import datetime as clock
+import functools
 import hashlib
 import json
 import math
@@ -46,6 +47,7 @@ sys.path.insert(0, str(TOOLS))
 
 import crypto_history
 import endpoints
+import gheymat_messages
 import usd_ticker
 
 INSTRUMENTS = json.loads((TOOLS / "instruments.json").read_text(encoding="utf-8"))
@@ -254,6 +256,7 @@ def one(folder, number):
     Clock.now = START + timedelta(minutes=minutes)
     requests.Session.request = answer(scale)
     urllib.request.urlopen = message
+    gheymat_messages.publish = functools.partial(gheymat_messages.publish, path=folder / "messages.json")
     state = folder / "state"
     os.environ.update({**SETTINGS, "GHEYMAT_STATE_DIR": str(state), "GHEYMAT_LIVE_STATE": str(state / "live.json"), **settings})
     random.seed(number)
@@ -267,6 +270,7 @@ def one(folder, number):
 def build(folder):
     (folder / "state").mkdir(parents=True)
     seed(folder / "out")
+    (folder / "messages.json").write_text('{"messages":[]}', encoding="utf-8")
     results = []
     for number in range(len(RUNS)):
         done = subprocess.run([sys.executable, __file__, str(folder), str(number)], capture_output=True, text=True)
