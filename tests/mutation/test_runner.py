@@ -124,10 +124,17 @@ def test_an_unrelated_pull_request_is_skipped(monkeypatch, capsys, changed):
     assert "mutation: skipped, nothing relevant changed" in capsys.readouterr().out
 
 
-def test_a_changed_mutation_setup_runs_every_target(monkeypatch):
-    seen = fake_run(monkeypatch, [".github/workflows/ci.yml"])
+@pytest.mark.parametrize("changed", [".github/workflows/ci.yml", "tests/conftest.py"])
+def test_a_changed_mutation_setup_runs_every_target(monkeypatch, changed):
+    seen = fake_run(monkeypatch, [changed])
     assert mutate.main(["--base", "HEAD^1"]) == 0
     assert len(seen) == len(TARGETS)
+
+
+def test_a_changed_helper_runs_the_targets_whose_tests_import_it(monkeypatch):
+    seen = fake_run(monkeypatch, ["tests/test_live_first.py"])
+    assert mutate.main(["--base", "HEAD^1"]) == 0
+    assert "tools/feed_guard.py" in seen and "tools/window.py" not in seen
 
 
 def test_a_failing_target_fails_the_run_after_every_target(monkeypatch, capsys):
