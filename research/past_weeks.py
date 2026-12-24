@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import accuracy_report
 import endpoints
 import forecast_track
+import gheymat_ai
 import gheymat_news
 import gheymat_seal
 import headline_log
@@ -92,6 +93,23 @@ def choose(week: str, pushes: list, logged: dict, news: list, read) -> dict | No
     return best
 
 
+def explain(week: str, pushes: list, logged: dict, read) -> list[str]:
+    out = [f"replay: log starts {min(logged)} ends {max(logged)} days {len(logged)}"]
+    for day, _, ref in pushes[::4]:
+        daily = read(ref, DAILY)
+        if not isinstance(daily, dict):
+            out.append(f"replay:   {day} unreadable")
+            continue
+        last = {c: max(daily["codes"].get(c) or {"none": 0}) for c in ws.MAIN_CODES}
+        ends = {c: gheymat_ai.points_from_series(daily["codes"].get(c, {}))[-1:] for c in ws.MAIN_CODES}
+        entries = {c: (logged.get(last[c], {}).get("codes") or {}).get(c) for c in ws.MAIN_CODES}
+        docs = {c: read(ref, f"v1/ai/forecast/{c}") for c in ws.MAIN_CODES}
+        same = sum(bool(e and ends[c] and e.get("basis") == ends[c][0]["price"]) for c, e in entries.items())
+        out.append(f"replay:   {day} last {sorted(set(last.values()))} logged {sum(map(bool, entries.values()))} "
+                   f"same price {same} docs {sorted({d['basis']['date'] if d else 'none' for d in docs.values()})}")
+    return out
+
+
 def prepare(env, folder: Path, log, read=None) -> int:
     if read is None:
         read = Snapshots(env, gheymat_seal.Sealer.from_env()).read
@@ -105,6 +123,8 @@ def prepare(env, folder: Path, log, read=None) -> int:
         found = choose(week, pushes, logged, news, read)
         if found is None:
             log(f"replay: week {week} left out")
+            for line in explain(week, pushes, logged, read):
+                log(line)
             continue
         weeks.append(found)
         items = len(ws.news_lines(news, date.fromisoformat(found["basis"])))
