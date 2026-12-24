@@ -130,3 +130,9 @@ def test_a_planted_return_is_found_and_the_rest_is_reported(pulled):
 
 def test_no_return_does_not_pass():
     assert cp.study(made_up(0.0, seed=9))["nextDay"]["passes"] is False
+
+
+def test_the_workflow_is_off_and_seals_to_the_owner_only():
+    text = (ROOT / ".github/workflows/coin-study.yml").read_text()
+    assert 'REHEARSE: "off"' in text and 'RUN: "off"' in text
+    assert "STUDY_PUBKEY" not in text
