@@ -7,7 +7,7 @@
 - Cars can carry a photo. The car document lists each photo once with its author, licence and source, and the images are served from the feed host with a one year cache.
 - The Telegram bot can post a picture announcement.
 - Weekly forecasts are stricter: some codes now show today's price as the middle.
-- Private accuracy checks run at night. They change no published price or forecast.
+- Added private accuracy checks. They change no published price or forecast.
 - First car and metal values must be plausible, and large metal moves are confirmed first.
 - Publish runs serve for longer, and the feed can be published once from another machine.
 - Winter icon for the channel and stories.
