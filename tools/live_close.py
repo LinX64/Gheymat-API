@@ -93,6 +93,15 @@ def _current(path: Path, key) -> bool:
         return False
 
 
+def _trim(data: dict, day: str) -> bool:
+    drop = sorted(data)[:max(0, len(data) - MAX_DAYS)]
+    if day in drop:
+        return False
+    for old in drop:
+        del data[old]
+    return True
+
+
 def record(directory, day, prices, key, log=print) -> bool:
     if key is None or not isinstance(day, str) or not day or not isinstance(prices, dict):
         return False
@@ -110,13 +119,7 @@ def record(directory, day, prices, key, log=print) -> bool:
     if day in data and merged == current and not restored and _current(path, key):
         return False
     data[day] = merged
-    if len(data) > MAX_DAYS:
-        drop = sorted(data)[:len(data) - MAX_DAYS]
-        if day in drop:
-            return False
-        for old in drop:
-            del data[old]
-    if len(data) < loaded:
+    if not _trim(data, day) or len(data) < loaded:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(path, _encrypt(key, data), fsync=True)

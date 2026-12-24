@@ -67,6 +67,16 @@ def item_setter(items, index, value):
     return lambda: items.__setitem__(index, value)
 
 
+def constant_mutations(node):
+    if isinstance(node.value, bool):
+        yield f"{node.value} -> {not node.value}", setter(node, "value", not node.value)
+    elif isinstance(node.value, int):
+        yield f"{node.value} -> {node.value + 1}", setter(node, "value", node.value + 1)
+    elif isinstance(node.value, float):
+        new = node.value * 1.5 if node.value else 1.0
+        yield f"{node.value} -> {new:g}", setter(node, "value", new)
+
+
 def mutations(node):
     if isinstance(node, ast.Compare):
         for index, op in enumerate(node.ops):
@@ -81,13 +91,7 @@ def mutations(node):
             new = ARITHMETIC[type(node.op)]
             yield f"{SYMBOLS[type(node.op)]} -> {SYMBOLS[new]}", setter(node, "op", new())
     elif isinstance(node, ast.Constant):
-        if isinstance(node.value, bool):
-            yield f"{node.value} -> {not node.value}", setter(node, "value", not node.value)
-        elif isinstance(node.value, int):
-            yield f"{node.value} -> {node.value + 1}", setter(node, "value", node.value + 1)
-        elif isinstance(node.value, float):
-            new = node.value * 1.5 if node.value else 1.0
-            yield f"{node.value} -> {new:g}", setter(node, "value", new)
+        yield from constant_mutations(node)
     elif isinstance(node, ast.Return) and node.value is not None:
         if not (isinstance(node.value, ast.Constant) and node.value.value is None):
             yield "return value -> None", setter(node, "value", ast.Constant(None))

@@ -171,21 +171,28 @@ def move_sentences(daily: dict, load_doc) -> tuple[list[str], list[str]]:
     return en_parts, fa_parts
 
 
-def publish_brief(published: list[str], crypto: list[str], changes: dict, daily: dict, write_doc, load_doc,
-                  news_ids, archive_root, now: datetime, log, env) -> None:
+def brief_document(published: list[str], crypto: list[str], changes: dict, moves: tuple[list[str], list[str]],
+                   news_ids, extra: dict, now: datetime) -> dict:
     featured = [c for c in published if c not in crypto]
     en, fa = brief_text(len(featured))
-    en_parts, fa_parts = move_sentences(daily, load_doc)
+    en_parts, fa_parts = moves
     if en_parts:
         en, fa = " ".join(en_parts + [en]), " ".join(fa_parts + [fa])
-    previous_brief = load_doc("v1/ai/brief")
     cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
-    brief = {"generatedAt": iso(now), "en": en, "fa": fa, "cards": cards, "forecastCodes": published,
-             **safe_summary(archive_root, previous_brief, now, log, env)}
-    if isinstance(previous_brief, dict) and all(
-            previous_brief.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
-        brief = previous_brief
-    write_doc("v1/ai/brief", brief)
+    return {"generatedAt": iso(now), "en": en, "fa": fa, "cards": cards, "forecastCodes": published, **extra}
+
+
+def kept_brief(previous, brief: dict) -> dict:
+    if isinstance(previous, dict) and all(
+            previous.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
+        return previous
+    return brief
+
+
+def reusable(previous, last: dict, accepted, today) -> bool:
+    return (fc.basis_is_fresh(fc.date.fromisoformat(last["date"]), today) and isinstance(previous, dict)
+            and previous.get("method") in accepted
+            and previous.get("basis") == {"date": last["date"], "price": last["price"]})
 
 
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
@@ -195,7 +202,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
     started = clock()
     today = default_today(now)
     generated_at = iso(now)
-    published, rebuilt, resealed, withheld, changes = [], 0, 0, {}, {}
+    published, resealed, withheld, changes = [], 0, {}, {}
     accepted = gheymat_blend.expected_methods(signal_ctx)
     track_state = forecast_track.open_state(archive_root, log, env)
     currencies = sorted(daily.get("codes", {}))
@@ -222,9 +229,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         logical = f"v1/ai/forecast/{code}"
         previous = load_doc(logical)
         last = points[-1]
-        fresh = fc.basis_is_fresh(fc.date.fromisoformat(last["date"]), today)
-        if (fresh and isinstance(previous, dict) and previous.get("method") in accepted
-                and previous.get("basis") == {"date": last["date"], "price": last["price"]}):
+        if reusable(previous, last, accepted, today):
             reseal_forecast(logical, previous, (live_prices or {}).get(code), track_state, write_doc, log)
             published.append(code)
             resealed += 1
@@ -235,16 +240,19 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             withheld[code] = reason
             continue
         doc["track"] = [] if is_crypto else forecast_track.build_track(track_state, code, points, previous, log)
-        confidence = forecast_confidence.safe_confidence(doc, (live_prices or {}).get(code), previous, log)
-        doc["confidence"] = confidence if confidence is not None else {"level": "normal", "reasons": []}
+        doc["confidence"] = forecast_confidence.safe_confidence(
+            doc, (live_prices or {}).get(code), previous, log) or {"level": "normal", "reasons": []}
         write_doc(logical, doc)
         forecast_track.record_forecast(track_state, doc, log)
         published.append(code)
-        rebuilt += 1
     publish_coins(track_state, archive_root, write_doc, today, generated_at, log)
     forecast_track.flush(track_state, log)
-    publish_brief(published, crypto, changes, daily, write_doc, load_doc, news_ids, archive_root, now, log, env)
-    return {"published": published, "rebuilt": rebuilt, "resealed": resealed, "withheld": withheld}
+    moves = move_sentences(daily, load_doc)
+    previous_brief = load_doc("v1/ai/brief")
+    extra = safe_summary(archive_root, previous_brief, now, log, env)
+    write_doc("v1/ai/brief", kept_brief(
+        previous_brief, brief_document(published, crypto, changes, moves, news_ids, extra, now)))
+    return {"published": published, "rebuilt": len(published) - resealed, "resealed": resealed, "withheld": withheld}
 
 
 def signal_context(http, archive_root, now: datetime | None = None, log=print):

@@ -215,6 +215,13 @@ def is_fresh(existing, today: str) -> bool:
     return last >= (datetime.fromisoformat(today).date() - timedelta(days=FRESH_DAYS)).isoformat()
 
 
+def write_long_history(load, write, code: str, coarse: list[dict], first: dict) -> None:
+    old = load(f"v1/longhistory/{code}")
+    merged = [p for p in merge_points((old or {}).get("points"), coarse) if p["date"] < first["date"]]
+    if merged or old:
+        write(f"v1/longhistory/{code}", long_document(code, merged, old, first))
+
+
 def run(session, instruments, daily, load, write, today: str | None = None, pace: float = 0.5,
         live: dict | None = None, start: int = 0) -> int:
     today = today or datetime.now(timezone.utc).date().isoformat()
@@ -257,11 +264,6 @@ def run(session, instruments, daily, load, write, today: str | None = None, pace
         if may_deepen or "deep" in (old or {}) or code == "usdt":
             doc["deep"] = deep
         write(f"v1/history/{code}", doc)
-        long_old = load(f"v1/longhistory/{code}")
-        coarse = weekly_points(weekly, quote, daily, points[0]["date"])
-        coarse = merge_points((long_old or {}).get("points"), coarse)
-        coarse = [p for p in coarse if p["date"] < points[0]["date"]]
-        if coarse or long_old:
-            write(f"v1/longhistory/{code}", long_document(code, coarse, long_old, points[0]))
+        write_long_history(load, write, code, weekly_points(weekly, quote, daily, points[0]["date"]), points[0])
         written += 1
     return written

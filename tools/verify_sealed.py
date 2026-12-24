@@ -49,10 +49,14 @@ def all_codes() -> set[str]:
     return direct | optional
 
 
+def has_symlink(root: Path) -> bool:
+    return any(os.path.islink(os.path.join(base, n))
+               for base, dirs, files in os.walk(root, followlinks=False) for n in dirs + files)
+
+
 def verify_site(site: Path, payload_key: bytes, public_keys: dict[int, Ed25519PublicKey]) -> dict[str, int]:
-    for base, dirs, files in os.walk(site, followlinks=False):
-        if any(os.path.islink(os.path.join(base, n)) for n in dirs + files):
-            raise ValueError("symbolic link in site")
+    if has_symlink(site):
+        raise ValueError("symbolic link in site")
     codes = all_codes()
     counts: dict[str, int] = {}
     for v in site_versions.VERSIONS:

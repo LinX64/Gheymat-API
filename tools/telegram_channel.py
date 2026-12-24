@@ -456,18 +456,7 @@ def announce_release():
     print(f"announced {due['version']} (message {message['message_id']})")
 
 
-def main():
-    mode = sys.argv[1] if len(sys.argv) > 1 else "post"
-    texts = check_lengths()
-    if mode == "dry":
-        print_drafts(texts)
-        return
-    if mode == "detect":
-        print_store_status()
-        return
-    if mode not in NEEDS:
-        raise SystemExit(f"unknown mode {mode}")
-    check_rights(mode)
+def publish_mode(mode):
     if mode == "description":
         tolerant("setChatDescription", {"chat_id": CHANNEL, "description": description()})
         print("description set")
@@ -490,6 +479,21 @@ def main():
         print(f"posted announcement (message {message['message_id']})")
     elif mode == "release":
         announce_release()
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else "post"
+    texts = check_lengths()
+    if mode == "dry":
+        print_drafts(texts)
+        return
+    if mode == "detect":
+        print_store_status()
+        return
+    if mode not in NEEDS:
+        raise SystemExit(f"unknown mode {mode}")
+    check_rights(mode)
+    publish_mode(mode)
 
 
 if __name__ == "__main__":

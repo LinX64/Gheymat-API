@@ -61,7 +61,7 @@
   },
   {
     "file": "tools/verify_sealed.py",
-    "line": "for base, dirs, files in os.walk(site, followlinks=False):",
+    "line": "for base, dirs, files in os.walk(root, followlinks=False) for n in dirs + files)",
     "change": "False -> True",
     "reason": "a link is rejected while listing its parent, before the walk could follow it"
   }

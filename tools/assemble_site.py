@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -40,11 +39,43 @@ def check_paths(src: Path, out: Path) -> None:
         raise SystemExit("assemble_site: output must be separate from the source (not equal, inside or containing it)")
 
 
-def has_symlink(root: Path) -> bool:
-    for base, dirs, files in os.walk(root, followlinks=False):
-        if any(os.path.islink(os.path.join(base, n)) for n in dirs + files):
-            return True
-    return False
+def clear_output(out: Path) -> None:
+    if not out.exists():
+        return
+    if out.is_symlink() or not out.is_dir():
+        raise SystemExit("assemble_site: output exists and is not a directory")
+    if any(out.iterdir()) and not (out / "versions.json").is_file():
+        raise SystemExit("assemble_site: output is not empty and is not an earlier site; refusing to delete it")
+    shutil.rmtree(out)
+
+
+def copy_documents(src: Path, target: Path, names: list[str]) -> int:
+    files = [src / "d" / name for name in names]
+    found = [file for file in files if file.is_file()]
+    for file in found:
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, target / file.name)
+    return len(found)
+
+
+def derive_documents(out: Path, vid: str, source: str, rels: list[str], sealer: Sealer, log) -> int:
+    transform = site_versions.transform_for(vid)
+    target = out / vid / "d"
+    written = 0
+    for rel in rels:
+        logical = f"{vid}/{rel}"
+        got = read_sealed(out / source, f"{source}/{rel}", sealer)
+        if got is None:
+            if rel in ("ai/news", "ai/news-archive", "ai/brief", "ai/clearing"):
+                log(f"{vid}: {rel} not available, skipped")
+            continue
+        doc, issued = got
+        sealed = sealer.seal(logical, transform(logical, doc), issued=issued)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / Path(sealer.opaque_path(logical)).name).write_text(
+            json.dumps(sealed, separators=(",", ":")), encoding="utf-8")
+        written += 1
+    return written
 
 
 def assemble(src: Path, out: Path, sealer: Sealer, registry: list[dict] | None = None, now_iso: str | None = None,
@@ -52,49 +83,24 @@ def assemble(src: Path, out: Path, sealer: Sealer, registry: list[dict] | None =
     registry = site_versions.VERSIONS if registry is None else registry
     site_versions.validate(registry)
     check_paths(src, out)
-    if has_symlink(src):
+    if verify_sealed.has_symlink(src):
         raise SystemExit("assemble_site: source contains a symbolic link")
-    if out.exists():
-        if out.is_symlink() or not out.is_dir():
-            raise SystemExit("assemble_site: output exists and is not a directory")
-        if any(out.iterdir()) and not (out / "versions.json").is_file():
-            raise SystemExit("assemble_site: output is not empty and is not an earlier site; refusing to delete it")
-        shutil.rmtree(out)
+    clear_output(out)
     shutil.copytree(src, out, symlinks=True, ignore=shutil.ignore_patterns(*DROP))
     codes = verify_sealed.all_codes()
     counts: dict[str, int] = {}
     claimed = {Path(sealer.opaque_path(p)).name for p in ROOT_ONLY}
     for v in registry:
         vid, source = v["id"], v.get("derivesFrom")
-        target = out / vid / "d"
-        transform = site_versions.transform_for(vid)
-        written = 0
-        for rel in verify_sealed.relative_logicals(v["docs"], codes):
-            logical = f"{vid}/{rel}"
-            if source is None:
-                name = Path(sealer.opaque_path(logical)).name
-                claimed.add(name)
-                file = src / "d" / name
-                if file.is_file():
-                    target.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(file, target / name)
-                    written += 1
-                continue
-            source_logical = f"{source}/{rel}"
-            got = read_sealed(out / source, source_logical, sealer)
-            if got is None:
-                if rel in ("ai/news", "ai/news-archive", "ai/brief", "ai/clearing"):
-                    log(f"{vid}: {rel} not available, skipped")
-                continue
-            doc, issued = got
-            sealed = sealer.seal(logical, transform(logical, doc), issued=issued)
-            target.mkdir(parents=True, exist_ok=True)
-            (target / Path(sealer.opaque_path(logical)).name).write_text(
-                json.dumps(sealed, separators=(",", ":")), encoding="utf-8")
-            written += 1
-        counts[vid] = written
+        rels = verify_sealed.relative_logicals(v["docs"], codes)
+        if source is None:
+            names = [Path(sealer.opaque_path(f"{vid}/{rel}")).name for rel in rels]
+            claimed.update(names)
+            counts[vid] = copy_documents(src, out / vid / "d", names)
+        else:
+            counts[vid] = derive_documents(out, vid, source, rels, sealer, log)
         had = counts[source] > 0 if source else (src / "d").is_dir() and any((src / "d").iterdir())
-        if had and written == 0 and v["docs"]:
+        if had and counts[vid] == 0 and v["docs"]:
             raise SystemExit(f"assemble_site: {vid} expects documents but none were written")
     root_d = src / "d"
     orphans = [f for f in root_d.iterdir() if f.is_file() and f.name not in claimed] if root_d.is_dir() else []
