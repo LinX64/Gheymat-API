@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Added USD Coin to the crypto prices, with history.
-- The publish log says how many energy and metal rows are live.
+- Added USD Coin to the crypto prices, with history. It gets no forecast, because its price is tied to the dollar.
+- The publish log says how many energy and metal rows are published.
 - The scheduler waits 2 minutes instead of 10 after a single failed run. It takes effect with the next scheduler deploy.
 - The scheduler starts the nightly day record, with two retries. It takes effect with the next scheduler deploy.
 - The nightly report says which share of publishes in open hours had the price sources in agreement, over up to 30 days.

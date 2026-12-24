@@ -22,6 +22,7 @@ from values import is_price
 BUDGET_SECONDS = 120.0
 CRYPTO_BUDGET_SECONDS = 60.0
 CRYPTO_MIN_PRICE = 0.01
+PEGGED = frozenset({"usdc"})
 BRIEF_NEWS_CARDS = 3
 BRIEF_ICON_ROOM = 48 * 1024
 CARD_PRIORITY = ("usd", "eur", "gram", "emami", "gbp", "aed", "try", "usdt", "btc")
@@ -222,6 +223,9 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             continue
         if is_crypto and points[-1]["price"] < CRYPTO_MIN_PRICE:
             withheld[code] = "below-display-precision"
+            continue
+        if code in PEGGED:
+            withheld[code] = "pegged"
             continue
         if not is_crypto:
             changes[code] = last_change(points)

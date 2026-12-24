@@ -19,7 +19,7 @@
    "news: dropped 0",
    "ai: news 3 items (3 new, 0 dropped, 900 in / 180 out tokens)",
    "ai: 2 forecasts (2 rebuilt, 0 re-sealed), 81 withheld",
-   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=50 sanity=2",
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 pegged=1 sanity=2",
    "markets: domestic unavailable (ConnectionError)",
    "markets: imported unavailable (ConnectionError)",
    "markets: 4 metals"
@@ -58,7 +58,7 @@
    "ai: clearing holidays list ends within 60 days",
    "ai: news 3 items re-sealed",
    "ai: 2 forecasts (0 rebuilt, 2 re-sealed), 81 withheld",
-   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=50 sanity=2"
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 pegged=1 sanity=2"
   ],
   "err": [
    "inputs: 0 of 28 shared currencies equal",
@@ -93,7 +93,7 @@
    "ai: clearing holidays list ends within 60 days",
    "ai: news 3 items re-sealed",
    "ai: 2 forecasts (0 rebuilt, 2 re-sealed), 81 withheld",
-   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=50 sanity=2"
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 pegged=1 sanity=2"
   ],
   "err": [
    "inputs: 0 of 28 shared currencies equal",
@@ -279,7 +279,7 @@
    "news: dropped 0",
    "ai: news 3 items (0 new, 0 dropped, 0 in / 0 out tokens)",
    "ai: 2 forecasts (0 rebuilt, 2 re-sealed), 81 withheld",
-   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=50 sanity=2",
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 pegged=1 sanity=2",
    "markets: domestic unavailable (ConnectionError)",
    "markets: imported unavailable (ConnectionError)",
    "markets: 4 metals"
@@ -319,7 +319,7 @@
    "news: dropped 0",
    "ai: news 3 items (3 new, 0 dropped, 900 in / 180 out tokens)",
    "ai: 0 forecasts (0 rebuilt, 0 re-sealed), 50 withheld",
-   "ai: withheld history=50"
+   "ai: withheld history=49 pegged=1"
   ],
   "err": [
    "inputs: 0 of 28 shared currencies equal",
