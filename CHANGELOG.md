@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.16.1 (2026-12-24)
+
+Message release. No client changes needed.
+
+- Added the Christmas offer to the in-app messages. It expires on 6 January.
+
 ## 1.16.0 (2026-12-24)
 
 Coverage and reliability release. No client changes needed.
