@@ -20,9 +20,10 @@ import live_guard
 import news_icons
 import news_summary
 import price_check
+import split_checks
 from feed_guard import (
-    carry_over, drop_conflicts, guard_computed, guard_results, open_guard, rates_fingerprint, report_live,
-    report_rows,
+    carry_over, check_divergence, drop_conflicts, guard_computed, guard_results, open_guard, rates_fingerprint,
+    report_live, report_rows,
 )
 from feed_history import (
     append_intraday, archive_shrank, crypto_prices_for, history_step, known_dates, live_prices_for,
@@ -209,6 +210,21 @@ def refusal(snapshot: dict, out: Path, daily: dict) -> int | None:
     return None
 
 
+def report_splits(results: list[dict], conflicts: dict, held_live: set[str]) -> None:
+    if not os.environ.get(split_checks.FLAG):
+        return
+    try:
+        pair = {s["source"]: s for s in results}
+        compared = LIVE_NAME in pair and PRIMARY_NAME in pair
+        open_split = bool(conflicts or held_live)
+        if compared and not open_split:
+            checked, replaced = check_divergence(pair[LIVE_NAME], pair[PRIMARY_NAME])
+            open_split = checked is None or replaced > 0
+        print(split_checks.output_line(compared, open_split))
+    except Exception as e:
+        print(f"split check: skipped: {type(e).__name__}")
+
+
 def _publish(args) -> int:
     out = Path(args.out)
     _open_output(out)
@@ -217,6 +233,7 @@ def _publish(args) -> int:
     now = time.time()
     quiet = live_first_active(now) and live_guard.is_quiet(feed_sources._LIVE_STATE, now)
     results, live_first = collect_planned(session, instruments, now, quiet)
+    collected = results
     previous, last_rows = load_previous(out)
     guard = open_guard(last_rows)
     accepted: set[str] = set()
@@ -225,6 +242,7 @@ def _publish(args) -> int:
     if live_snap is not None:
         conflicts.update({c: {PRIMARY_NAME} for c in held_live})
     report_live(live_snap, quiet)
+    report_splits(collected, conflicts, held_live)
     results = drop_conflicts(results, conflicts)
     snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
     passed = list(snapshot["rates"])
