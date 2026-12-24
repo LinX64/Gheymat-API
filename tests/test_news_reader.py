@@ -68,7 +68,7 @@ def test_a_live_run_seals_the_answer_with_what_it_saw_before_the_opening():
     assert url == nr.endpoints.AI_MESSAGES and sent["headers"]["x-api-key"] == "k"
     request = sent["json"]
     assert request["model"] == "claude-opus-5-6" and request["output_config"] == {
-        "effort": "high", "format": {"type": "json_schema", "schema": nr.SCHEMA}}
+        "effort": "max", "format": {"type": "json_schema", "schema": nr.SCHEMA}}
     seen = json.loads(request["messages"][0]["content"])
     assert seen["headlines"] == [[-9, "c", "words"]] and set(seen["markets"]) == {"dollar", "coins"}
     assert len(seen["markets"]["coins"]["recent_daily_moves_percent"]) == nr.MOVES
@@ -241,7 +241,7 @@ def test_the_request_stays_under_the_size_limit_by_dropping_the_oldest_headlines
     sent = nr.request_body({"headlines": lines})
     assert len(json.dumps(sent, ensure_ascii=False).encode("utf-8")) <= nr.MAX_BYTES
     assert json.loads(sent["messages"][0]["content"])["headlines"][-1] == lines[-1]
-    assert nr.WORST_USD == pytest.approx(0.56)
+    assert nr.WORST_USD == pytest.approx(0.88)
 
 
 def test_the_scoring_rule_is_fixed():

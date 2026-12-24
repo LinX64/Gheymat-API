@@ -19,10 +19,10 @@ import gheymat_forecast as fc
 import gheymat_news
 import headline_log
 
-MODEL, EFFORT = "claude-opus-5-6", "high"
+MODEL, EFFORT = "claude-opus-5-6", "max"
 PRICE_IN, PRICE_OUT, CACHE_WRITE = 4 / 1e6, 20 / 1e6, 1.25
 CAP_USD = 5.0
-MAX_BYTES, MAX_TOKENS = 60_000, 16_000
+MAX_BYTES, MAX_TOKENS = 60_000, 32_000
 WORST_USD = MAX_BYTES * PRICE_IN + MAX_TOKENS * PRICE_OUT
 NEWS_LINES, NEWS_CHARS, MOVES = 150, 200, 30
 GROUPS = {"dollar": ("usd",), "coins": fc.COINS}
@@ -142,7 +142,7 @@ def cost_of(usage) -> float:
 def ask(http, key: str, body: dict) -> dict:
     headers = {"x-api-key": key, "anthropic-version": gheymat_news.API_VERSION, "content-type": "application/json"}
     try:
-        resp = http.post(endpoints.AI_MESSAGES, headers=headers, json=body, timeout=(5, 150), allow_redirects=False)
+        resp = http.post(endpoints.AI_MESSAGES, headers=headers, json=body, timeout=(5, 240), allow_redirects=False)
     except requests.RequestException as e:
         return {"answer": None, "usage": None, "cost": WORST_USD, "stop": type(e).__name__}
     if resp.status_code != 200:
