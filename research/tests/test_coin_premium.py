@@ -72,23 +72,37 @@ def test_a_week_starts_from_wednesday_or_the_open_day_before_it():
     assert cp.week_days(sessions) == {date(2026, 12, 12): date(2026, 12, 16), date(2026, 12, 19): date(2026, 12, 22)}
 
 
-def picked(data, day):
+PRIMARY = ("nextDay", "nextDayWithRepeatedDays", "weekly")
+SETTLED = ("nextDaySettled", "weeklySettled")
+
+
+def picked(data, day, names=PRIMARY):
     made = cp.forecasts(data)
     return [[(r["code"], r["basis"], r["beta"], r["world"], r["bands"]) for r in made[name] if r["last"] == day]
-            for name in ("nextDay", "nextDayWithRepeatedDays", "weekly")]
+            for name in names]
 
 
 def test_nothing_after_the_close_changes_a_forecast(pulled):
     day = date(2026, 11, 25)
-    close, before = ch.at(day, ch.COIN_CLOSE), picked(pulled, day)
+    close, before = ch.at(day, ch.COIN_CLOSE), picked(pulled, day, PRIMARY + SETTLED)
     assert all(len(rows) >= 5 for rows in before)
     later = {**pulled, "world": [(t, p * 1.3 if t + ch.HOUR > close else p) for t, p in pulled["world"]],
              "codes": {c: {d: [None, v[1] * (1.1 if d > day.isoformat() or c == cp.DOLLAR and d == day.isoformat()
                                              else 1)] for d, v in s.items()} for c, s in pulled["codes"].items()}}
-    assert picked(later, day) == before
+    assert picked(later, day, PRIMARY + SETTLED) == before
     last = {**pulled, "world": [(t, p * 1.01 if close - ch.HOUR < t + ch.HOUR <= close else p)
                                 for t, p in pulled["world"]]}
     assert all(a != b for a, b in zip(picked(last, day), before))
+    eve = (day - cp.DAY).isoformat()
+    dollar = {d: [None, v[1] * (1.05 if d == eve else 1)] for d, v in pulled["codes"][cp.DOLLAR].items()}
+    changed = picked({**pulled, "codes": {**pulled["codes"], cp.DOLLAR: dollar}}, day, SETTLED)
+    assert all(a != b for a, b in zip(changed, before[len(PRIMARY):]))
+
+
+def test_the_settled_reading_is_one_open_day_older():
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(cp.USUAL_DAYS + 2)]
+    found = dict.fromkeys(days, 0.1) | {days[-2]: 0.25}
+    assert cp.settled_pulls(found) == {days[-1]: pytest.approx(-0.15)}
 
 
 def result(strict, low, recent, refs=("noChange",)):

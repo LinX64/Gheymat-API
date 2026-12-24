@@ -25,11 +25,12 @@ WEEK = timedelta(days=fc.HORIZON_DAYS)
 SLACK = timedelta(days=fc.TARGET_SLACK_DAYS)
 
 
-def premiums(code: str, prices: dict, dollar: fc.Series, sessions: list[date], world: ch.World) -> dict:
+def premiums(code: str, prices: dict, dollar: fc.Series, sessions: list[date], world: ch.World,
+             lag: timedelta = DAY) -> dict:
     out = {}
     for day in sessions:
         ounce = world.price(ch.at(day, ch.COIN_CLOSE))
-        rate = dollar.close_on_or_before(day - DAY, day - DOLLAR_AGE)
+        rate = dollar.close_on_or_before(day - lag, day - DOLLAR_AGE)
         if day in prices and ounce and rate:
             out[day] = math.log(prices[day] * OUNCE_GRAMS / (PURE_GRAMS[code] * ounce * rate[1]))
     return out
@@ -39,6 +40,12 @@ def pulls(found: dict) -> dict:
     days = sorted(found)
     return {day: fmean(found[d] for d in days[i - USUAL_DAYS:i]) - found[day]
             for i, day in enumerate(days) if i >= USUAL_DAYS}
+
+
+def settled_pulls(found: dict) -> dict:
+    pull = pulls(found)
+    days = sorted(pull)
+    return {day: pull[before] for before, day in zip(days, days[1:])}
 
 
 class Strength:
@@ -127,17 +134,22 @@ def forecasts(data: dict) -> dict:
     closes, any_change = ch.usable(codes), ch.session_days(codes)
     sessions = ch.session_days({c: codes[c] for c in PURE_GRAMS})
     dollar, series = fc.Series(closes[DOLLAR]), {c: fc.Series(closes[c]) for c in PURE_GRAMS if c in closes}
-    daily, repeated, seven = [], [], []
+    daily, repeated, seven, daily_settled, seven_settled = [], [], [], [], []
     for code in series:
         prices = dict(closes[code])
         pull = pulls(premiums(code, prices, dollar, sessions, world))
         daily += next_day_pairs(code, prices, sessions, world, pull)
         repeated += next_day_pairs(code, prices, sessions, world, pull, any_change)
         seven += seven_day_pairs(code, series[code], pull)
+        settled = settled_pulls(premiums(code, prices, dollar, sessions, world, timedelta(0)))
+        daily_settled += next_day_pairs(code, prices, sessions, world, settled)
+        seven_settled += seven_day_pairs(code, series[code], settled)
     return {"sessions": len(sessions), "daysWithAnyChange": len(any_change),
             "nextDay": next_day_rows(daily, Strength(daily)),
             "nextDayWithRepeatedDays": next_day_rows(repeated, Strength(repeated)),
-            "weekly": weekly_rows(seven, series, sessions, Strength(seven))}
+            "weekly": weekly_rows(seven, series, sessions, Strength(seven)),
+            "nextDaySettled": next_day_rows(daily_settled, Strength(daily_settled)),
+            "weeklySettled": weekly_rows(seven_settled, series, sessions, Strength(seven_settled))}
 
 
 def study(data: dict) -> dict:
@@ -146,7 +158,9 @@ def study(data: dict) -> dict:
             "nextDay": judge(made["nextDay"], ("noChange",), ("middle",)),
             "nextDayWithRepeatedDays": judge(made["nextDayWithRepeatedDays"], ("noChange",), ("middle",)),
             "weekly": judge(made["weekly"], ("default", "noChange"), ("middle", "range")),
-            "weeklyAroundNoChange": judge(ch.around_no_change(made["weekly"]), ("noChange",), ("middle", "range"))}
+            "weeklyAroundNoChange": judge(ch.around_no_change(made["weekly"]), ("noChange",), ("middle", "range")),
+            "nextDaySettled": judge(made["nextDaySettled"], ("noChange",), ("middle",)),
+            "weeklySettled": judge(made["weeklySettled"], ("default", "noChange"), ("middle", "range"))}
 
 
 if __name__ == "__main__":
