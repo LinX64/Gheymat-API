@@ -29,6 +29,7 @@ import news_icons
 import news_summary
 import live_guard
 from live_close import _price
+import price_check
 import rate_checks
 import rebuild_long_history
 import usd_ticker
@@ -1652,6 +1653,7 @@ def _publish(args) -> int:
     sampled = dict(snapshot, rates=[r for r in snapshot["rates"] if r not in carried])
     print(f"intraday: {append_intraday(out, sampled, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
+    check = price_check.start(os.environ) if args.history and not quiet else None
     if args.history and not quiet:
         refresh_pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), now)
     if args.history or args.backfill:
@@ -1662,6 +1664,7 @@ def _publish(args) -> int:
         markets_step(out, state_dir)
     metals_step(out, state_dir, sampled, daily)
     write_health(out, snapshot, counts, fingerprint, daily, bool(computed_rates))
+    price_check.finish(check, sampled["rates"], observed, os.environ)
     return 0
 
 
