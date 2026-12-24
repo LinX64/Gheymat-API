@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import worker, { inWindow, inNightSlot, hasActiveRun, canQueueNext, shouldBackOff, tick } from "../index.js";
+import worker, { inWindow, inNightSlot, hasActiveRun, canQueueNext, shouldBackOff, tick, feedState } from "../index.js";
 
 const tehran = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h, mi) / 1000 - 12600;
 
@@ -218,6 +218,38 @@ test("scheduled throws on an error result", async () => {
 
 test("scheduled stays quiet when closed", async () => {
   await worker.scheduled({ scheduledTime: CLOSED_NOW * 1000 }, { ...env });
+});
+
+test("feedState judges the public file only when the feed should be fresh", async () => {
+  const now = tehran(2026, 11, 15, 10, 0);
+  const feedEnv = { FEED_STATUS_URL: "https://feed.example/versions.json" };
+  const feed = (generatedAt, status = 200) => makeFetch([{ status, body: { generatedAt } }]);
+  const asked = feed(iso(now - 600));
+  assert.equal(await feedState(feedEnv, now, asked), "fresh");
+  assert.equal(asked.calls[0].url, feedEnv.FEED_STATUS_URL);
+  assert.equal(await feedState(feedEnv, now, feed(iso(now - 601))), "error:feed-stale");
+  assert.equal(await feedState(feedEnv, now, feed("not a time")), "error:feed-stale");
+  assert.equal(await feedState(feedEnv, now, feed(iso(now), 503)), "error:feed-unreachable");
+  assert.equal(await feedState(feedEnv, now, () => Promise.reject(new Error("down"))), "error:feed-unreachable");
+  const quiet = makeFetch([]);
+  for (const time of [tehran(2026, 11, 15, 8, 9), tehran(2026, 11, 15, 17, 0), tehran(2026, 11, 20, 12, 1)]) {
+    assert.equal(await feedState(feedEnv, time, quiet), "closed");
+  }
+  assert.equal(quiet.calls.length, 0);
+  assert.equal(await feedState(feedEnv, tehran(2026, 11, 15, 8, 10), feed("2026-11-14T13:29:00Z")), "error:feed-stale");
+});
+
+test("scheduled reports a stale feed after it has started a run", async (t) => {
+  const answers = [{ workflow_runs: [] }, null, { generatedAt: iso(OPEN_NOW - 700) }];
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    urls.push(url);
+    return { ok: true, json: async () => answers[urls.length - 1] };
+  });
+  const feedEnv = { ...env, FEED_STATUS_URL: "https://feed.example/versions.json" };
+  await assert.rejects(worker.scheduled({ scheduledTime: OPEN_NOW * 1000 }, feedEnv), /^Error: error:feed-stale$/);
+  assert.equal(urls.length, 3);
+  assert.match(urls[1], /dispatches$/);
 });
 
 test("night slot edges every day", () => {
