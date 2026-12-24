@@ -6,6 +6,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import requests
 
+import feed_history
+import feed_publish
+import feed_sources
+
 SPEC = importlib.util.spec_from_file_location(
     "gheymat_snapshot_sources", pathlib.Path(__file__).resolve().parents[1] / "tools" / "gheymat_snapshot.py")
 mod = importlib.util.module_from_spec(SPEC)
@@ -17,7 +21,7 @@ HANSHA_ONLY = {"eth", "xrp", "bch", "ltc", "bnb", "usdt"}
 
 @pytest.fixture(autouse=True)
 def no_repairs(monkeypatch, tmp_path):
-    monkeypatch.setattr(mod, "INTRADAY_REPAIRS", tmp_path / "no-repairs.json")
+    monkeypatch.setattr(feed_history, "INTRADAY_REPAIRS", tmp_path / "no-repairs.json")
 
 
 def iso(minutes_ago: float) -> str:
@@ -52,7 +56,7 @@ def bonbast_snapshot() -> dict:
     raw = {"usd1": "265200", "usd2": "265000", "eur1": "294800", "eur2": "294600", "ounce": "4094.2",
            "bitcoin": "81476.39", "gol18": "26136940", "jpy1": "16800", "jpy2": "16700", "amd1": "7375",
            "amd2": "7370", "iqd1": "17550", "iqd2": "17450", "last_modified": "November 7, 2026 15:40"}
-    return mod.build_snapshot(raw, INSTRUMENTS)
+    return feed_sources.build_snapshot(raw, INSTRUMENTS)
 
 
 def test_instrument_table_carries_the_six_hansha_only_crypto_rows():
@@ -73,7 +77,7 @@ def test_bonbast_build_skips_hansha_only_instruments():
 
 
 def test_hansha_snapshot_maps_rows_with_our_names_and_skips_usd_quoted_btc():
-    snap = mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)
+    snap = feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)
     by = {r["code"]: r for r in snap["rates"]}
     assert snap["source"] == "hansha"
     assert by["usd"]["buy"] == 266400 and by["usd"]["sell"] == 266600 and by["usd"]["price"] is None
@@ -89,7 +93,7 @@ def test_hansha_snapshot_maps_rows_with_our_names_and_skips_usd_quoted_btc():
 def test_hansha_row_far_behind_the_feed_is_dropped_so_it_cannot_age_the_snapshot():
     rows = hansha_rows(minutes_ago=1)
     rows[1]["ps"][0]["ts"] = iso(90)
-    snap = mod.build_hansha_snapshot(rows, INSTRUMENTS)
+    snap = feed_sources.build_hansha_snapshot(rows, INSTRUMENTS)
     codes = {r["code"] for r in snap["rates"]}
     assert "eur" not in codes and "usd" in codes
     assert mod.age_seconds(snap["fetchedAt"]) < 5 * 60
@@ -100,32 +104,32 @@ def test_hansha_point_without_a_usable_timestamp_or_value_is_skipped():
     rows[0]["ps"][0]["ts"] = "yesterday"
     rows[2]["ps"][0]["sp"] = "0"
     rows[3]["ps"] = []
-    by = {r["code"] for r in mod.build_hansha_snapshot(rows, INSTRUMENTS)["rates"]}
+    by = {r["code"] for r in feed_sources.build_hansha_snapshot(rows, INSTRUMENTS)["rates"]}
     assert not {"usd", "gram", "emami"} & by and "eur" in by
 
 
 def test_normalize_ts_accepts_iso_variants_and_rejects_garbage_and_the_future():
-    assert mod.normalize_ts("2026-11-07T12:11:07Z") == "2026-11-07T12:11:07Z"
-    assert mod.normalize_ts("2026-11-07T12:11:07.912Z") == "2026-11-07T12:11:07Z"
-    assert mod.normalize_ts("2026-11-07T15:41:07+03:30") == "2026-11-07T12:11:07Z"
-    assert mod.normalize_ts("2026-11-07T12:11:07") == "2026-11-07T12:11:07Z"
+    assert feed_sources.normalize_ts("2026-11-07T12:11:07Z") == "2026-11-07T12:11:07Z"
+    assert feed_sources.normalize_ts("2026-11-07T12:11:07.912Z") == "2026-11-07T12:11:07Z"
+    assert feed_sources.normalize_ts("2026-11-07T15:41:07+03:30") == "2026-11-07T12:11:07Z"
+    assert feed_sources.normalize_ts("2026-11-07T12:11:07") == "2026-11-07T12:11:07Z"
     for bad in (None, "", "now", 1730000000, (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()):
-        assert mod.normalize_ts(bad) is None
+        assert feed_sources.normalize_ts(bad) is None
 
 
 def test_source_order_parses_env_and_falls_back_to_the_default(monkeypatch):
-    monkeypatch.delenv(mod.SOURCES_ENV, raising=False)
-    assert mod.source_order() == ["hansha", "bonbast"]
-    assert mod.source_order("bonbast, Hansha ,bonbast") == ["bonbast", "hansha"]
-    assert mod.source_order("bonbast") == ["bonbast"]
-    assert mod.source_order("nope,,") == ["hansha", "bonbast"]
-    monkeypatch.setenv(mod.SOURCES_ENV, "bonbast,hansha")
-    assert mod.source_order() == ["bonbast", "hansha"]
+    monkeypatch.delenv(feed_sources.SOURCES_ENV, raising=False)
+    assert feed_sources.source_order() == ["hansha", "bonbast"]
+    assert feed_sources.source_order("bonbast, Hansha ,bonbast") == ["bonbast", "hansha"]
+    assert feed_sources.source_order("bonbast") == ["bonbast"]
+    assert feed_sources.source_order("nope,,") == ["hansha", "bonbast"]
+    monkeypatch.setenv(feed_sources.SOURCES_ENV, "bonbast,hansha")
+    assert feed_sources.source_order() == ["bonbast", "hansha"]
 
 
 def test_combine_takes_hansha_first_and_fills_ounce_and_btc_from_bonbast():
     bon = bonbast_snapshot()
-    snap, counts, _ = mod.combine_sources([mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS), bon], INSTRUMENTS)
+    snap, counts, _ = mod.combine_sources([feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS), bon], INSTRUMENTS)
     by = {r["code"]: r for r in snap["rates"]}
     assert by["usd"]["sell"] == 266600 and by["gram"]["price"] == 25709865.0
     assert by["ounce"]["price"] == 4094.2 and by["btc"]["price"] == 81476.39
@@ -137,7 +141,7 @@ def test_combine_takes_hansha_first_and_fills_ounce_and_btc_from_bonbast():
 
 def test_combine_in_bonbast_first_order_keeps_bonbast_values_and_adds_hansha_only_rows():
     bon = bonbast_snapshot()
-    snap, counts, _ = mod.combine_sources([bon, mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)], INSTRUMENTS)
+    snap, counts, _ = mod.combine_sources([bon, feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)], INSTRUMENTS)
     by = {r["code"]: r for r in snap["rates"]}
     assert by["usd"]["sell"] == 265200 and by["eth"]["price"] == 600379000.0
     assert counts == {"bonbast": 8, "hansha": 3} and snap["source"] == "bonbast"
@@ -145,7 +149,7 @@ def test_combine_in_bonbast_first_order_keeps_bonbast_values_and_adds_hansha_onl
 
 
 def test_a_zero_side_is_left_empty_and_the_row_is_kept():
-    (row,) = mod.build_snapshot({"cad1": "0", "cad2": "5000"}, INSTRUMENTS)["rates"]
+    (row,) = feed_sources.build_snapshot({"cad1": "0", "cad2": "5000"}, INSTRUMENTS)["rates"]
     assert (row["code"], row["sell"], row["buy"]) == ("cad", None, 5000)
 
 
@@ -159,12 +163,12 @@ def test_collect_sources_skips_a_failed_source_and_keeps_order():
         if name == "hansha":
             raise requests.ConnectionError("down")
         return bonbast_snapshot()
-    results = mod.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=fetch)
+    results = feed_sources.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=fetch)
     assert [r["source"] for r in results] == ["bonbast"]
 
     def broken(name, session, instruments):
-        raise mod.SourceError(f"{name}: challenge page")
-    assert mod.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=broken) == []
+        raise feed_sources.SourceError(f"{name}: challenge page")
+    assert feed_sources.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=broken) == []
 
 
 def test_every_source_gets_the_whole_list_and_a_failure_line_hides_names(capsys):
@@ -173,9 +177,9 @@ def test_every_source_gets_the_whole_list_and_a_failure_line_hides_names(capsys)
     def fetch(name, session, instruments):
         given.append((name, instruments))
         if name == "hansha":
-            raise mod.SourceError("hansha: down")
+            raise feed_sources.SourceError("hansha: down")
         return bonbast_snapshot()
-    mod.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=fetch)
+    feed_sources.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=fetch)
     assert given == [("hansha", INSTRUMENTS), ("bonbast", INSTRUMENTS)]
     err = capsys.readouterr().err
     assert "source 1: skipped" in err and "hansha" not in err
@@ -183,11 +187,11 @@ def test_every_source_gets_the_whole_list_and_a_failure_line_hides_names(capsys)
 
 def test_only_the_two_known_sources_can_be_fetched(monkeypatch):
     raw = {"usd1": "265200", "usd2": "265000", "last_modified": "x"}
-    monkeypatch.setattr(mod, "fetch_raw", lambda session: raw)
-    assert mod.fetch_source("bonbast", None, INSTRUMENTS)["rates"] == mod.build_snapshot(raw, INSTRUMENTS)["rates"]
+    monkeypatch.setattr(feed_sources, "fetch_raw", lambda session: raw)
+    assert feed_sources.fetch_source("bonbast", None, INSTRUMENTS)["rates"] == feed_sources.build_snapshot(raw, INSTRUMENTS)["rates"]
     for name in ("third", ""):
-        with pytest.raises(mod.SourceError, match="unknown source"):
-            mod.fetch_source(name, None, INSTRUMENTS)
+        with pytest.raises(feed_sources.SourceError, match="unknown source"):
+            feed_sources.fetch_source(name, None, INSTRUMENTS)
 
 
 class _Resp:
@@ -215,24 +219,24 @@ class _Session:
 
 def test_fetch_source_hansha_end_to_end_and_its_failure_modes():
     s = _Session(_Resp(hansha_rows()))
-    snap = mod.fetch_source("hansha", s, INSTRUMENTS)
+    snap = feed_sources.fetch_source("hansha", s, INSTRUMENTS)
     assert s.calls[0][0] == "https://hansha.online/latest" and "data" not in s.calls[0][1]
     assert len(snap["rates"]) == 9
-    with pytest.raises(mod.SourceError, match="min old"):
-        mod.fetch_source("hansha", _Session(_Resp(hansha_rows(minutes_ago=45))), INSTRUMENTS)
-    with pytest.raises(mod.SourceError, match="not a JSON array"):
-        mod.fetch_source("hansha", _Session(_Resp({"rows": []})), INSTRUMENTS)
-    with pytest.raises(mod.SourceError, match="did not return JSON"):
-        mod.fetch_source("hansha", _Session(_Resp(ValueError("x"))), INSTRUMENTS)
-    with pytest.raises(mod.SourceError, match="no usable rows"):
-        mod.fetch_source("hansha", _Session(_Resp([])), INSTRUMENTS)
+    with pytest.raises(feed_sources.SourceError, match="min old"):
+        feed_sources.fetch_source("hansha", _Session(_Resp(hansha_rows(minutes_ago=45))), INSTRUMENTS)
+    with pytest.raises(feed_sources.SourceError, match="not a JSON array"):
+        feed_sources.fetch_source("hansha", _Session(_Resp({"rows": []})), INSTRUMENTS)
+    with pytest.raises(feed_sources.SourceError, match="did not return JSON"):
+        feed_sources.fetch_source("hansha", _Session(_Resp(ValueError("x"))), INSTRUMENTS)
+    with pytest.raises(feed_sources.SourceError, match="no usable rows"):
+        feed_sources.fetch_source("hansha", _Session(_Resp([])), INSTRUMENTS)
     with pytest.raises(requests.HTTPError):
-        mod.fetch_source("hansha", _Session(_Resp([], status=429)), INSTRUMENTS)
+        feed_sources.fetch_source("hansha", _Session(_Resp([], status=429)), INSTRUMENTS)
 
 
 def test_rates_fingerprint_ignores_timestamps_and_tracks_values():
-    a = mod.build_hansha_snapshot(hansha_rows(minutes_ago=2), INSTRUMENTS)["rates"]
-    b = mod.build_hansha_snapshot(hansha_rows(minutes_ago=8), INSTRUMENTS)["rates"]
+    a = feed_sources.build_hansha_snapshot(hansha_rows(minutes_ago=2), INSTRUMENTS)["rates"]
+    b = feed_sources.build_hansha_snapshot(hansha_rows(minutes_ago=8), INSTRUMENTS)["rates"]
     assert mod.rates_fingerprint(a) == mod.rates_fingerprint(b)
     b[0] = dict(b[0], sell=b[0]["sell"] + 100)
     assert mod.rates_fingerprint(a) != mod.rates_fingerprint(b)
@@ -261,7 +265,7 @@ def test_intraday_samples_are_keyed_by_each_rows_own_observation(tmp_path):
     rows = hansha_rows()
     rows[0]["ps"][0]["ts"], rows[1]["ps"][0]["ts"] = usd_ts, eur_ts
     bon = bonbast_snapshot()
-    snap, _, observed = mod.combine_sources([mod.build_hansha_snapshot(rows, INSTRUMENTS), bon], INSTRUMENTS)
+    snap, _, observed = mod.combine_sources([feed_sources.build_hansha_snapshot(rows, INSTRUMENTS), bon], INSTRUMENTS)
     assert (observed["usd"], observed["eur"], observed["ounce"]) == (usd_ts, eur_ts, bon["fetchedAt"])
     assert set(observed) == {r["code"] for r in snap["rates"]}
     assert snap["fetchedAt"] == eur_ts
@@ -278,7 +282,7 @@ def test_a_hansha_run_after_a_bonbast_only_run_ticks_every_code_whose_own_stamp_
         row["ps"][0]["ts"] = fresh_ts
     rows[1]["ps"][0]["ts"] = lagging_ts
     second, _, observed = mod.combine_sources(
-        [mod.build_hansha_snapshot(rows, INSTRUMENTS), dict(bonbast_snapshot(), fetchedAt=bonbast_now)], INSTRUMENTS)
+        [feed_sources.build_hansha_snapshot(rows, INSTRUMENTS), dict(bonbast_snapshot(), fetchedAt=bonbast_now)], INSTRUMENTS)
     assert second["fetchedAt"] == lagging_ts < bonbast_ts
     assert mod.append_intraday(tmp_path, second, observed) == len(second["rates"]) - 1
     assert _stamps(tmp_path, "usd") == _stamps(tmp_path, "jpy") == [bonbast_ts, fresh_ts]
@@ -294,13 +298,13 @@ def _run_main(tmp_path, monkeypatch, prices):
     rows = hansha_rows()
     usd_ts, eur_ts = rows[0]["ps"][0]["ts"], iso(9)
     rows[1]["ps"][0]["ts"] = eur_ts
-    sources = [mod.build_hansha_snapshot(rows, INSTRUMENTS), bonbast_snapshot()]
-    monkeypatch.setattr(mod, "collect_sources", lambda session, instruments, order: sources)
-    monkeypatch.setattr(mod, "fetch_computed_rates", lambda session, rates, instruments: [])
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, *_: prices)
-    monkeypatch.setattr(mod, "MIN_DIRECT", 1)
+    sources = [feed_sources.build_hansha_snapshot(rows, INSTRUMENTS), bonbast_snapshot()]
+    monkeypatch.setattr(feed_sources, "collect_sources", lambda session, instruments, order: sources)
+    monkeypatch.setattr(feed_sources, "fetch_computed_rates", lambda session, rates, instruments: [])
+    monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda session, *_: prices)
+    monkeypatch.setattr(feed_sources, "MIN_DIRECT", 1)
     for name in ("SEALER", "PLAIN_ALSO", "_DIST_ROOT"):
-        monkeypatch.setattr(mod, name, getattr(mod, name))
+        monkeypatch.setattr(feed_publish, name, getattr(feed_publish, name))
     for key in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "GHEYMAT_PLAIN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(mod.sys, "argv", ["gheymat_snapshot.py", "--out", str(tmp_path)])
@@ -336,7 +340,7 @@ def test_usd_ticker_adds_rows_and_fields_without_moving_the_fingerprint(tmp_path
 
 
 def test_hansha_per_one_quotes_are_scaled_to_our_unit():
-    by = {r["code"]: r for r in mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)["rates"]}
+    by = {r["code"]: r for r in feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)["rates"]}
     assert (by["jpy"]["unit"], by["jpy"]["buy"], by["jpy"]["sell"]) == (10, 16700, 16800)
     assert (by["amd"]["unit"], by["amd"]["buy"], by["amd"]["sell"]) == (10, 7370, 7375)
     assert (by["iqd"]["unit"], by["iqd"]["buy"], by["iqd"]["sell"]) == (100, 17450, 17550)
@@ -344,7 +348,7 @@ def test_hansha_per_one_quotes_are_scaled_to_our_unit():
 
 
 def test_every_code_both_sources_carry_agrees_within_five_percent():
-    hansha = {r["code"]: r for r in mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)["rates"]}
+    hansha = {r["code"]: r for r in feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)["rates"]}
     bonbast = {r["code"]: r for r in bonbast_snapshot()["rates"]}
     both = sorted(set(hansha) & set(bonbast))
     assert {"usd", "eur", "gram", "jpy", "amd", "iqd"} <= set(both)
@@ -369,19 +373,19 @@ DAY = 24 * 60
 def _repairs(tmp_path, monkeypatch, body):
     path = tmp_path / "repairs.json"
     path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
-    monkeypatch.setattr(mod, "INTRADAY_REPAIRS", path)
+    monkeypatch.setattr(feed_history, "INTRADAY_REPAIRS", path)
     return path
 
 
 def test_committed_repairs_file_parses_entry_for_entry(capsys):
-    path = mod.HERE / "intraday_repairs.json"
-    entries = mod.load_repairs(path)
+    path = feed_sources.HERE / "intraday_repairs.json"
+    entries = feed_history.load_repairs(path)
     assert capsys.readouterr().err == ""
     assert len(entries) == len(json.loads(path.read_text(encoding="utf-8")) if path.exists() else [])
 
 
 def test_intraday_repair_drops_only_the_unscaled_jpy_points_in_the_window(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "INTRADAY_DAYS", 100_000)
+    monkeypatch.setattr(feed_history, "INTRADAY_DAYS", 100_000)
     _repairs(tmp_path, monkeypatch, [UNIT_REPAIR])
     good_before = {"ts": "2026-11-07T11:55:00Z", "buy": 16650, "sell": 16750, "price": None}
     bad = [{"ts": f"2026-11-07T1{h}:20:00Z", "buy": 1670, "sell": 1680, "price": None} for h in (2, 4, 6)]
@@ -397,7 +401,7 @@ def test_intraday_repair_drops_only_the_unscaled_jpy_points_in_the_window(tmp_pa
 
 
 def test_intraday_repair_writes_even_when_the_observation_is_unchanged(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "INTRADAY_DAYS", 100_000)
+    monkeypatch.setattr(feed_history, "INTRADAY_DAYS", 100_000)
     _repairs(tmp_path, monkeypatch, [UNIT_REPAIR])
     jpy = _intraday(tmp_path, "jpy", [{"ts": "2026-11-07T12:20:00Z", "buy": 1670, "sell": 1680, "price": None},
                                       {"ts": "2026-11-07T17:00:00Z", "buy": 16700, "sell": 16800, "price": None}])
@@ -408,12 +412,12 @@ def test_intraday_repair_writes_even_when_the_observation_is_unchanged(tmp_path,
 
 
 def test_intraday_repair_ignores_points_outside_the_window_or_codes(tmp_path, monkeypatch):
-    repairs = mod.load_repairs(_repairs(tmp_path, monkeypatch, [UNIT_REPAIR]))
+    repairs = feed_history.load_repairs(_repairs(tmp_path, monkeypatch, [UNIT_REPAIR]))
     early = {"ts": "2026-11-06T12:20:00Z", "buy": 1670, "sell": 1680, "price": None}
-    assert mod.drop_repaired_points("jpy", [early], 16800.0, repairs) == [early]
+    assert feed_history.drop_repaired_points("jpy", [early], 16800.0, repairs) == [early]
     inside = {"ts": "2026-11-07T12:20:00Z", "buy": 1, "sell": 2, "price": None}
-    assert mod.drop_repaired_points("usd", [inside], 266600.0, repairs) == [inside]
-    assert mod.drop_repaired_points("jpy", [inside], None, repairs) == [inside]
+    assert feed_history.drop_repaired_points("usd", [inside], 266600.0, repairs) == [inside]
+    assert feed_history.drop_repaired_points("jpy", [inside], None, repairs) == [inside]
 
 
 def test_intraday_repair_without_below_factor_drops_every_window_point_of_its_codes_only(tmp_path, monkeypatch):
@@ -465,7 +469,7 @@ def test_long_history_is_scaled_to_our_unit(tmp_path):
     archive = tmp_path / "all.json"
     series = [{"sp": 150.5, "ts": f"2024-01-{d:02d}T00:00:00Z"} for d in range(1, 12)]
     archive.write_text(json.dumps([{"ab": "jpy", "ps": series}, {"ab": "usd", "ps": series}]), encoding="utf-8")
-    assert mod.write_long_history(tmp_path, archive, {i["code"]: i["unit"] for i in INSTRUMENTS}) == 2
+    assert feed_history.write_long_history(tmp_path, archive, {i["code"]: i["unit"] for i in INSTRUMENTS}) == 2
     jpy = json.loads((tmp_path / "v1" / "longhistory" / "jpy").read_text(encoding="utf-8"))
     usd = json.loads((tmp_path / "v1" / "longhistory" / "usd").read_text(encoding="utf-8"))
     assert jpy["points"][0]["price"] == 1505.0 and usd["points"][0]["price"] == 150.5

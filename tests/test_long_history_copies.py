@@ -1,6 +1,6 @@
 import json
 
-import gheymat_snapshot as snap
+import feed_history
 
 
 def test_copied_dollar_points_are_dropped_before_2018(tmp_path):
@@ -10,7 +10,7 @@ def test_copied_dollar_points_are_dropped_before_2018(tmp_path):
     archive = tmp_path / "all.json"
     archive.write_text(json.dumps([{"ab": "usd", "ps": usd}, {"ab": "eur", "ps": usd + [later]}]))
 
-    snap.write_long_history(tmp_path / "out", archive)
+    feed_history.write_long_history(tmp_path / "out", archive)
 
     read = lambda code: json.loads((tmp_path / "out" / "v1" / "longhistory" / code).read_text())["points"]
     assert len(read("usd")) == 10
