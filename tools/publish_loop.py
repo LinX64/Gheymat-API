@@ -14,6 +14,7 @@ import cadence
 import deploy_times
 import fcm_hint
 import live_notify
+import split_checks
 from times import STAMP
 from values import is_number
 
@@ -285,6 +286,8 @@ class Loop:
         self.python = python
         self.mirror = mirror
         self.alerted = set()
+        self.output = ""
+        self.split = None
         self.sync_factory = sync_factory or build_sync
 
     def bounded(self, timeout):
@@ -390,6 +393,7 @@ class Loop:
 
     def run_visible(self, argv, *secrets, timeout=None):
         code, output = self.env.run(argv, env=self.child_env(*secrets), timeout=self.bounded(timeout))
+        self.output = output
         for line in output.splitlines():
             self.say(line)
         return code
@@ -593,11 +597,13 @@ class Loop:
         return 0 if self.run_visible([self.python, VERIFY, "dist"], "GHEYMAT_PAYLOAD_KEY") == 0 else 90
 
     def build(self):
+        self.split = None
         if not self.have_dist:
             return 91
         self.env.clear_top("dist", KEPT_IN_DIST)
         self.env.touch("dist/.nojekyll")
-        code = self.run_visible(self.snapshot_argv(), *BUILD_SECRETS)
+        code = self.run_visible(self.snapshot_argv("--split-check"), *BUILD_SECRETS)
+        self.split = split_checks.found(self.output)
         if code == 0:
             code = self.verify_dist()
         return code
@@ -649,20 +655,30 @@ class Loop:
         self.site_seconds = self.env.now() - began
         return True, log
 
-    def record_deploy(self):
+    def update_state_file(self, name, updated, warning):
         directory = self.environ.get("GHEYMAT_STATE_DIR", "")
         if not directory:
             return
-        path = f"{directory}/{deploy_times.FILE_NAME}"
+        path = f"{directory}/{name}"
         try:
             try:
                 text = self.env.read_text(path)
             except (OSError, ValueError):
                 text = ""
             self.env.mkdir(directory)
-            self.env.write_text(path, deploy_times.added(text, self.env.now()))
+            self.env.write_text(path, updated(text))
         except Exception:
-            self.say("::warning::Deploy time could not be saved")
+            self.say(f"::warning::{warning} could not be saved")
+
+    def record_deploy(self):
+        self.update_state_file(
+            deploy_times.FILE_NAME, lambda text: deploy_times.added(text, self.env.now()), "Deploy time")
+
+    def record_publish(self, now):
+        if self.split is None or not cadence.in_day_window(now):
+            return
+        self.update_state_file(
+            split_checks.FILE_NAME, lambda text: split_checks.added(text, now, *self.split), "Agreement count")
 
     def deploy_cloudflare(self, now, build_seconds, ready, log):
         deployed = ready
@@ -907,6 +923,7 @@ class Loop:
         app_published = self.app_updated(cf_ok, store_ok, gh_ok)
         self.fast_ok = app_published
         if app_published:
+            self.record_publish(now)
             self.send_hint()
             self.notify()
         if published:
