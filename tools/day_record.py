@@ -33,7 +33,8 @@ TETHER = "usdt"
 CURRENCIES = ("usd", TETHER)
 METALS = (*fc.COINS, "gram")
 CODES = (*CURRENCIES, *METALS)
-METAL_CLOSE, COMPLETE, OPENING = time(20, 30), time(23, 0), time(8, 0)
+METAL_CLOSE, OPENING = time(20, 30), time(8, 0)
+COMPLETE, METAL_COMPLETE = time(23, 0), time(20, 0)
 WRONG_UNIT = math.log(2)
 MAX_REPEATS = 1 - fc.BAND
 HEADLINE_FIELDS = ("id", "first_seen", "category", "model_effect", "model_confidence")
@@ -189,20 +190,22 @@ def saved_inputs(day: date, problems: list[str]) -> tuple[dict, dict]:
         raise NotReady("no saved history")
     found = {code: saved(f"v1/intraday/{code}") for code in CODES}
     docs = {code: doc or {} for code, doc in found.items()}
-    complete = datetime.combine(day, COMPLETE, TEHRAN)
-    early = [code for code, doc in docs.items() if all(local(p["ts"]) < complete for p in day_points(doc, day))]
-    if len(early) == len(CODES):
+    last = {code: max((local(p["ts"]).time() for p in day_points(doc, day)), default=time.min)
+            for code, doc in docs.items()}
+    if max(last.values()) < COMPLETE:
         raise NotReady("saved points stop before the end of the day")
+    early = [code for code in CODES if last[code] < (METAL_COMPLETE if code in METALS else COMPLETE)]
     problems += [f"intraday missing {code}" if found[code] is None else f"points stop early {code}" for code in early]
     return daily, docs
 
 
-def published_forecasts(day: date, problems: list[str]) -> dict:
+def published_forecasts(day: date, records: list[dict], problems: list[str], notes: list[str]) -> dict:
+    seen = {code for record in records for code in record.get("published", {})}
     out = {}
     for code in CODES:
         doc = saved(f"v1/ai/forecast/{code}")
         if not doc:
-            problems.append(f"forecast missing {code}")
+            (problems if code in seen else notes).append(f"forecast missing {code}")
             continue
         if local(doc["generatedAt"]).date() > day:
             problems.append(f"forecast after day {code}")
@@ -227,8 +230,8 @@ def hourly_points(fetch, day: date, problems: list[str]) -> list[list]:
         points = sorted([stamp, p.get("sp"), p.get("bp")]
                         for row in rows if isinstance(row, dict) and row.get("ab") == TETHER
                         for p in row.get("ps") or []
-                        if (stamp := gheymat_snapshot.normalize_ts(p.get("ts"))) and local(stamp).date() <= day)
-        if not points:
+                        if (stamp := gheymat_snapshot.normalize_ts(p.get("ts"))))
+        if not any(local(point[0]).date() <= day for point in points):
             problems.append("hourly missing")
         return points
     except Exception as e:
@@ -244,21 +247,25 @@ def build(env, day: date, now: datetime, fetch, records: list[dict], problems: l
     history |= {code: {**known.get(code, {}), **history[code]} for code in no_history}
     closes = {code: own_closes(docs[code], code, day).get(day) for code in CODES}
     target = next_opening(day)
+    hourly = hourly_points(fetch, day, problems)
+    notes: list[str] = []
     return {
         "day": day.isoformat(),
         "made": now.isoformat(),
         "points": {code: day_points(docs[code], day) for code in CODES},
         "closes": {code: {"price": found[0], "ts": found[1]} for code, found in closes.items() if found},
-        "hourly": hourly_points(fetch, day, problems),
+        "hourly": [p for p in hourly if local(p[0]).date() <= day],
+        "hourlyAfter": [p for p in hourly if local(p[0]).date() > day],
         "headlines": headlines(env, day, problems),
         "history": {code: changed(known.get(code, {}), history[code]) for code in CODES},
         "forecasts": {"target": target.date().isoformat(), "late": now >= target, "method": fc.METHODS[fc.DEFAULT_METHOD],
                       "codes": ranges(history)},
-        "published": published_forecasts(day, problems),
+        "published": published_forecasts(day, records, problems, notes),
         "outcome": outcome(records, day, history),
         "noHistory": no_history,
         "missedDays": [],
         "problems": problems,
+        "notes": notes,
     }
 
 
@@ -341,6 +348,7 @@ def summary(body: dict) -> str:
         "codes without history": len(body["noHistory"]),
         "missed days": len(body["missedDays"]),
         "problems": len(body["problems"]),
+        "notes": len(body["notes"]),
     }
     return ", ".join(f"{name} {count}" for name, count in counts.items())
 
