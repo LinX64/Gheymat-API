@@ -53,9 +53,9 @@ ADVICE = re.compile(
     r"(?:may|might|could|will) (?:rise|fall|climb|drop|surge|plunge|gain|lose)|(?:buy|sell|invest)\b[^.]{0,30}\bnow|"
     r"(?:time|chance) to (?:buy|sell|invest))\b|^(?:buy|sell|invest|hold)(?![-\w])|"
     r"توصیه|بخرید|بفروشید|نخرید|نفروشید|پیش ?بینی|احتمال|بهتر است|(?:وقت|زمان|فرصت) (?:خرید|فروش)|"
-    r"باید (?:خرید|فروخت)|خواهد (?:رفت|ریخت|شکست|افزایش|کاهش|رسید)", re.I)
+    r"باید (?:خرید|فروخت)|خواهد (?:رفت|ریخت|شکست|افزایش|کاهش|رسید)", re.IGNORECASE)
 MENTIONS = {code: re.compile("|".join(
-    rf"(?<![^\W\d_]){term}{news.SUFFIX}(?![^\W\d_])" for term in terms), re.I)
+    rf"(?<![^\W\d_]){term}{news.SUFFIX}(?![^\W\d_])" for term in terms), re.IGNORECASE)
     for code, terms in {"usd": ("dollar", "دلار"), "gram": ("gold", "طلا"), "eur": ("euro", "یورو")}.items()}
 
 

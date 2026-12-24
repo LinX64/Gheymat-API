@@ -274,7 +274,7 @@ def parse_play(page):
             notes = dig(play_field(app, 144), [1, 1])
         except (LookupError, TypeError):
             notes = ""
-        released = datetime.datetime.fromtimestamp(int(updated), datetime.timezone.utc)
+        released = datetime.datetime.fromtimestamp(int(updated), datetime.UTC)
         return {"version": checked_version(version), "released": released, "notes": persian_lines(notes)}
     raise StoreError("Google Play page has no version (page layout changed?)")
 
@@ -284,7 +284,7 @@ def store_releases():
 
 
 def release_window(today):
-    end = datetime.datetime.combine(today, datetime.time(RELEASE_CHECK_HOUR), datetime.timezone.utc)
+    end = datetime.datetime.combine(today, datetime.time(RELEASE_CHECK_HOUR), datetime.UTC)
     return end - datetime.timedelta(days=1), end
 
 
@@ -425,17 +425,18 @@ def check_rights(mode):
 
 
 def print_drafts(texts):
-    for name, text in texts.items():
-        if isinstance(text, dict):
-            buttons = " | ".join(b["text"] for row in text["buttons"] for b in row)
-            text = f"{text['text']}\n[{buttons}]"
+    for name, draft in texts.items():
+        text = draft
+        if isinstance(draft, dict):
+            buttons = " | ".join(b["text"] for row in draft["buttons"] for b in row)
+            text = f"{draft['text']}\n[{buttons}]"
         print(f"--- {name} ({len(text)})\n{text}")
     print(f"--- today: {datetime.date.today()} -> {scheduled_post(datetime.date.today())['text'].splitlines()[0]}")
 
 
 def print_store_status():
     ios, android = store_releases()
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = datetime.datetime.now(datetime.UTC).date()
     for name, r in (("App Store", ios), ("Google Play", android)):
         print(f"{name}: {r['version']} live since {r['released']:%Y-%m-%d %H:%M} UTC, {len(r['notes'])} Persian note lines")
     due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})
@@ -445,7 +446,7 @@ def print_store_status():
 
 
 def announce_release():
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = datetime.datetime.now(datetime.UTC).date()
     ios, android = store_releases()
     print(f"App Store {ios['version']} ({ios['released']:%Y-%m-%d}), Google Play {android['version']} ({android['released']:%Y-%m-%d})")
     due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})

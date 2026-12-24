@@ -513,5 +513,5 @@ def test_coin_forecasts_are_written_only_when_switched_on(monkeypatch):
     assert fc.publish_coin_forecasts({"emami": [1]}, written.__setitem__, START, "now") == ([], {})
     monkeypatch.setattr(fc, "COIN_FORECASTS_ENABLED", True)
     assert fc.publish_coin_forecasts({"emami": [1]}, written.__setitem__, START, "now") == (
-        ["emami"], {c: "none" for c in ("azadi", "half", "quarter", "gerami")})
+        ["emami"], dict.fromkeys(("azadi", "half", "quarter", "gerami"), "none"))
     assert written == {"v1/ai/forecast/emami": {"points": [1]}}

@@ -185,7 +185,7 @@ def test_composed_never_choose_variants(monkeypatch):
 
     def choose(*args, **kwargs):
         calls.append(args[0])
-        return None
+        return
 
     monkeypatch.setattr(gheymat_blend, "choose", choose)
     for m in COMPOSED:

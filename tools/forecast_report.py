@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from statistics import median
 
@@ -91,7 +91,7 @@ def main(argv=None) -> int:
         print("could not read v1/daily.json (no plain copy, and keys missing or wrong)", file=sys.stderr)
         return 2
     today = date.fromisoformat(args.today) if args.today else gheymat_ai.default_today()
-    generated_at = iso(datetime.now(timezone.utc))
+    generated_at = iso(datetime.now(UTC))
     print("\n".join(report(daily, today, generated_at, args.method)))
     return 0
 

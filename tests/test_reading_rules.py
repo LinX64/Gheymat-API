@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,9 +13,9 @@ import publish_loop
 import rate_checks
 import telegram_rates
 
-FIRST = datetime(2026, 1, 1, 20, 29, 59, tzinfo=timezone.utc)
-SECOND = datetime(2026, 1, 1, 20, 30, tzinfo=timezone.utc)
-NOW = datetime(2026, 1, 5, tzinfo=timezone.utc)
+FIRST = datetime(2026, 1, 1, 20, 29, 59, tzinfo=UTC)
+SECOND = datetime(2026, 1, 1, 20, 30, tzinfo=UTC)
+NOW = datetime(2026, 1, 5, tzinfo=UTC)
 TIMES = ("2026-01-01T20:29:59Z", "2026-01-02T00:00:00+03:30", "2026-01-01T20:29:59", " 2026-01-01T20:29:59Z ",
          "2026-01-01Z", "later", None, 5)
 INF, HUGE = float("inf"), 10 ** 400

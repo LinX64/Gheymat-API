@@ -4,7 +4,7 @@ import pathlib
 import struct
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -15,7 +15,7 @@ import headline_log
 import news_days
 import news_icons as icons
 
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)

@@ -25,7 +25,7 @@ def side(name, levels, field="sell"):
 
 def pair(live, primary=100, field="sell"):
     return [side(LIVE, dict(zip(CODES, live)), field),
-            side(PRIMARY, {c: primary for c in CODES[:len(live)]}, field)]
+            side(PRIMARY, dict.fromkeys(CODES[:len(live)], primary), field)]
 
 
 def checked(capsys, results):

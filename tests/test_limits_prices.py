@@ -2,7 +2,7 @@ import importlib.util
 import json
 import math
 import random
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from statistics import median
 from types import SimpleNamespace
 
@@ -142,7 +142,7 @@ def test_joined_closes_read_both_records(tmp_path):
 def test_a_failed_run_writes_nothing():
     lines = []
     broken = SimpleNamespace(load=lambda *a: 1 / 0)
-    assert mc.run("dir", [], datetime(2026, 1, 1, tzinfo=timezone.utc), None, None, lines.append, broken) == 0
+    assert mc.run("dir", [], datetime(2026, 1, 1, tzinfo=UTC), None, None, lines.append, broken) == 0
     assert lines == ["history: gold and coin closes skipped: ZeroDivisionError"]
 
 
@@ -243,7 +243,7 @@ def test_a_summary_of_checks(monkeypatch):
 
 
 def test_price_ages_at_the_limit(monkeypatch):
-    stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    stamp = datetime(2026, 1, 1, tzinfo=UTC)
     doc = {"price": 100, "symbol": "XAU", "currency": "USD", "updatedAt": stamp.isoformat()}
     for age, fresh in ((900, True), (901, False), (-900, True), (-901, False)):
         monkeypatch.setattr(pc.time, "time", lambda age=age: stamp.timestamp() + age)
@@ -383,7 +383,7 @@ def history(monkeypatch):
         monkeypatch.setattr(ch, "fetch_kraken", lambda session, pair, interval, pace: seen.paces.add(pace) or rows)
         monkeypatch.setattr(ch, "fetch_okx", lambda session, inst, pace: rows)
         monkeypatch.setattr(ch, "fetch_deep", lambda session, code, today, pace: seen.deep.append(code) or next(answers, []))
-        return ch.run(None, codes, {}, lambda key: seen.loaded.append(key), lambda key, doc: None, "2026-01-02")
+        return ch.run(None, codes, {}, seen.loaded.append, lambda key, doc: None, "2026-01-02")
     return go, seen
 
 

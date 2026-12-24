@@ -3,7 +3,7 @@ import json
 import pathlib
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
@@ -13,7 +13,7 @@ sys.path.insert(0, str(TOOLS))
 import gheymat_ai as ai
 import news_summary as summary
 
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 ENV = {"ANTHROPIC_API_KEY": "test-key",
        "GHEYMAT_PAYLOAD_KEY": base64.b64encode(bytes(range(32))).decode()}
 

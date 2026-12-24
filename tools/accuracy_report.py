@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import inspect
 import json
 import os
@@ -9,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -361,7 +362,7 @@ def fetch_daily(env, workdir: str, seconds: int = CLONE_SECONDS):
 def _today(now: float, latest: str | None):
     try:
         import gheymat_ai
-        return gheymat_ai.default_today(datetime.fromtimestamp(now, timezone.utc))
+        return gheymat_ai.default_today(datetime.fromtimestamp(now, UTC))
     except Exception:
         return date.fromisoformat(latest) if latest else date.today()
 
@@ -422,7 +423,7 @@ def _decided(forecast_eval, default_rows: dict, other_rows: dict):
 def _watched_outcomes(forecast_eval, fc, points_by_code: dict, default_rows: dict, clock, started: float):
     watched: dict = {}
     for method in fc.WATCHED:
-        try:
+        with contextlib.suppress(Exception):
             rows: dict = {}
             for code, points in points_by_code.items():
                 if clock() - started >= TOTAL_SECONDS:
@@ -436,8 +437,6 @@ def _watched_outcomes(forecast_eval, fc, points_by_code: dict, default_rows: dic
                 continue
             watched[method] = {"verdict": decided[0], "reason": decided[1],
                                "stats": forecast_eval.switch_stats(paired, rows, since=None)}
-        except Exception:
-            continue
     return watched, False
 
 
@@ -475,11 +474,9 @@ def switch_outcome(daily: dict, codes: list, partial: bool, clock, started: floa
                   "challenger": challenger, "since": since,
                   "stats": forecast_eval.switch_stats(default_rows, challenger_rows, since=fc.CHALLENGER_SINCE),
                   "watched": {}, "watchedPartial": False}
-        try:
+        with contextlib.suppress(Exception):
             result["watched"], result["watchedPartial"] = _watched_outcomes(
                 forecast_eval, fc, points_by_code, default_rows, clock, started)
-        except Exception:
-            pass
         return result
     except Exception:
         return _undecided("NA", challenger, since)
@@ -538,7 +535,7 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
     codes = sorted(daily["codes"])
     latest = _latest_date(daily)
     today = _today(now, latest)
-    generated_at = iso(datetime.fromtimestamp(now, timezone.utc))
+    generated_at = iso(datetime.fromtimestamp(now, UTC))
     results: dict = {}
     partial = False
     for code in codes:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import os
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from statistics import fmean
 
@@ -268,7 +268,7 @@ def report(feed_dir, env, log) -> dict | None:
 
 
 def main(env=None, now=None, load_daily=None, log=print) -> int:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     try:
         if not cadence.in_day_window(now.timestamp()):
             step(os.environ if env is None else env, now, load_daily, log)

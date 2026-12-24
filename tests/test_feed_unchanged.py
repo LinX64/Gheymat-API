@@ -17,7 +17,7 @@ def short(run):
 
 def test_the_same_inputs_build_the_same_feed(tmp_path):
     env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(HERE), "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
-    done = subprocess.run([sys.executable, "-c", BUILD, str(tmp_path / "feed")], env=env, capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-c", BUILD, str(tmp_path / "feed")], env=env, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr[-3000:]
     built = json.loads(done.stdout)
     got, expected = [short(run) for run in built], json.loads(EXPECTED.read_text(encoding="utf-8"))
