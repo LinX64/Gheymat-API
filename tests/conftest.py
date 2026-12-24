@@ -1,4 +1,5 @@
 import socket
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,16 @@ def no_network(monkeypatch):
         raise OSError(f"tests may not reach the network: {host}")
 
     monkeypatch.setattr(socket, "getaddrinfo", local_only)
+
+
+@pytest.fixture(autouse=True)
+def fresh_feed_state(monkeypatch):
+    starts = {"feed_publish": {"SEALER": None, "PLAIN_ALSO": True, "_DIST_ROOT": None},
+              "feed_sources": {"_LIVE_RUN": {"outcome": None, "kind": None}}}
+    for module, values in starts.items():
+        for name, value in values.items():
+            if module in sys.modules:
+                monkeypatch.setattr(sys.modules[module], name, value)
 
 
 def pytest_runtest_logreport(report):

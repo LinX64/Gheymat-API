@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import accuracy_report as ar
 import forecast_report
 import gheymat_ai
-import gheymat_snapshot as snapshot
+import feed_history
+import feed_publish
 
 BAD = [-1, 0, math.nan, math.inf, -math.inf, True, "x", None]
 PARSERS = [gheymat_ai.points_from_series, forecast_report.points_from_daily]
@@ -38,9 +39,9 @@ def test_the_report_reads_an_invalid_close_as_missing(bad):
 
 @pytest.mark.parametrize("bad", BAD)
 def test_published_history_ends_where_the_forecast_basis_does(tmp_path, monkeypatch, bad):
-    monkeypatch.setattr(snapshot, "SEALER", None)
+    monkeypatch.setattr(feed_publish, "SEALER", None)
     series = {"2026-01-01": [1, 2], "2026-01-02": [3, 4.5], "2026-01-03": bad_pair(bad)}
-    snapshot.write_history_files(tmp_path, {"codes": {"usd": series}})
+    feed_history.write_history_files(tmp_path, {"codes": {"usd": series}})
     doc = json.loads((tmp_path / "v1" / "history" / "usd").read_text(encoding="utf-8"))
     basis = gheymat_ai.points_from_series(series)[-1]
     assert {"date": doc["points"][-1]["date"], "price": doc["points"][-1]["price"]} == basis
