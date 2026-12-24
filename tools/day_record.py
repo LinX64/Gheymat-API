@@ -38,8 +38,7 @@ WRONG_UNIT = math.log(2)
 MAX_REPEATS = 1 - fc.BAND
 HEADLINE_FIELDS = ("id", "first_seen", "category", "model_effect", "model_confidence")
 PUBLISHED_FIELDS = ("method", "basis", "target", "generatedAt", "low", "likely", "high")
-FIELDS = frozenset({"day", "made", "points", "closes", "hourly", "headlines", "history", "forecasts", "published",
-                    "outcome", "noHistory", "missedDays", "problems"})
+REQUIRED = frozenset({"day", "history", "forecasts"})
 INFO = b"day-record"
 ARTIFACT = "day-record"
 MEMBER = re.compile(r"(\d{4}-\d{2}-\d{2})\.bin")
@@ -224,8 +223,10 @@ def hourly_points(fetch, problems: list[str]) -> list[list]:
 
 def build(env, day: date, now: datetime, fetch, records: list[dict], problems: list[str]) -> dict:
     daily, docs = saved_inputs(day)
-    history = {code: used_history(code, daily, docs[code], day) for code in CODES}
     known = replay([r for r in records if r["day"] < day.isoformat()])
+    no_history = [code for code in CODES if code not in daily["codes"]]
+    history = {code: used_history(code, daily, docs[code], day) for code in CODES}
+    history |= {code: {**known.get(code, {}), **history[code]} for code in no_history}
     closes = {code: own_closes(docs[code], code, day).get(day) for code in CODES}
     target = next_opening(day)
     return {
@@ -236,10 +237,11 @@ def build(env, day: date, now: datetime, fetch, records: list[dict], problems: l
         "hourly": hourly_points(fetch, problems),
         "headlines": headlines(env, day, problems),
         "history": {code: changed(known.get(code, {}), history[code]) for code in CODES},
-        "forecasts": {"target": target.date().isoformat(), "late": now >= target, "codes": ranges(history)},
+        "forecasts": {"target": target.date().isoformat(), "late": now >= target, "method": fc.METHOD,
+                      "codes": ranges(history)},
         "published": published_forecasts(),
         "outcome": outcome(records, day, history),
-        "noHistory": [code for code in CODES if code not in daily["codes"]],
+        "noHistory": no_history,
         "missedDays": [],
         "problems": problems,
     }
@@ -251,7 +253,7 @@ def sealed(body: dict, keys) -> bytes:
 
 def opened(raw: bytes, keys) -> dict:
     body = json.loads(zlib.decompress(headline_log.unseal(keys, raw)))
-    if set(body) != FIELDS:
+    if not REQUIRED <= set(body):
         raise ValueError("record shape")
     return body
 
