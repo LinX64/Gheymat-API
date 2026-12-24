@@ -9,14 +9,17 @@ Written and pushed before the first scored day, 26 December 2026. Nothing ships 
 
 ## Prices
 
-- The hourly prices that the nightly sealed record keeps for every code. They come from one source with one clock.
-- World gold is measured by a gold-backed token that trades all day and all week, once an hour.
-- The price at a time is the newest one at or before it, at most 3 hours old. Without one, that code is left out for the day.
-- A move or a forecast above 25% is a wrong price or a wrong unit and is left out.
+- The hourly prices that the nightly sealed record keeps for every code. They come from one source with one clock. The sell price counts, or the buy price where there is no sell price. If two records differ for the same time, the earlier record counts.
+- World gold is measured by a gold-backed token that trades all day and all week, once an hour. Its hours end at half past, Tehran time, so its price at 08:00 is the one from 07:30.
+- The price at a time is the newest one at or before it, at most 3 hours old. A move above 25% between two prices is a wrong price or a wrong unit.
+- A missing price or a wrong one leaves out what needs it for that day. For a coin's own price that is one coin. For 18K gold, tether or world gold it is all five coins.
 
 ## Open days
 
-All times are Tehran time. A day counts when it is not a Friday and the price of at least one coin at 20:45 differs from its price at 08:00. The first possible day is 26 December 2026. A night without a record loses its days for good; nothing is filled in later.
+All times are Tehran time. A day is open when it is not a Friday and the price of at least one coin at 20:45 differs from its price at 08:00. It counts once the record reaches its end. The first possible day is 26 December 2026. A night without a record loses its prices for good; nothing is filled in later, and every run prints how many nights are missing.
+
+- Whether a day is open is known only in the evening, so a pass speaks about open days only. On the learning days the gain of the coins over all days was about a third smaller than over open days.
+- A look counts the open days that could be scored, so gold and coins can reach their looks on different dates.
 
 ## 18K gold
 
@@ -24,7 +27,7 @@ All times are Tehran time. A day counts when it is not a Friday and the price of
 - Compared with "no change", which is the last price of the day before. Target: the last price of day R.
 - Gain = 1 - (sum of the forecast's absolute errors) / (sum of the no-change absolute errors), errors as logs.
 - **It passes when the gain over the first 24 open days is above zero.**
-- If not, the live condition is not met and gold is not shown. The record runs on to 72 open days. The gain over all 72 then goes to the owner, who decides. There is no other look.
+- If not, the live condition is not met and gold is not shown. After 72 open days the gain over all 72 is reported as well, whatever the first look said. It changes neither a pass nor a fail. There is no other look.
 - What 24 days can tell, from made-up markets built on the learning days: if the gain seen on past data is real, about 7 of 10 tries pass. Without any effect about 4 of 10 pass. Over 72 days it is about 8 and 3 of 10. So this check can only find a clear fault in live use; the proof is the test on past data.
 
 ## Five gold coins
@@ -47,7 +50,9 @@ Chance to pass by each look, from made-up markets built on the learning days:
 | Three quarters | 20% | 52% | 91% |
 | All of it | 46% | 92% | 100% |
 
-Effects usually shrink on new days, so the first look is more likely to stay open than to pass.
+- Effects usually shrink on new days, so the first look is more likely to stay open than to pass.
+- The last row takes its effect from the same days the forecast was built on, so it is optimistic.
+- A 99% interval does not mean a 1% chance of a wrong pass. With three looks about 3 of 100 pass without any effect, and about 6 of 100 when the forecast gains nothing.
 
 ## Where the choices come from
 
@@ -56,6 +61,13 @@ Effects usually shrink on new days, so the first look is more likely to stay ope
 
 ## What a pass means
 
-A forecast made at 08:00 for the same evening is better than the last known price. It is not a forecast made the day before, and it says nothing about how large the gain is for a reader.
+- Coins: a forecast made at 08:00 for the same evening is better than the coin's price at 08:00.
+- 18K gold: a forecast made at 08:00 for the last price of the same day is better than the last price of the day before.
+- Neither is a forecast made the day before, and a pass says nothing about how large the gain is for a reader.
 
-The job prints how many days and looks there are, never a score between looks. Results are sealed for the owner.
+## Running it
+
+- The job prints how many days, looks and missing nights there are, never a score between looks. Results are sealed for the owner. The first result of a look is final, and its sealed file is added to this branch.
+- If a file cannot be read or world gold prices are missing, the job stops instead of scoring fewer days.
+- After the tag only the plumbing may be repaired, for example a download or a library that no longer installs. Each repair is its own commit and is named with the outcome.
+- The test ends on 31 March 2028. A look that is not reached by then counts as not passed.

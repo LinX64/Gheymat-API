@@ -1,6 +1,7 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -63,10 +64,71 @@ def test_only_days_with_a_coin_change_count_and_no_friday():
     assert [f"{day:%m-%d}" for day in study.open_days(prices)] == ["12-26", "01-02"]
 
 
+def test_a_wrong_unit_does_not_open_a_day():
+    assert study.open_days(step(still(), "half", "2026-12-26 12:00", 1000)) == []
+
+
+def test_a_day_counts_once_the_record_reaches_its_end():
+    prices = step(still(), "half", "2026-12-26 12:00", 101)
+    assert study.open_days(prices.loc[:"2026-12-26 23:00"]) == []
+    assert study.open_days(prices.loc[:"2026-12-27 00:00"]) == [SATURDAY]
+
+
+def night(day, price, code="half"):
+    return {"day": day, "hourlyAll": {code: [["2026-12-26T08:00:00Z", price, 90]]}}
+
+
+def test_the_earlier_record_counts_and_lost_nights_are_counted():
+    kept = study.nights([night("2026-12-26", 100), night("2026-12-29", 105), {"day": "2026-12-27"},
+                         {"day": "2026-12-28", "hourlyAll": {}}])
+    assert study.recorded(kept)["half"].tolist() == [100] and study.missing(kept) == 2
+
+
+@pytest.mark.parametrize("sell, price", [(None, 90), (0, 90), (101, 101)])
+def test_the_buy_price_stands_in_for_a_missing_sell_price(sell, price):
+    assert study.recorded([night("2026-12-26", sell)])["half"].tolist() == [price]
+
+
+def answers(monkeypatch, rows):
+    asked = []
+
+    class Session:
+        mount = staticmethod(lambda *_: None)
+
+        def get(self, url, params, timeout):
+            asked.append(params)
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"data": rows})
+
+    monkeypatch.setattr(study.requests, "Session", Session)
+    return asked
+
+
+def test_world_gold_stops_at_the_last_record_and_never_runs_on_nothing(monkeypatch):
+    start = int(SATURDAY.timestamp())
+    asked = answers(monkeypatch, [[str(start + 3600 * n), "1", str(100 + n)] for n in range(6)])
+    found = study.world_gold(SATURDAY, SATURDAY + pd.Timedelta("3h"))
+    assert found.tolist() == [100, 101, 102] and found.index[0] == SATURDAY + pd.Timedelta("1h")
+    assert asked[0]["startAt"] == start - 3 * 3600
+    answers(monkeypatch, [])
+    with pytest.raises(ValueError):
+        study.world_gold(SATURDAY, SATURDAY + pd.Timedelta("3h"))
+
+
+def test_only_the_newest_files_are_asked_for():
+    asked = []
+    http = SimpleNamespace(get=lambda url, params, **_: asked.append(params) or SimpleNamespace(
+        raise_for_status=lambda: None))
+    hub = study.NewestFiles({"GITHUB_REPOSITORY": "a/b", "GH_TOKEN": "x"}, http)
+    hub.get("/actions/artifacts", name="day-record", per_page=100)
+    hub.get("https://example.org/file")
+    assert asked == [{"name": "day-record", "per_page": 5}, {}]
+
+
 @pytest.mark.parametrize("change", [
     lambda prices: prices.drop(prices.loc["2026-12-26 05:00":"2026-12-26 08:00"].index),
     lambda prices: prices.assign(usdt=np.nan),
     lambda prices: step(prices, "emami", "2026-12-26 12:00", 260),
+    lambda prices: step(prices, "usdt", "2026-12-26 07:00", 1000),
     lambda prices: prices.assign(emami=100.0),
 ])
 def test_a_coin_without_fresh_or_sound_prices_is_left_out(change):
@@ -104,18 +166,29 @@ def test_the_interval_is_the_usual_one_when_every_day_weighs_the_same():
     assert (found["low"], found["high"]) == pytest.approx((usual.low, usual.high))
 
 
-def test_the_job_prints_counts_and_seals_the_rest(monkeypatch, tmp_path, capsys):
+def run(monkeypatch, tmp_path, problems):
     prices = still()
     stamps = prices.index.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
     hours = {code: [[stamp, None, 100] for stamp in stamps] for code in (*study.COINS, study.GOLD, study.TETHER)}
+    records = [{"day": "2026-12-23"}, *({"day": day, "hourlyAll": hours} for day in ("2026-12-24", "2026-12-26"))]
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(study.os, "environ", {"GHEYMAT_STATE_KEY": "x", "GHEYMAT_OWNER_PUBKEY": "y"})
-    monkeypatch.setattr(study.day_record, "GitHub", lambda env: None)
-    monkeypatch.setattr(study.day_record, "stored_days", lambda *_: ({}, [{}, {"hourlyAll": hours}], []))
+    monkeypatch.setattr(study, "NewestFiles", lambda env: None)
+    monkeypatch.setattr(study.day_record, "stored_days", lambda *_: ({}, records, problems))
     monkeypatch.setattr(study, "world_gold", lambda first, last: prices[study.WORLD])
     monkeypatch.setattr(study, "encrypt_report", lambda _, payload: payload)
     study.main()
+
+
+def test_the_job_prints_counts_and_seals_the_rest(monkeypatch, tmp_path, capsys):
+    run(monkeypatch, tmp_path, [])
     assert json.loads(Path("live-morning.bin").read_text()) == dict.fromkeys(("coins", "gold"),
                                                                             {"openDays": 0, "looks": []})
     assert capsys.readouterr().out == (
-        "live morning: coins 0 open days, 0 looks, gold 0 open days, 0 looks, 2 records, 0 problems\n")
+        "live morning: coins 0 open days, 0 looks, gold 0 open days, 0 looks, 2 nights, 1 missing\n")
+
+
+def test_an_unreadable_file_stops_the_job(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit):
+        run(monkeypatch, tmp_path, ["download 1 ReadTimeout"])
+    assert not (tmp_path / "live-morning.bin").exists()
