@@ -7,6 +7,7 @@ from pathlib import Path
 import endpoints
 from archive_store import read_object, write_atomic
 from times import TEHRAN, iso, parsed
+from values import is_positive
 
 STATE_FILE = "live-notify.json"
 DEFAULT_URL = endpoints.LIVE_NOTIFY
@@ -17,7 +18,7 @@ ALERTS_URL = DEFAULT_URL.replace("/v1/live/notify", "/v1/live/alerts/notify")
 def _sell(rate) -> float | None:
     for key in ("sell", "price", "buy"):
         v = rate.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        if is_positive(v):
             return float(v)
     return None
 

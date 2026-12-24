@@ -16,8 +16,8 @@ import news_archive
 import news_icons
 import news_summary
 import signal_shadow
-from live_close import _price
 from times import TEHRAN, iso
+from values import is_price
 
 BUDGET_SECONDS = 120.0
 CRYPTO_BUDGET_SECONDS = 60.0
@@ -63,7 +63,7 @@ def points_from_series(series: dict) -> list[dict]:
     for day in sorted(series):
         buy, sell = series[day]
         price = sell if sell is not None else buy
-        if _price(price):
+        if is_price(price):
             points.append({"date": day, "price": float(price)})
     return points
 

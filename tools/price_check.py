@@ -15,7 +15,7 @@ import cadence
 import endpoints
 import headline_log
 from times import parsed
-from usd_ticker import positive
+from values import positive
 
 FLAG = "GHEYMAT_PRICE_CHECK"
 FILE_NAME = "price-check.bin"

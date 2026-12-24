@@ -15,6 +15,7 @@ import deploy_times
 import fcm_hint
 import live_notify
 from times import STAMP
+from values import is_number
 
 HINT_MIN_SECONDS = 20
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -241,7 +242,7 @@ def build_sync(environ, log, include_v2):
 
 
 def is_recent(saved_at, now) -> bool:
-    if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)):
+    if not is_number(saved_at):
         return False
     return 0 <= now - saved_at <= STATE_MAX_AGE
 
@@ -517,7 +518,7 @@ class Loop:
     def quiet_until(self):
         try:
             value = json.loads(self.env.read_text(self.environ["GHEYMAT_LIVE_STATE"])).get("quiet_until")
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            if not is_number(value):
                 return 0
             return max(0, int(value // 1))
         except Exception:

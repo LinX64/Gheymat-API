@@ -2,6 +2,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from times import TEHRAN, parsed
+from values import is_number
 
 ASSETS = Path(__file__).resolve().parent / "story"
 CODES = ("usd", "eur", "gbp", "try")
@@ -15,7 +16,7 @@ def values(rates):
     for code in CODES:
         rate = by_code.get(code) or {}
         price = rate.get("sell") or rate.get("price")
-        if isinstance(price, bool) or not isinstance(price, (int, float)) or price <= 0:
+        if not is_number(price) or price <= 0:
             return None
         found.append(round(price))
     return found

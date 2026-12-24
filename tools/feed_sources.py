@@ -17,7 +17,7 @@ import live_guard
 import usd_ticker
 from archive_store import write_atomic
 from times import STAMP, iso, parsed
-from usd_ticker import positive, rate_row
+from values import is_number, is_positive, positive, rate_row
 
 BASE = endpoints.RATES_PRIMARY
 UA = ("Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -370,12 +370,11 @@ def combine_sources(results: list[dict], instruments: list[dict],
 
 def _sell_of(r: dict):
     v = r.get("sell")
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+    return v if is_positive(v) else None
 
 
 def _shared_usable(r: dict | None) -> bool:
-    return r is not None and _sell_of(r) is not None and isinstance(r.get("buy"), (int, float)) \
-        and not isinstance(r.get("buy"), bool)
+    return r is not None and _sell_of(r) is not None and is_number(r.get("buy"))
 
 
 POUND_FILE = "pound_rate.json"

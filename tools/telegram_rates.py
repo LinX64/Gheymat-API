@@ -5,6 +5,7 @@ from pathlib import Path
 import telegram_channel
 from archive_store import read_object, write_atomic
 from times import TEHRAN, parsed
+from values import is_number, is_positive
 
 STATE_FILE = "telegram-rates.json"
 MIN_GAP_SECONDS = 2 * 60 * 60
@@ -24,7 +25,7 @@ def _write_atomic(path: Path, text: str) -> None:
 def _value(rate):
     for key in ("sell", "price"):
         v = rate.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        if is_positive(v):
             return int(round(v))
     return None
 
@@ -101,7 +102,7 @@ def run(env, state_dir, rates, now, log=print, send=None, observed_at=None) -> b
         if not _changed(last.get("values"), values):
             return False
         at = last.get("at")
-        if isinstance(at, (int, float)) and not isinstance(at, bool) and now.timestamp() - at < MIN_GAP_SECONDS:
+        if is_number(at) and now.timestamp() - at < MIN_GAP_SECONDS:
             return False
         stamp = int(now.timestamp())
         if path is not None:
