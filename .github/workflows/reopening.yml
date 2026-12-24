@@ -45,9 +45,12 @@ jobs:
         if: env.STEP == 'run'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=reopening-run-owner" --jq .total_count)" = 0
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=reopening-run-owner" --jq .total_count)" = 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=reopening-run-study" --jq .total_count)" = 0
 
       - name: Study
+        id: study
         if: env.STEP != 'off' && github.run_attempt == 1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -57,7 +60,7 @@ jobs:
         run: python research/reopening.py "$STEP"
 
       - name: Keep the owner's sealed result
-        if: env.STEP == 'rehearse' || env.STEP == 'run'
+        if: ${{ !cancelled() && steps.study.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reopening-${{ env.STEP }}-owner
@@ -67,7 +70,7 @@ jobs:
           if-no-files-found: error
 
       - name: Keep the study's sealed result
-        if: env.STEP == 'rehearse' || env.STEP == 'run'
+        if: ${{ !cancelled() && steps.study.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reopening-${{ env.STEP }}-study

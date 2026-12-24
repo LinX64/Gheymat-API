@@ -116,12 +116,24 @@ def reopenings(closes: pd.DataFrame, tether: pd.Series, opened: pd.Series, codes
     return found[(found.move.abs() <= MAX_MOVE) & (found.signal.abs() <= MAX_MOVE)]
 
 
+def date_distances(closes: pd.DataFrame, daily: pd.DataFrame) -> pd.DataFrame:
+    ours, saved = closes[COINS].loc[FIRST:LAST], daily[COINS]
+    distance = pd.DataFrame({shift: np.log(ours / saved.shift(-shift).reindex(ours.index)).abs().stack()
+                             for shift in (-1, 0, 1)}).dropna()
+    return distance[distance.max(axis=1) <= MAX_MOVE]
+
+
+def by_year(distance: pd.DataFrame):
+    return distance.groupby(distance.index.get_level_values(0).year)
+
+
 def counts(inputs: dict) -> dict:
     closes, tether = inputs["closes"], inputs["daily"]["usdt"]
     rows = reopenings(closes, tether, changed(closes[COINS]))
     days = rows.groupby("day").signal.agg(lambda signals: (signals != 0).any())
     return {"reopenings": len(days), "moving": float(days.mean()),
-            "years": {int(year): len(part) for year, part in days.groupby(days.index.year)}}
+            "years": {int(year): len(part) for year, part in days.groupby(days.index.year)},
+            "comparable": {int(year): len(part) for year, part in by_year(date_distances(closes, inputs["daily"]))}}
 
 
 def at_local(index: pd.DatetimeIndex, hour: int) -> pd.DatetimeIndex:
@@ -156,11 +168,7 @@ def overlap_check(tether: pd.Series, points: pd.Series, hour: int) -> dict:
 
 
 def dates_check(closes: pd.DataFrame, daily: pd.DataFrame) -> dict:
-    ours, saved = closes[COINS].loc[FIRST:LAST], daily[COINS]
-    distance = pd.DataFrame({shift: np.log(ours / saved.shift(-shift).reindex(ours.index)).abs().stack()
-                             for shift in (-1, 0, 1)}).dropna()
-    distance = distance[distance.max(axis=1) <= MAX_MOVE]
-    years = distance.groupby(distance.index.get_level_values(0).year).mean()
+    years = by_year(date_distances(closes, daily)).mean()
     nearer = years[0] < years[[-1, 1]].min(axis=1)
     return {"holds": sorted(years.index) == list(range(FIRST.year, LAST.year + 1)) and bool(nearer.all()),
             "years": years.to_dict("index")}
@@ -244,8 +252,8 @@ def decide(inputs: dict, world: pd.Series, expected: int) -> dict:
 
 def main(step: str) -> None:
     inputs = read()
+    print(f"reopening: {json.dumps(counts(inputs))}")
     if step == "count":
-        print(f"reopening: {json.dumps(counts(inputs))}")
         return
     world, expected = world_bitcoin(), EXPECTED
     if step != "run":

@@ -160,6 +160,13 @@ def test_closes_a_day_off_or_equal_fail_the_date_check():
     assert not study.dates_check(still, flat)["holds"]
 
 
+def test_saved_coins_in_another_unit_show_as_a_year_without_dates():
+    inputs, _ = made()
+    assert set(study.counts(inputs)["comparable"]) == set(range(2020, 2026))
+    inputs["daily"].loc["2022", study.COINS] /= 10
+    assert 2022 not in study.counts(inputs)["comparable"]
+
+
 @pytest.mark.parametrize("broken", ["count", "clock", "points"])
 def test_nothing_is_scored_when_a_check_fails(monkeypatch, broken):
     inputs, world = made(clock=10 if broken == "clock" else 24)
