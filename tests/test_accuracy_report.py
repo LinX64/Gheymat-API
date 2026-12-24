@@ -975,9 +975,12 @@ def test_crypto_corrupt_document_is_unreadable_not_missing(monkeypatch, tmp_path
 
 def test_crypto_unopenable_documents_are_unreadable_not_missing(monkeypatch, tmp_path):
     import gheymat_seal
+    import verify_sealed
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
     monkeypatch.setenv("GHEYMAT_SIGNING_KEY", KEY)
     sealer = gheymat_seal.Sealer.from_env()
+    monkeypatch.setattr(verify_sealed, "PUBLIC_KEY_B64", gheymat_seal.b64(sealer.public_key.public_bytes_raw()))
+    monkeypatch.delenv("GHEYMAT_SIGNING_KEY")
     other = gheymat_seal.Sealer(bytes(range(32)), gheymat_seal.Ed25519PrivateKey.generate())
 
     def put(relative, text):

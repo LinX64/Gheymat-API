@@ -166,7 +166,7 @@ def test_the_default_is_a_dry_run_that_never_installs_or_deploys(site):
 def test_deploy_builds_once_and_checks_again_before_the_upload(site):
     env = FakeEnv()
     assert run(env, site, "--deploy") == 0
-    assert env.calls == ["gh", "git", "build", "verify", "assemble", "verify_site", "remove", "npm", "gh", "deploy"]
+    assert env.calls == ["gh", "git", "build", "verify", "assemble", "verify_site", "npm", "gh", "deploy"]
     assert env.timeouts["deploy"] == publish_loop.DEPLOY_CAP
 
 

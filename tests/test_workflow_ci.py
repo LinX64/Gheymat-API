@@ -52,24 +52,13 @@ def test_publish_workflow_limits():
     assert "hashFiles('tools/wrangler/package-lock.json')" in publish
 
 
-def test_the_deploy_tool_cache_needs_an_exact_match_and_a_finished_install():
+def test_only_the_package_downloads_are_cached_for_the_deploy_tool():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    steps = [part for part in publish.split("\n      - ") if "path: tools/wrangler/node_modules\n" in part]
+    assert "path: tools/wrangler/node_modules" not in publish
+    steps = [part for part in publish.split("\n      - ") if "path: ~/.npm\n" in part]
     assert len(steps) == 2
-    assert all("restore-keys" not in step for step in steps)
-    assert len({re.search(r"key: (.*)", step).group(1) for step in steps}) == 1
-    assert "hashFiles('tools/wrangler/node_modules/.installed') != ''" in steps[1]
-
-
-def test_a_broken_deploy_tool_is_dropped_before_the_new_one_is_saved():
-    publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    steps = {part.split("\n", 1)[0]: part for part in publish.split("\n      - ")}
-    names = list(steps)
-    assert names.index("name: Drop broken deploy tool") < names.index("name: Save deploy tool")
-    drop, save = steps["name: Drop broken deploy tool"], steps["name: Save deploy tool"]
-    assert "hashFiles('tools/wrangler/.replace') != ''" in drop
-    assert "!(steps.tool.outputs.cache-hit == 'true' && hashFiles('tools/wrangler/.replace') == '')" in save
-    assert re.search(r"TOOL_KEY: (.*)", drop).group(1) == re.search(r" key: (.*)", save).group(1)
+    assert len({re.search(r" key: (.*)", step).group(1) for step in steps}) == 1
+    assert "hashFiles('tools/wrangler/node_modules/.package-lock.json') != ''" in steps[1]
 
 
 def test_the_loop_ends_before_its_step_is_killed():
@@ -84,3 +73,13 @@ def test_the_publish_install_includes_the_page_parser():
     lock = (ROOT / "requirements.txt").read_text()
     for name in ("beautifulsoup4", "soupsieve", "typing-extensions"):
         assert re.search(rf"^{name}==\d", lock, re.M), name
+
+
+def test_the_worker_deploy_job_runs_no_install_scripts_or_checks():
+    text = (ROOT / ".github/workflows/deploy-api-pro-worker.yml").read_text()
+    test, deploy = text.split("\n  test:\n")[1].split("\n  deploy:\n")
+    assert "secrets." not in test and "environment:" not in test
+    assert "run: npm test\n" in test and "run: npm run typecheck\n" in test
+    assert "needs: test\n" in deploy and "environment: api-pro-worker\n" in deploy
+    assert "run: npm ci --ignore-scripts\n" in deploy and "run: npm ci\n" not in deploy
+    assert "npm test" not in deploy and "typecheck" not in deploy
