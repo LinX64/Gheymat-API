@@ -341,6 +341,7 @@ def test_hourly_points_after_the_day_are_left_out():
 
     seal_day(NIGHT, fetch=both)
     assert [p[1] for p in body(WEDNESDAY)["hourly"]] == [1, 2]
+    assert body(WEDNESDAY)["hourlyAfter"] == [[stamp(THURSDAY, 0), 3, None]]
 
 
 def test_a_forecast_generated_after_the_day_is_a_problem():
@@ -363,13 +364,31 @@ def test_a_code_that_stops_early_is_a_problem():
     assert body(WEDNESDAY)["problems"] == ["points stop early emami"]
 
 
-@pytest.mark.parametrize("path, what", [
-    ("v1/intraday/usd", "intraday missing usd"), ("v1/ai/forecast/gram", "forecast missing gram")])
 @pytest.mark.parametrize("damage", [Path.unlink, lambda p: p.write_text("{", encoding="utf-8")])
-def test_a_missing_or_unreadable_document_is_a_problem(path, what, damage):
-    damage(dr.DIST / path)
+def test_a_missing_or_unreadable_document_is_a_problem(damage):
+    damage(dr.DIST / "v1/intraday/usd")
     seal_day(NIGHT)
-    assert body(WEDNESDAY)["problems"] == [what]
+    assert body(WEDNESDAY)["problems"] == ["intraday missing usd"]
+
+
+def test_a_forecast_that_stops_being_published_is_a_problem():
+    seal_day(NIGHT)
+    night = next_night()
+    (dr.DIST / "v1/ai/forecast/gram").unlink()
+    seal_day(night, Hub(kept()))
+    assert body(THURSDAY)["problems"] == ["forecast missing gram"] and body(THURSDAY)["notes"] == []
+
+
+def test_a_normal_night_has_no_problems():
+    for code in dr.METALS:
+        points = dr.saved(f"v1/intraday/{code}")["points"]
+        evening = [p for p in points if dr.local(p["ts"]).hour != 23]
+        write(f"v1/intraday/{code}", {"points": [*evening, point(WEDNESDAY, 20, 5, 31)]})
+    for code in ("usdt", "gram"):
+        (dr.DIST / f"v1/ai/forecast/{code}").unlink()
+    seal_day(NIGHT)
+    assert body(WEDNESDAY)["problems"] == []
+    assert body(WEDNESDAY)["notes"] == ["forecast missing usdt", "forecast missing gram"]
 
 
 @pytest.mark.parametrize("found", [[], [{"ab": "usd", "ps": [{"ts": "2026-12-23T01:00:00Z"}]}]])
