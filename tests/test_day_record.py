@@ -174,6 +174,30 @@ def test_the_next_day_keeps_the_earlier_bytes_and_adds_the_outcome_and_only_new_
     assert found["forecasts"]["target"] == "2026-12-26"
 
 
+def test_history_without_an_archive_outlives_the_intraday_window():
+    seal_day(NIGHT)
+    night = next_night()
+    for code in ("usdt", "gram"):
+        points = dr.saved(f"v1/intraday/{code}")["points"]
+        write(f"v1/intraday/{code}", {"points": [p for p in points if dr.local(p["ts"]).date() != MONDAY]})
+    seal_day(night, Hub(kept()))
+    replayed = dr.replay([body(WEDNESDAY), body(THURSDAY)])
+    for code in ("usdt", "gram"):
+        assert MONDAY.isoformat() in replayed[code]
+        assert None not in body(THURSDAY)["history"][code].values()
+
+
+def test_the_forecasts_name_their_method():
+    seal_day(NIGHT)
+    assert body(WEDNESDAY)["forecasts"]["method"] == dr.fc.METHOD
+
+
+def test_a_record_with_a_later_field_still_opens():
+    seal_day(NIGHT)
+    later = {**body(WEDNESDAY), "extra": 1}
+    assert dr.opened(dr.sealed(later, KEYS), KEYS) == later
+
+
 def test_the_forecast_inputs_are_rebuilt_from_the_records_alone():
     seal_day(NIGHT)
     seal_day(next_night(), Hub(kept()))
