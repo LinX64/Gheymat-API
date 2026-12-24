@@ -250,8 +250,8 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
     moves = move_sentences(daily, load_doc)
     previous_brief = load_doc("v1/ai/brief")
     extra = safe_summary(archive_root, previous_brief, now, log, env)
-    brief = brief_document(published, crypto, changes, moves, news_ids, extra, now)
-    write_doc("v1/ai/brief", kept_brief(previous_brief, brief))
+    write_doc("v1/ai/brief", kept_brief(
+        previous_brief, brief_document(published, crypto, changes, moves, news_ids, extra, now)))
     return {"published": published, "rebuilt": len(published) - resealed, "resealed": resealed, "withheld": withheld}
 
 
