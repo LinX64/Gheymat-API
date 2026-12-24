@@ -60,6 +60,7 @@ class FakeEnv(publish_loop.Env):
     def __init__(self, runs="[]"):
         self.calls = []
         self.envs = {}
+        self.timeouts = {}
         self.lines = []
         self.codes = {}
         self.runs = runs
@@ -98,6 +99,7 @@ class FakeEnv(publish_loop.Env):
         kind = self.kind(argv)
         self.calls.append(kind)
         self.envs[kind] = env
+        self.timeouts[kind] = timeout
         code = self.codes.get(kind, 0)
         if kind == "gh":
             runs = self.runs.pop(0) if isinstance(self.runs, list) else self.runs
@@ -163,6 +165,7 @@ def test_deploy_builds_once_and_checks_again_before_the_upload(site):
     env = FakeEnv()
     assert run(env, site, "--deploy") == 0
     assert env.calls == ["gh", "git", "build", "verify", "assemble", "verify_site", "remove", "npm", "gh", "deploy"]
+    assert env.timeouts["deploy"] == publish_loop.DEPLOY_CAP
 
 
 def test_a_failed_upload_is_an_error(site):
@@ -191,9 +194,12 @@ def test_the_build_never_writes_plain_files_or_sends_messages(site):
 
 @pytest.mark.parametrize("rows,code", [
     ([("completed", 60)], 0),
-    ([("in_progress", 599)], bp.REFUSED),
+    ([("in_progress", 720)], bp.REFUSED),
+    ([("queued", 599)], bp.REFUSED),
     ([("completed", 10), ("pending", 5)], bp.REFUSED),
     ([("queued", 600)], 0),
+    ([("pending", 720), ("in_progress", 720)], bp.REFUSED),
+    ([("something_new", 720)], bp.REFUSED),
 ])
 def test_an_active_run_stops_the_backup(site, rows, code):
     env = FakeEnv(runs(*rows))
@@ -286,6 +292,16 @@ def test_an_unreachable_live_feed_is_refused(site, logical, failure):
     env = FakeEnv()
     assert run(env, site) == bp.REFUSED
     assert "build" not in env.calls
+
+
+@pytest.mark.parametrize("logical", [bp.LATEST, bp.DAILY])
+@pytest.mark.parametrize("content", [b"<html>busy</html>", b"\xff\xfe", b"{}", b""])
+def test_a_live_document_that_cannot_be_opened_is_refused(site, logical, content, capsys):
+    site.docs[SEALER.opaque_path(logical)] = content
+    env = FakeEnv()
+    assert run(env, site, "--deploy") == bp.REFUSED
+    assert "build" not in env.calls
+    assert "a live document cannot be opened" in capsys.readouterr().err
 
 
 def test_a_live_feed_without_prices_is_refused(site):

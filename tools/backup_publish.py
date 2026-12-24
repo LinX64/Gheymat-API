@@ -18,7 +18,8 @@ REPO = "LinX64/Gheymat-API"
 WORKFLOW = "gheymat-latest.yml"
 LATEST = "v1/latest"
 DAILY = "v1/daily.json"
-ACTIVE_WITHIN = 600
+WAITING = ("queued", "pending", "waiting", "requested")
+WAITING_WITHIN = 600
 KEYS = ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY")
 UNUSED = (*publish_loop.SNAPSHOT_KEYS, *publish_loop.MESSAGE_SECRETS, *publish_loop.STORE_SECRETS,
           "FCM_SERVICE_ACCOUNT", "ANTHROPIC_API_KEY", "GHEYMAT_SOURCES", "GHEYMAT_STATE_DIR")
@@ -40,6 +41,12 @@ def created_at(run: dict) -> float:
     return datetime.datetime.fromisoformat(run["createdAt"].replace("Z", "+00:00")).timestamp()
 
 
+def blocks(run: dict, now: float) -> bool:
+    if run["status"] in WAITING:
+        return now - created_at(run) < WAITING_WITHIN
+    return run["status"] != "completed"
+
+
 def check_runs(loop, allow_unknown: bool) -> None:
     code, output = loop.env.run(
         ["gh", "run", "list", "-R", REPO, "--workflow", WORKFLOW, "--limit", "20", "--json", "status,createdAt"],
@@ -50,7 +57,7 @@ def check_runs(loop, allow_unknown: bool) -> None:
         if code != 0:
             raise ValueError
         now = loop.env.now()
-        active = [r for r in json.loads(output) if r["status"] != "completed" and now - created_at(r) < ACTIVE_WITHIN]
+        active = [run for run in json.loads(output) if blocks(run, now)]
     except (ValueError, KeyError, TypeError, AttributeError):
         if allow_unknown:
             loop.say("::warning::run list unavailable, continuing as asked")
@@ -89,7 +96,10 @@ def fetch_live(get, sealer: Sealer, logical: str):
     path = Path("live") / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(reply.content)
-    return read_sealed(Path("live"), logical, sealer)
+    found = read_sealed(Path("live"), logical, sealer)
+    if found is None:
+        raise Refused("a live document cannot be opened")
+    return found
 
 
 def live_issued(get, sealer: Sealer) -> int:
