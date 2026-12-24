@@ -240,9 +240,9 @@ def test_a_broken_coin_record_is_not_counted(coins):
 
 def test_sealing_a_week_answers_true_once_then_false():
     state = blank()
-    assert ft.seal_week(state, doc(), "2026-01-09T23:00:00Z") is True
+    assert ft.seal_week(state, doc(), "2026-01-03T10:00:00Z") is True
     assert state["changed"] is True
-    assert ft.seal_week(state, doc(), "2026-01-09T23:00:00Z") is False
+    assert ft.seal_week(state, doc(), "2026-01-03T10:00:00Z") is False
 
 
 @pytest.mark.parametrize(("state", "item", "when"), [
