@@ -1,1 +1,340 @@
-[]
+[
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: on | plain files: on",
+   "source 1: 41 rates, observed 2026-12-07T08:58:00Z",
+   "source 2: 37 rates, observed 2026-12-07T09:00:00Z",
+   "live: ok fp=50bb3f5e1840",
+   "Changed rows: n/a (first run)",
+   "rates check: crossed=0 apart=n/a",
+   "latest: 109 rates (41 + 2 + 23 computed), observed 2026-12-07T08:58:00Z, fp 427197c48aed",
+   "intraday: 86 files updated",
+   "history: 49 crypto files; fetched 3 archive days, 33 history files, 43 long-history files, coverage 2022-04-11 .. 2026-12-06 (1458 days)",
+   "ai: clearing holidays list ends within 60 days",
+   "news: sources 1 usable (0 rejected)",
+   "news: source health: 0 of 1 sources failed every fetch today",
+   "Headline log: 3 rows since 2026-12-07",
+   "news: fetched 1/1 ok, items 3, summarised 3, published 3",
+   "news: dropped 0",
+   "ai: news 3 items (3 new, 0 dropped, 900 in / 180 out tokens)",
+   "ai: 2 forecasts (2 rebuilt, 0 re-sealed), 80 withheld",
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 sanity=2",
+   "markets: domestic unavailable (ConnectionError)",
+   "markets: imported unavailable (ConnectionError)"
+  ],
+  "err": [
+   "price guard: state empty (FileNotFoundError)",
+   "inputs: 0 of 28 shared currencies equal",
+   "live: 0 codes 3% apart",
+   "usd-ticker: 3/3 sources, 50 codes"
+  ],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 53901acd9a0dd0c7c660f65dfaa39ed39cd3fa584eba1add00f368de5bd3bdcf",
+   "out": "3 54f488e055dfe7ddf1ed1b44110fbd120fe82468d9ac92b895c26acda09dd730",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 b26a537002ef351798b838aefcbb50f76ae334d2645dbdd62a190ea30c9ebdb3",
+   "out/v1/history": "82 61e269b0a9d2f49838d4de260fef7a2da6ddaa67a13c60001cb5f604d84159c5",
+   "out/v1/intraday": "86 b47c299d1dcdb453b3dd8da9a194c9b689204516d057373de657d807d66070ae",
+   "out/v1/longhistory": "86 206dead484f77d9f814093f111a32774b49e7f7ae35590d8a48c5668fdc4d9ab",
+   "state/archive": "2 439d6e594d376b3d303017f94e7ca60094a32e1f45c7e9ba4116373c3c831e68",
+   "state": "10 9d38d892a355c93ead2122e546739920689f730e8e18ba09da49981b9dc604d7"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: on | plain files: on",
+   "source 1: 37 rates, observed 2026-12-07T09:05:00Z",
+   "source 2: 41 rates, observed 2026-12-07T09:03:00Z",
+   "live: ok fp=da2537a4bd0d",
+   "Changed rows: currency 52, gold 3, coin 5, crypto 1 (of 110)",
+   "rates check: crossed=0 apart=0",
+   "latest: 110 rates (37 + 6 + 24 computed), observed 2026-12-07T09:05:00Z, fp c652e118cd65",
+   "intraday: 86 files updated",
+   "ai: clearing holidays list ends within 60 days",
+   "ai: news 3 items re-sealed",
+   "ai: 2 forecasts (0 rebuilt, 2 re-sealed), 80 withheld",
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 sanity=2"
+  ],
+  "err": [
+   "inputs: 0 of 28 shared currencies equal",
+   "usd-ticker: 3/3 sources, 50 codes"
+  ],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 9b2d26c57df77499bbc839aac017bd42fb849e5bd73c37b5b378234d162a6f7c",
+   "out": "3 1e3aa271d5b0de00ca18a2971c5bf3802090b5d3ab8723e6f924bf74ad797b39",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 671633139eea538d2f40f3e0fbbb2156e632bb0863e49d131abe56dcc936c098",
+   "out/v1/history": "82 61e269b0a9d2f49838d4de260fef7a2da6ddaa67a13c60001cb5f604d84159c5",
+   "out/v1/intraday": "86 67ca53055a5950672b61c94e75a266733c1b32c6e79f66541e791aea0c426120",
+   "out/v1/longhistory": "86 206dead484f77d9f814093f111a32774b49e7f7ae35590d8a48c5668fdc4d9ab",
+   "state/archive": "2 9875c032fa67caf0c2fcc52d1f199fb909dc87be07ac03e318ad69b7a108de35",
+   "state": "10 df3cfe3cf5ce2b6663eaad735a85e4623bd60be4f89318656ea1c6326b922eb6"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: on | plain files: on",
+   "source 1: 37 rates, observed 2026-12-07T09:12:00Z",
+   "source 2: 41 rates, observed 2026-12-07T09:10:00Z",
+   "live: blocked diverge",
+   "Changed rows: currency 51, gold 2, coin 5, crypto 1 (of 109)",
+   "rates check: crossed=0 apart=0",
+   "latest: 109 rates (41 + 24 computed), observed 2026-12-07T09:10:00Z, fp fb35e757b672",
+   "intraday: 85 files updated",
+   "history: 5 crypto files; fetched 2 archive days, 33 history files, 43 long-history files, coverage 2022-04-09 .. 2026-12-06 (1460 days)",
+   "ai: clearing holidays list ends within 60 days",
+   "ai: news 3 items re-sealed",
+   "ai: 2 forecasts (0 rebuilt, 2 re-sealed), 80 withheld",
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 sanity=2"
+  ],
+  "err": [
+   "inputs: 0 of 28 shared currencies equal",
+   "usd-ticker: 3/3 sources, 50 codes"
+  ],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 0e804bcd4656018f55ca343879cd2097df887b9a1d7631fa8fd45bfd08564042",
+   "out": "3 9968a4c759c1a71d950e041760f1aff5ed80205982394a310664978722bbbe69",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 b753205b0796a9225506155c385724320114cb723f1c0c568df4d01bba552421",
+   "out/v1/history": "82 e83b22cce1161c4603bfa765ac2d0b9d899b36f6e36b081bfc85776cafd8f804",
+   "out/v1/intraday": "86 fc11596f33634969bef0d1f5d43afe67a67aa8b7c9e1518ae928fff27184d6c4",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 9141ef6408dad612cbda119f1120938b64c9928717d54a6e80b7a61e4dfab93b",
+   "state": "10 d5ad6883c6cd6674fdb812c1e2912dac717f87ddf5565a0ae138b830d14327ac"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: on | plain files: on",
+   "source 1: 41 rates, observed 2026-12-07T09:18:00Z",
+   "Changed rows: currency 0, gold 0, coin 0, crypto 0 (of 109)",
+   "rates check: crossed=0 apart=0",
+   "latest: 109 rates (41 + 24 computed), observed 2026-12-07T09:18:00Z, fp fb35e757b672",
+   "intraday: 85 files updated"
+  ],
+  "err": [
+   "usd-ticker: 3/3 sources, 50 codes"
+  ],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 d8729257c744e046a88ab534fefad4dffeb43d9dde447de5b6ebae0e6da63819",
+   "out": "3 5488d23c95741eb07bfaa88bb0fb6eb63fa4779de47f6e5f2ba9d2cf227494ef",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 561d3104755116a6b4300496dd81144095697f83134c200f3647c4773dc61e24",
+   "out/v1/history": "82 e83b22cce1161c4603bfa765ac2d0b9d899b36f6e36b081bfc85776cafd8f804",
+   "out/v1/intraday": "86 b7d31cb1ed20444b439465287c58bf0306508f15283b11ed1730a2be973bbc2e",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 9141ef6408dad612cbda119f1120938b64c9928717d54a6e80b7a61e4dfab93b",
+   "state": "10 d5ad6883c6cd6674fdb812c1e2912dac717f87ddf5565a0ae138b830d14327ac"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "news: sources 1 usable (0 rejected)",
+   "news: unchanged"
+  ],
+  "err": [],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 938fa71545d32df916751f4b4ce1a9e5e120fa678811c8999b198f9f61cc4c13",
+   "out": "3 5488d23c95741eb07bfaa88bb0fb6eb63fa4779de47f6e5f2ba9d2cf227494ef",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 561d3104755116a6b4300496dd81144095697f83134c200f3647c4773dc61e24",
+   "out/v1/history": "82 e83b22cce1161c4603bfa765ac2d0b9d899b36f6e36b081bfc85776cafd8f804",
+   "out/v1/intraday": "86 b7d31cb1ed20444b439465287c58bf0306508f15283b11ed1730a2be973bbc2e",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 9141ef6408dad612cbda119f1120938b64c9928717d54a6e80b7a61e4dfab93b",
+   "state": "10 d5ad6883c6cd6674fdb812c1e2912dac717f87ddf5565a0ae138b830d14327ac"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "live-notify: sent 20",
+   "telegram-rates: posted"
+  ],
+  "err": [],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 938fa71545d32df916751f4b4ce1a9e5e120fa678811c8999b198f9f61cc4c13",
+   "out": "3 5488d23c95741eb07bfaa88bb0fb6eb63fa4779de47f6e5f2ba9d2cf227494ef",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 561d3104755116a6b4300496dd81144095697f83134c200f3647c4773dc61e24",
+   "out/v1/history": "82 e83b22cce1161c4603bfa765ac2d0b9d899b36f6e36b081bfc85776cafd8f804",
+   "out/v1/intraday": "86 b7d31cb1ed20444b439465287c58bf0306508f15283b11ed1730a2be973bbc2e",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 9141ef6408dad612cbda119f1120938b64c9928717d54a6e80b7a61e4dfab93b",
+   "state": "12 70eb11c75b1b71868bf7207b5e9b6ab73ae5d87bd77f7066530bd14b355989fb"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "2026-12-07T09:28:00Z"
+  ],
+  "err": [],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 938fa71545d32df916751f4b4ce1a9e5e120fa678811c8999b198f9f61cc4c13",
+   "out": "3 5488d23c95741eb07bfaa88bb0fb6eb63fa4779de47f6e5f2ba9d2cf227494ef",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 561d3104755116a6b4300496dd81144095697f83134c200f3647c4773dc61e24",
+   "out/v1/history": "82 e83b22cce1161c4603bfa765ac2d0b9d899b36f6e36b081bfc85776cafd8f804",
+   "out/v1/intraday": "86 b7d31cb1ed20444b439465287c58bf0306508f15283b11ed1730a2be973bbc2e",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 9141ef6408dad612cbda119f1120938b64c9928717d54a6e80b7a61e4dfab93b",
+   "state": "12 5685a83d45245915f29d2084e3014575d224dc0e03d5ec567481e4c4f5e2f3d4"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: on | plain files: on",
+   "source 2: 41 rates, observed 2026-12-07T09:38:00Z",
+   "live: blocked status",
+   "Changed rows: currency 0, gold 0, coin 0, crypto 0 (of 85)",
+   "rates check: crossed=0 apart=0",
+   "latest: 85 rates (41 + 0 computed), observed 2026-12-07T09:38:00Z, fp fb35e757b672",
+   "intraday: 85 files updated"
+  ],
+  "err": [
+   "source 1: skipped (SourceBlocked: live source blocked)",
+   "converter: blocked",
+   "usd-ticker: 3/3 sources, 50 codes"
+  ],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 2940854059a19e4c0429aa0a6a51cf4b226e1c5d7d5317325e64d09d971740a3",
+   "out": "3 bca9246842fe745ca4b9806d77a16f61e147b66ae323ca3b52b6694d1ac9a4fb",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 5bb84caf0f2b35f10197d2ae3acbf7e0763bc70e6242b0edba2b3d36a3ab2dff",
+   "out/v1/history": "82 e83b22cce1161c4603bfa765ac2d0b9d899b36f6e36b081bfc85776cafd8f804",
+   "out/v1/intraday": "86 9b7a9607f6a70cbc39b1a633394a43dbc6d731ec3b828505fba5ab4337ce735b",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 9141ef6408dad612cbda119f1120938b64c9928717d54a6e80b7a61e4dfab93b",
+   "state": "12 d8bca1550d67552ba292f714fc6fe86acae34e07fb52135652cff0d8b660f101"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: on | plain files: on",
+   "source 1: 41 rates, observed 2026-12-07T09:40:00Z",
+   "live: quiet",
+   "Changed rows: currency 0, gold 0, coin 0, crypto 0 (of 85)",
+   "rates check: crossed=0 apart=0",
+   "latest: 85 rates (41 + 0 computed), observed 2026-12-07T09:40:00Z, fp fb35e757b672",
+   "intraday: 85 files updated",
+   "history: 0 crypto files; fetched 0 archive days, 33 history files, 43 long-history files, coverage 2022-04-09 .. 2026-12-06 (1460 days)"
+  ],
+  "err": [
+   "usd-ticker: 3/3 sources, 50 codes"
+  ],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 7f523a705f355326c967879bcb7bc5ea60616a95019e179aa17017e26ce666d0",
+   "out": "3 eaa168f24add83cacb3ddefd09483fc85ba61c5d2f12139789481ff66b001bf3",
+   "out/v1/ai": "4 24737bc3d0f3871f27d3c46e5dc0300fe396565fee60e20350c8857318e42517",
+   "out/v1/ai/forecast": "2 6f499641d238b62776c5efe8d8c71ff0fe21f6df5ad633ce4167f7e7a0e6ff1f",
+   "out/v1": "5 c7613c77fbe3174471dd2f258911d9f738c72dbcd91bc0ae8a52a228a3662f7c",
+   "out/v1/history": "82 e83b22cce1161c4603bfa765ac2d0b9d899b36f6e36b081bfc85776cafd8f804",
+   "out/v1/intraday": "86 b8fe39f07bf03d65df55de08fc7c823c240dc925e8c66dfd9ca1fef87fba6242",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 9141ef6408dad612cbda119f1120938b64c9928717d54a6e80b7a61e4dfab93b",
+   "state": "12 37b00c7bdf63e5997dc6426db6fdce7d1b44e859cad18c22ae91d7acab2932aa"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: on | plain files: off",
+   "source 1: 37 rates, observed 2026-12-07T17:20:00Z",
+   "source 2: 41 rates, observed 2026-12-07T17:18:00Z",
+   "live: ok fp=1a275dddd2f1",
+   "Changed rows: currency 52, gold 3, coin 5, crypto 0 (of 110)",
+   "rates check: crossed=0 apart=n/a",
+   "latest: 110 rates (36 + 6 + 24 computed), observed 2026-12-07T17:20:00Z, fp a3e2e99e0f6e",
+   "intraday: 85 files updated",
+   "history: 5 crypto files; fetched 2 archive days, 33 history files, 43 long-history files, coverage 2022-04-07 .. 2026-12-06 (1462 days)",
+   "ai: clearing holidays list ends within 60 days",
+   "news: sources 1 usable (0 rejected)",
+   "news: fetched 1/1 ok, items 0, summarised 0, published 3",
+   "news: dropped 0",
+   "ai: news 3 items (0 new, 0 dropped, 0 in / 0 out tokens)",
+   "ai: 2 forecasts (0 rebuilt, 2 re-sealed), 80 withheld",
+   "ai: withheld basis-stale=25 calibration=2 calibration-recent=2 history=49 sanity=2",
+   "markets: domestic unavailable (ConnectionError)",
+   "markets: imported unavailable (ConnectionError)"
+  ],
+  "err": [
+   "inputs: 0 of 28 shared currencies equal",
+   "price guard: 1 codes",
+   "usd-ticker: 3/3 sources, 50 codes"
+  ],
+  "files": {
+   "out/archive": "1 575982293f4bf9d92697f95ed993b1f5bdb6b46e4b62797cdd4c00662f713e32",
+   "out/d": "266 68449251aac0505f7e03f01d167fac5c5da3f3cb01b4fcb44766be973121b8c5",
+   "out": "2 c2532dbcf4d7d7cc6b830837a9f33bb7718c9f953bd46e7dd5a2d66f5e10e1ab",
+   "out/v1/history": "44 0050bf6987cdced668cadc38bbc10b92054363082c9065b7d23c44ce6e18cc21",
+   "out/v1/intraday": "1 d0bb0ea6ae306dbdfb289c008b406abd542c8a872c6e025551c6284f8445a02b",
+   "out/v1/longhistory": "38 1098df3c015db792e71816ea09a06132c6c4e29bfebe188391c24f7c9d6a1088",
+   "state/archive": "2 5e5b65893084465c70200b6872fac85b085853230619b22ab7e0b7438ffce7dc",
+   "state": "12 c25430839bc7f904a6ab6d767529be0cc774759aa968ccdc4aee8258eaa14fa1"
+  }
+ },
+ {
+  "exit": 0,
+  "out": [
+   "sealed channel: off (no keys) | plain files: on",
+   "source 1: 37 rates, observed 2026-12-07T17:25:00Z",
+   "source 2: 41 rates, observed 2026-12-07T17:23:00Z",
+   "live: ok fp=1a275dddd2f1",
+   "Changed rows: n/a (first run)",
+   "rates check: crossed=0 apart=n/a",
+   "latest: 110 rates (37 + 6 + 24 computed), observed 2026-12-07T17:25:00Z, fp 35ef6730fb8e",
+   "intraday: 86 files updated",
+   "history: 10 crypto files; fetched 0 archive days, 0 history files, 43 long-history files, coverage - .. - (0 days)",
+   "ai: clearing holidays list ends within 60 days",
+   "news: sources 1 usable (0 rejected)",
+   "Headline log: 3 rows since 2026-12-07",
+   "news: fetched 1/1 ok, items 3, summarised 3, published 3",
+   "news: dropped 0",
+   "ai: news 3 items (3 new, 0 dropped, 900 in / 180 out tokens)",
+   "ai: 0 forecasts (0 rebuilt, 0 re-sealed), 49 withheld",
+   "ai: withheld history=49"
+  ],
+  "err": [
+   "inputs: 0 of 28 shared currencies equal",
+   "usd-ticker: 3/3 sources, 50 codes",
+   "archive: 5 identical payloads ending 2026-12-02; suspected soft-block, discarding them"
+  ],
+  "files": {
+   "out/archive": "1 8f89b9203ceb64be79d1ea1ceb5d1e259ae24c2447595218734094dba76b44da",
+   "out/d": "266 68449251aac0505f7e03f01d167fac5c5da3f3cb01b4fcb44766be973121b8c5",
+   "out": "3 4d38f0093e34cffec7bbea7cde7c76cc2a19f5e5ad800da8cb12a43c53030f87",
+   "out/v1/ai": "4 0da978bfc62a746586dc8abd68786f1ec51b1caa896aa18e8e218c8edbd60a8d",
+   "out/v1": "4 1593473441fd5080b3078edb9e3c7b6eaaa4ae709be2914d5a98113e55691e88",
+   "out/v1/history": "49 94b4576999939b99b313a2be2e6025440705b1cf76374a1edc7303e420b7fc33",
+   "out/v1/intraday": "86 c9f6ceba3c0bdcc6388a13dd26cf999f390de86a87fbde3f1b2403196bbe974f",
+   "out/v1/longhistory": "86 ca6ba8f67e325099e59dd8776dc03a5992c74ecb9457c5bae646ad7ccd65ee15",
+   "state/archive": "2 8530838600abfa82bd683493a783766e6ab10677697b75ee33c8cbaa47bdfeed",
+   "state": "12 6896a3db418514134cface19958b4ffc2370f015ef682c4fe65821a8916e9342"
+  }
+ }
+]
