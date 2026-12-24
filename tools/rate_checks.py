@@ -3,23 +3,21 @@ from __future__ import annotations
 import math
 from statistics import median
 
+from values import is_positive
+
 APART = 0.05
 FRESH_SECONDS = 1800
 MIN_ROWS = 10
 KINDS = ("currency", "coin")
 
 
-def _positive(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
-
-
 def _sells(rates) -> dict:
     return {r.get("code"): r["sell"] for r in rates
-            if isinstance(r, dict) and r.get("kind") in KINDS and _positive(r.get("sell"))}
+            if isinstance(r, dict) and r.get("kind") in KINDS and is_positive(r.get("sell"))}
 
 
 def crossed(rates) -> int:
-    return sum(1 for r in rates if isinstance(r, dict) and _positive(r.get("buy")) and _positive(r.get("sell"))
+    return sum(1 for r in rates if isinstance(r, dict) and is_positive(r.get("buy")) and is_positive(r.get("sell"))
                and r["buy"] > r["sell"])
 
 

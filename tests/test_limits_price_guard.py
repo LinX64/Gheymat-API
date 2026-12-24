@@ -32,6 +32,12 @@ def test_level_accepts_only_positive_finite_numbers(value, expected):
     assert feed_sources._level({"sell": value}) == expected
 
 
+def test_the_registered_limits_do_not_drift():
+    assert (feed_guard.DIVERGE_CODES, feed_guard.DIVERGE_PCT, feed_guard.REPLACE_PCT) == (5, 0.03, 0.05)
+    assert (feed_guard.WILD_FACTOR, feed_guard.HOLD_SECONDS) == (3, 900)
+    assert (feed_guard.HOLD_GAP_SECONDS, feed_guard.STALE_CARRY_SECONDS) == (600, 1800)
+
+
 def test_three_times_apart_is_still_not_wild():
     assert not feed_guard._wild(100, 300)
     assert feed_guard._wild(100, 301)
@@ -40,6 +46,12 @@ def test_three_times_apart_is_still_not_wild():
 def test_carried_codes_cross_the_limit_after_exactly_half_an_hour():
     assert feed_guard.note_carried({"a": {"carried": [1799, NOW - 1]}}, ["a"], NOW) == 0
     assert feed_guard.note_carried({"a": {"carried": [1800, NOW - 1]}}, ["a"], NOW) == 1
+
+
+def test_a_long_gap_does_not_count_as_carried_time():
+    state = {"gap": {"carried": [5, NOW - 601]}, "steady": {"carried": [5, NOW - 600]}}
+    feed_guard.note_carried(state, ["gap", "steady", "new"], NOW)
+    assert {c: e["carried"] for c, e in state.items()} == {"gap": [5, NOW], "steady": [605, NOW], "new": [0, NOW]}
 
 
 @pytest.mark.parametrize("change", [{"bonbast_key": None}, {"quote": "usd"}, {"computed": True}])
@@ -66,6 +78,25 @@ def test_a_lone_value_five_percent_from_its_hold_keeps_the_hold():
     assert state["usd"]["hold"] == [1050.0, NOW - 60, NOW]
 
 
+@pytest.mark.parametrize("value,since,seen,passes,hold", [
+    (1000, NOW - 899, NOW - 600, False, [1000.0, NOW - 899, NOW]),
+    (1000, NOW - 900, NOW - 600, True, [1000.0, NOW - 900, NOW]),
+    (1000, NOW - 900, NOW - 601, False, [1000.0, NOW, NOW]),
+    (1051, NOW - 900, NOW - 600, False, [1051.0, NOW, NOW]),
+])
+def test_a_lone_value_is_accepted_after_a_steady_quarter_of_an_hour(value, since, seen, passes, hold):
+    for accepted in (set(), None):
+        state = {"usd": {"confirmed": 10.0, "last": 10.0, "hold": [1000.0, since, seen]}}
+        assert conflicts(state, live=value, accepted=accepted) == ({} if passes else {"usd": {LIVE}})
+        assert state["usd"]["hold"] == hold
+        assert accepted is None or accepted == ({"usd"} if passes else set())
+
+
+def test_a_code_without_a_usable_price_has_no_conflict():
+    assert conflicts({}) == {}
+    assert conflicts({}, live=0, primary=100) == {}
+
+
 def test_the_source_nearer_the_reference_by_ratio_is_kept():
     drops = conflicts({}, live=40, primary=150, previous={"usd": {"sell": 100}})
     assert drops == {"usd": {LIVE}}
@@ -76,10 +107,18 @@ def test_guard_state_is_saved_in_a_new_folder_and_again_in_an_existing_one(tmp_p
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
     store, state = feed_guard.load_guard_state()
     assert state == {}
-    feed_guard.save_guard_state(store, {"usd": {"last": 1.0}})
+    assert feed_guard.save_guard_state(store, {"usd": {"last": 1.0}}) is True
     assert feed_guard.load_guard_state()[1] == {"usd": {"last": 1.0}}
     feed_guard.save_guard_state(store, {"usd": {"last": 2.0}})
     assert feed_guard.load_guard_state()[1] == {"usd": {"last": 2.0}}
+
+
+def test_no_folder_or_no_key_means_no_stored_state(tmp_path, monkeypatch):
+    for name in ("GHEYMAT_STATE_DIR", "GHEYMAT_STATE_KEY", "GHEYMAT_PAYLOAD_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert feed_guard.load_guard_state() == (None, {})
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path))
+    assert feed_guard.load_guard_state() == (None, {})
 
 
 def test_a_zero_price_has_no_level():
@@ -153,6 +192,28 @@ def test_replaced_rows_are_reported_in_plain_english(quiet_guard, capsys, live, 
     assert capsys.readouterr().err == line
 
 
+def test_only_the_live_side_loses_its_replaced_rows(quiet_guard):
+    out, replaced = guarded({"a": 110, "b": 100}, {"a": 100, "b": 100})
+    assert [(s["source"], [r["code"] for r in s["rates"]]) for s in out] == [(LIVE, ["b"]), (PRIMARY, ["a", "b"])]
+    assert replaced == 1
+
+
+def test_instruments_are_loaded_only_when_none_are_given(quiet_guard, monkeypatch):
+    loaded = []
+    monkeypatch.setattr(feed_guard, "load_instruments", lambda: loaded.append(1) or [])
+    both = [snap(LIVE, {"a": 100}), snap(PRIMARY, {"a": 100})]
+    feed_guard.apply_live_first_guards(both, NOW, [])
+    assert not loaded
+    feed_guard.apply_live_first_guards(both, NOW)
+    assert loaded
+
+
+def test_the_core_fingerprint_reads_core_codes_only():
+    primary = snap(PRIMARY, {"a": 1, "b": 2})
+    core = feed_guard.core_fingerprint(primary, [coin("a"), coin("b", computed=True)])
+    assert core == feed_guard.rates_fingerprint(primary["rates"][:1])
+
+
 def test_fingerprint_is_twelve_characters_and_ignores_row_order():
     rates = [{"code": "a", "sell": 1}, {"code": "b", "sell": 2}]
     assert mod.rates_fingerprint(rates) == mod.rates_fingerprint(rates[::-1])
@@ -178,6 +239,24 @@ def test_sources_equally_far_from_the_reference_start_no_split():
     state = {"usd": {"confirmed": 12.0}}
     assert held(state, 18, 8) == set()
     assert state == {"usd": {"confirmed": 12.0}}
+
+
+@pytest.mark.parametrize("live,primary,split,kept,waiting", [
+    (110, 90, None, [NOW, NOW], {"usd"}),
+    (110, 90, [NOW - 899, NOW - 5], [NOW - 899, NOW], {"usd"}),
+    (110, 90, [NOW - 900, NOW - 5], [NOW - 900, NOW], set()),
+    (120, 101, [NOW - 10, NOW - 5], [NOW - 10, NOW], set()),
+])
+def test_a_live_price_nearer_the_reference_waits_a_quarter_of_an_hour(live, primary, split, kept, waiting):
+    state = {"usd": {"confirmed": 100.0, **({"split": split} if split else {})}}
+    assert held(state, live, primary) == waiting
+    assert state["usd"]["split"] == kept
+
+
+@pytest.mark.parametrize("opened,ends", [((), False), ((0,), False), ((900,), False), ((0, -900), False), ((0, 900), True)])
+def test_a_hold_needs_an_open_window_from_start_to_end(monkeypatch, opened, ends):
+    monkeypatch.setattr(feed_guard.cadence, "in_day_window", lambda at: at - NOW in opened)
+    assert feed_guard.hold_can_end(NOW) is ends
 
 
 def test_only_codes_usable_on_both_sides_are_shared():
@@ -213,6 +292,23 @@ def test_a_held_live_row_is_excused_only_when_the_hold_can_end_and_is_saved(monk
     assert mod.guard_results(rows, {}, [TOMAN], (None, {}), NOW, True, set()) == (
         rows, {"a": {PRIMARY}, "b": {LIVE}}, skipped - {"a"})
     assert seen == [skipped]
+
+
+@pytest.mark.parametrize("checked,kept", [(None, set()), ({"rates": []}, {"h"})])
+def test_a_live_source_too_far_apart_holds_nothing(monkeypatch, checked, kept):
+    monkeypatch.setattr(feed_guard, "price_holds", lambda *args: {"h"})
+    monkeypatch.setattr(feed_guard, "hold_can_end", lambda now: True)
+    monkeypatch.setattr(feed_guard, "save_guard_state", lambda *args: True)
+    monkeypatch.setattr(feed_guard, "check_divergence", lambda *args: (checked, 0))
+    rows = [{"source": name, "rates": [priced("a")]} for name in (LIVE, PRIMARY)]
+    assert feed_guard.guard_results(rows, {}, [], (None, {}), NOW, False, set())[2] == kept
+
+
+def test_the_equal_line_counts_currencies_with_the_same_prices():
+    gold = dict(priced("gold"), kind="gold")
+    live = {"rates": [priced("a"), priced("b"), priced("c", 101), gold]}
+    primary = {"rates": [priced("a"), priced("b"), priced("c"), gold]}
+    assert feed_guard.equal_line(live, primary) == "inputs: 2 of 3 shared currencies equal"
 
 
 def test_the_gap_line_names_the_real_limit(capsys):

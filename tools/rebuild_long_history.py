@@ -8,7 +8,7 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-from live_close import _price
+from values import is_price
 
 ARCHIVE = Path(__file__).resolve().parent.parent / "archive"
 SWITCH_ENV = "GHEYMAT_LONG_HISTORY_REBUILD"
@@ -49,7 +49,7 @@ def _raw_points(item: dict) -> dict[str, float]:
     points = {}
     for p in item.get("ps", []):
         price = p.get("sp") or p.get("bp")
-        if p.get("ts") and _price(price):
+        if p.get("ts") and is_price(price):
             points[p["ts"][:10]] = float(price)
     return points
 
@@ -71,7 +71,7 @@ def _nearest(rates: dict, day: str) -> tuple[str, float] | None:
     start = date.fromisoformat(day)
     for back in range(LOOKBACK_DAYS + 1):
         key = (start - timedelta(days=back)).isoformat()
-        if _price(rates.get(key)):
+        if is_price(rates.get(key)):
             return key, float(rates[key])
     return None
 

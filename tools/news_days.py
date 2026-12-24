@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import headline_log
 import news_icons
 from gheymat_seal import MAX_ENVELOPE_BYTES
-from cadence import iso
+from times import TEHRAN, iso, parsed
 
 LOGICAL = "v1/ai/news-archive"
 NAME = "news_days"
@@ -23,14 +23,13 @@ ICON_ROOM = 96 * 1024
 EFFECTS = ("usd_up", "usd_down", "gold_up", "gold_down", "coins_up", "coins_down", "neutral")
 TEXT_FIELDS = ("url", "source", "title", "lang", "en", "fa")
 FIELDS = ("id", "url", "source", "publishedAt", "title", "lang", "en", "fa", "effect", "tagger")
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
 
 def day_key(published) -> str | None:
     if not isinstance(published, str):
         return None
     try:
-        moment = datetime.fromisoformat(published.strip().replace("Z", "+00:00"))
+        moment = parsed(published.strip())
     except ValueError:
         return None
     if moment.tzinfo is None:

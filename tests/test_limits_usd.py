@@ -62,9 +62,7 @@ def test_two_venues_three_percent_apart_are_still_averaged():
     assert ut.combine([100.0, 104.0], 100.0) == 100.0
 
 
-def test_zero_is_not_a_price_but_is_a_valid_number():
-    assert ut.positive(0) is None
-    assert ut.positive(0.5) == 0.5
+def test_zero_is_a_valid_number():
     assert ut.invalid(0) is False
     assert ut.invalid(0.5) is False
     assert ut.invalid(-0.5) is True
@@ -96,13 +94,3 @@ def test_toman_price_uses_the_usdt_toman_row_only():
     out = ut.annotate(rates, {"btc": 3.0})
     assert out is rates
     assert out[3]["tomanPrice"] == 3000.0
-
-
-def test_rate_row_has_every_field_in_the_published_order():
-    ins = {"code": "sol", "kind": "crypto", "unit": 1, "quote": "usd", "en": "Solana", "fa": "سولانا", "flag": "S",
-           "bonbast_key": None}
-    row = ut.rate_row(ins, price=150.0)
-    assert list(row) == ["code", "kind", "unit", "quote", "buy", "sell", "price", "en", "fa", "flag", "computed",
-                         "buyRaw", "sellRaw"]
-    assert row["price"] == 150.0 and row["computed"] is False
-    assert [row[k] for k in ("buy", "sell", "buyRaw", "sellRaw")] == [None] * 4
