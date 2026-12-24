@@ -56,6 +56,7 @@ def test_a_dispatch_without_inputs_starts_only_the_report():
 
 @pytest.mark.parametrize("job,enabled,expected", [
     ("report", "true", {"report"}),
+    ("day-record", "true", {"day-record"}),
     ("news-compare", "true", {"compare"}),
     ("telegram", "true", {"telegram"}),
     ("telegram", None, set()),
@@ -87,6 +88,11 @@ def test_master_only_jobs_stay_off_other_branches():
         assert started("workflow_dispatch", ref="refs/heads/develop", inputs={**defaults(), "job": job}) == set()
 
 
+def test_the_day_record_alone_can_be_started_from_a_feature_branch():
+    inputs = {**defaults(), "job": "day-record"}
+    assert started("workflow_dispatch", ref="refs/heads/feat/day-record", inputs=inputs) == {"day-record"}
+
+
 def test_each_job_has_its_own_group_permissions_and_secrets():
     assert "\npermissions: {}\n" in OPERATIONS
     assert "\nconcurrency:" not in OPERATIONS
@@ -102,6 +108,8 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
     state = ["GHEYMAT_OWNER_PUBKEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY"]
     assert found == {
         "report": ("gheymat-report", [*read, ("actions", "read")], sorted([*state, "GITHUB_TOKEN"])),
+        "day-record": ("gheymat-day-record", [*read, ("actions", "read")],
+                       ["GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
         "compare": ("gheymat-news-eval", read, sorted([*state, "ANTHROPIC_API_KEY"])),
         "telegram": ("telegram-channel", read, ["TELEGRAM_BOT_TOKEN"]),
         "test": ("deploy-api-pro-worker-test", read, []),
