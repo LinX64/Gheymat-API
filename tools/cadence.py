@@ -88,10 +88,6 @@ def next_day_open(epoch, horizon_hours=24 * 8):
     return t
 
 
-def next_open(epoch, horizon_hours=24 * 8):
-    return next_day_open(epoch, horizon_hours)
-
-
 def next_night_start(epoch):
     offset = int(TEHRAN_OFFSET.total_seconds())
     midnight = epoch - (epoch + offset) % 86400

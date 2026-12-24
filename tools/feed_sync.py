@@ -196,12 +196,6 @@ class FeedSync:
                 skipped += 1
         return uploads, skipped, failed
 
-    def plan(self, site: Path, slow_lane: bool) -> list[Upload]:
-        try:
-            return self.evaluate(Path(site), slow_lane)[0]
-        except Exception:
-            return []
-
     def put_one(self, upload: Upload, result: SyncResult, start: float, deadline: float) -> bool:
         remaining = deadline - (self._clock() - start)
         if remaining <= 0:

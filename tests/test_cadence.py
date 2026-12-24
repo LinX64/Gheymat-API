@@ -164,7 +164,6 @@ def test_night_slot_is_not_day_window():
 def test_next_day_open_ignores_night_slots():
     evening = epoch("saturday", "20:00")
     assert c.next_day_open(evening) == epoch("sunday", "08:00")
-    assert c.next_open(evening) == epoch("sunday", "08:00")
 
 
 def test_next_night_start():

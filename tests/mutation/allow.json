@@ -13,18 +13,6 @@
   },
   {
     "file": "tools/cadence.py",
-    "line": "def next_open(epoch, horizon_hours=24 * 8):",
-    "change": "24 -> 25",
-    "reason": "a day window always opens long before either horizon"
-  },
-  {
-    "file": "tools/cadence.py",
-    "line": "def next_open(epoch, horizon_hours=24 * 8):",
-    "change": "8 -> 9",
-    "reason": "a day window always opens long before either horizon"
-  },
-  {
-    "file": "tools/cadence.py",
     "line": "t = epoch - (epoch + offset) % 3600 + 3600",
     "change": "+ -> -",
     "reason": "offset is 3.5 hours, so adding or subtracting it gives the same value modulo an hour"

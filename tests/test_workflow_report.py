@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import forecast_track
+import headline_log
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github/workflows"
 TEXT = (WORKFLOWS / "report.yml").read_text()
@@ -161,7 +162,7 @@ KEY = bytes(range(32))
 
 
 def log_of(day):
-    return forecast_track._encrypt(forecast_track._derive(KEY), [{"date": day, "codes": {}}])
+    return forecast_track._encrypt(headline_log.derive(KEY, forecast_track.INFO), [{"date": day, "codes": {}}])
 
 
 def bring_back(tmp_path, copy):

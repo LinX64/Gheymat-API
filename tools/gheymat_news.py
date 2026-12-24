@@ -329,10 +329,6 @@ def parse_sources(env) -> tuple[list[dict], int]:
     return sources, rejected
 
 
-def load_sources(env) -> list[dict]:
-    return parse_sources(env)[0]
-
-
 def lexicon_topics(text: str) -> tuple[list[str], int]:
     flat = SPACE.sub(" ", (text or "").translate(DIGITS).translate(PERSIAN_FIX).lower())
     bare = SPACE.sub(" ", AMOUNT.sub(" ", flat))
