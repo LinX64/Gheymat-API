@@ -205,7 +205,7 @@ def switch_rows(weeks: dict, name: str) -> dict:
             out.setdefault(row["code"], []).append({
                 "basisDate": date.fromisoformat(basis), "inside": found["inside"],
                 "intervalScore": found["range"], "pct": row["regime"]})
-    return out
+    return {code: rows for code, rows in out.items() if len(rows) >= PROMOTION_WEEKS}
 
 
 def promotion(weeks: dict, totals: dict) -> dict:

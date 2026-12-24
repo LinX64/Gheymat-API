@@ -335,6 +335,12 @@ def test_the_promotion_rule_keeps_every_condition_of_the_switch_rule(monkeypatch
     assert fl.summary(history(104), print)["promotion"] == {"met": False, "reason": "score-gain"}
 
 
+def test_a_code_counts_for_promotion_only_with_its_own_full_history():
+    records = history(104)
+    del records[3]["learner"]["sek"]
+    assert set(fl.switch_rows(fl.read_weeks(records, print), "learner")) == {"usd", "eur"}
+
+
 def test_a_worse_middle_stops_the_promotion():
     best = fl.summary(history(104, noChange=[80.0, 100.0, 120.0]), print)["promotion"]
     assert best["met"] is True
