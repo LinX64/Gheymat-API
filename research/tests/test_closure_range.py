@@ -39,7 +39,8 @@ def wide():
 
 def test_the_rules_are_fixed():
     assert (cr.SHRINK_DAYS, cr.LOOKBACK, fc.BAND) == (20, timedelta(days=1095), 0.8)
-    assert (cr.CLOSURE_COVERAGE, cr.ORDINARY_COVERAGE) == ((0.75, 0.85), (0.78, 0.82))
+    assert (cr.CLOSURE_COVERAGE, cr.ORDINARY_COVERAGE, cr.ORDINARY_RECENT) == ((0.75, 0.85), (0.78, 0.82), (0.75, 0.85))
+    assert cr.DECIDING_FRIDAYS == (493, 42)
     assert (nd.LAST_WEEKS, nd.BLOCK_WEEKS, nd.HISTORY_END) == (52, 4, date(2026, 12, 23))
 
 
@@ -123,12 +124,14 @@ def part(coverage=0.8, low=0.01, high=0.02):
 
 
 @pytest.mark.parametrize("name, value, passes", [
-    ("whole", part(), True), ("whole", part(low=-0.02, high=0.001), True), ("whole", part(low=-0.02, high=-0.01), False),
+    ("deciding", part(), True), ("deciding", part(low=-0.02, high=0.001), True),
+    ("deciding", part(low=-0.02, high=-0.01), False), ("ordinaryRecent", part(coverage=0.83), True),
+    ("ordinaryRecent", part(coverage=0.86), False), ("ordinaryRecent", part(coverage=0.74), False),
     ("closureEarlier", part(low=0.0), False), ("closureEarlier", part(coverage=0.86), False),
     ("closureRecent", part(coverage=0.74), False), ("closureRecent", part(low=-1), True),
     ("ordinaryEarlier", part(coverage=0.83), False), ("ordinaryEarlier", part(coverage=0.77), False)])
 def test_a_pass_needs_every_condition(name, value, passes):
-    parts = {n: part() for n in ("whole", "closureEarlier", "closureRecent", "ordinaryEarlier")} | {name: value}
+    parts = {n: part() for n in ("deciding", "closureEarlier", "closureRecent", "ordinaryEarlier", "ordinaryRecent")} | {name: value}
     assert cr.verdict(parts)["passes"] is passes
 
 
@@ -147,6 +150,10 @@ def test_the_job_scores_once_on_the_counted_input_and_logs_only_a_status(tmp_pat
 
     assert go("run") == 1 and "study: failed (Unscored)" in lines
     monkeypatch.setattr(cr, "INPUT_HASH", cr.hash_of(codes))
+    assert go("run") == 1 and go("rehearse") == 1 and not (tmp_path / ".study-out/run/owner/result.bin").exists()
+    rows = list(cr.walk(wide, DAYS, False)[0].values())
+    monkeypatch.setattr(cr, "DECIDING_FRIDAYS", tuple(
+        len({r["day"] for r in part if cr.friday_only(r)}) for part in cr.periods(rows)))
 
     def taken(env):
         raise cr.Unscored
@@ -189,6 +196,23 @@ def test_a_plain_friday_is_told_apart_from_other_closures():
     saturday, sunday = date(2026, 12, 12), date(2026, 12, 13)
     assert [cr.friday_only({"day": d, "closed": n}) for d, n in ((saturday, 1), (saturday, 2), (sunday, 1))] == [
         True, False, False]
+
+
+def test_only_normal_fridays_and_ordinary_days_decide(wide):
+    rows, _ = cr.both(wide, DAYS)
+    others = [r for r in rows if r["closed"] and not cr.friday_only(r)]
+    spoiled = [{**r, "moved": 5.0} if r in others else r for r in rows]
+    assert len(others) > 50 and cr.decide(spoiled) == cr.decide(rows)
+    out = cr.decide(rows)
+    assert out["deciding"]["days"] == sum(out[n]["days"] for n in (
+        "closureEarlier", "closureRecent", "ordinaryEarlier", "ordinaryRecent"))
+
+
+def test_the_study_copy_of_a_score_needs_the_kept_mark():
+    text = (ROOT / ".github/workflows/closure-range.yml").read_text()
+    copy = text.split("- name: Upload the study's sealed result")[1]
+    assert "if: ${{ success() || (!cancelled() && env.STEP != 'run') }}" in copy
+    assert text.index("- name: Keep the scored result") < text.index("- name: Upload the study's sealed result")
 
 
 def test_the_power_estimate_reports_every_effect(monkeypatch, wide):

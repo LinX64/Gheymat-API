@@ -27,9 +27,9 @@ RUN_ARTIFACT = "closure-range-run"
 INPUT_HASH = "5ca1d2b68abbc529e0bcd1d050174f0bf79b220be7d0635f15af11d2320341d6"
 SHRINK_DAYS = 20
 LOOKBACK = timedelta(days=fc.LOOKBACK_DAYS)
-CLOSURE_COVERAGE, ORDINARY_COVERAGE = (0.75, 0.85), (0.78, 0.82)
+CLOSURE_COVERAGE, ORDINARY_COVERAGE, ORDINARY_RECENT = (0.75, 0.85), (0.78, 0.82), (0.75, 0.85)
 NAMES = ("closure", "plain")
-PLAIN_DAYS = 3542
+PLAIN_DAYS, DECIDING_FRIDAYS = 3542, (493, 42)
 SAMPLES, SAMPLE_DRAWS, SAMPLE_CODES = 200, 500, 12
 POWER_SECONDS = 150
 SHARED = 0.6
@@ -170,11 +170,20 @@ def inside(value: float, limits: tuple[float, float]) -> bool:
     return limits[0] <= value <= limits[1]
 
 
+def friday_only(row: dict) -> bool:
+    return row["closed"] == 1 and row["day"].weekday() == nd.SATURDAY
+
+
+def ordinary(row: dict) -> bool:
+    return row["closed"] == 0
+
+
 def verdict(parts: dict) -> dict:
     legs = {"closureEarlier": inside(parts["closureEarlier"]["coverage"], CLOSURE_COVERAGE),
             "closureRecent": inside(parts["closureRecent"]["coverage"], CLOSURE_COVERAGE),
             "ordinaryEarlier": inside(parts["ordinaryEarlier"]["coverage"], ORDINARY_COVERAGE),
-            "notWorse": parts["whole"]["interval95"][1] >= 0,
+            "ordinaryRecent": inside(parts["ordinaryRecent"]["coverage"], ORDINARY_RECENT),
+            "notWorse": parts["deciding"]["interval95"][1] >= 0,
             "closureGain": parts["closureEarlier"]["interval99"][0] > 0}
     return {"legs": legs, "passes": all(legs.values())}
 
@@ -186,20 +195,23 @@ def periods(rows: list[dict]) -> tuple[list[dict], list[dict]]:
 
 def decide(rows: list[dict]) -> dict:
     earlier, recent = periods(rows)
-    parts = {"whole": measure(rows), "closureEarlier": measure([r for r in earlier if r["closed"]]),
-             "closureRecent": measure([r for r in recent if r["closed"]]),
-             "ordinaryEarlier": measure([r for r in earlier if not r["closed"]])}
+    parts = {"deciding": measure([r for r in rows if friday_only(r) or ordinary(r)]),
+             "closureEarlier": measure(list(filter(friday_only, earlier))),
+             "closureRecent": measure(list(filter(friday_only, recent))),
+             "ordinaryEarlier": measure(list(filter(ordinary, earlier))),
+             "ordinaryRecent": measure(list(filter(ordinary, recent)))}
     return {**parts, "verdict": verdict(parts)}
 
 
 def readings(rows: list[dict], learned: dict) -> dict:
     earlier, recent = periods(rows)
-    picks = {"saturdays": lambda r: r["day"].weekday() == nd.SATURDAY, "fridayOnly": friday_only, "otherClosures": lambda r: r["closed"] and not friday_only(r),
+    picks = {"saturdays": lambda r: r["day"].weekday() == nd.SATURDAY,
+             "otherClosures": lambda r: r["closed"] and not friday_only(r),
              "longer": lambda r: r["closed"] > 1,
              "coinsAfterClosure": lambda r: r["closed"] and r["code"] in fc.COINS,
              "currenciesAfterClosure": lambda r: r["closed"] and r["code"] not in fc.COINS}
     yearly = {day.year: value for day, value in learned.items()}
-    return {"ordinaryRecent": measure([r for r in recent if not r["closed"]]), "learnedAtYearEnd": yearly,
+    return {"whole": measure(rows), "learnedAtYearEnd": yearly,
             **{name: {"earlier": measure([r for r in earlier if pick(r)]),
                       "recent": measure([r for r in recent if pick(r)])} for name, pick in picks.items()}}
 
@@ -227,8 +239,9 @@ def sample(job: tuple) -> dict:
     codes = [f"m{n}" for n in range(SAMPLE_CODES)]
     rows, _ = both(market(days, effect, seed, codes), days)
     out = decide(rows)
-    return {"effect": effect, **out["verdict"]["legs"], "passes": out["verdict"]["passes"], "gain": out["closureEarlier"]["gain"],
-            "plain": out["closureEarlier"]["plainCoverage"]}
+    return {"effect": effect, **out["verdict"]["legs"], "passes": out["verdict"]["passes"],
+            "fridaysEarlier": out["closureEarlier"]["days"], "fridaysRecent": out["closureRecent"]["days"],
+            "gain": out["closureEarlier"]["gain"], "plain": out["closureEarlier"]["plainCoverage"]}
 
 
 def power(codes: dict) -> dict:
@@ -253,10 +266,6 @@ def prepared(codes: dict) -> tuple[dict, list[date]]:
     return closes, nd.open_days(closes)
 
 
-def friday_only(row: dict) -> bool:
-    return row["closed"] == 1 and row["day"].weekday() == nd.SATURDAY
-
-
 def count(codes: dict) -> dict:
     closes, days = prepared(codes)
     rows, _ = walk(closes, days, False)
@@ -275,9 +284,15 @@ def expect_counted_input(codes: dict) -> None:
         raise Unscored("input changed")
 
 
-def score(codes: dict) -> dict:
+def expect_counted_fridays(rows: list[dict]) -> None:
+    if tuple(len({r["day"] for r in part if friday_only(r)}) for part in periods(rows)) != DECIDING_FRIDAYS:
+        raise Unscored("deciding days changed")
+
+
+def score(codes: dict, expect=expect_counted_fridays) -> dict:
     closes, days = prepared(codes)
     rows, learned = both(closes, days)
+    expect(rows)
     return {**decide(rows), "readings": readings(rows, learned)}
 
 
@@ -288,6 +303,7 @@ def run(codes: dict) -> dict:
 
 def rehearse(codes: dict) -> dict:
     expect_counted_input(codes)
+    expect_counted_fridays(list(walk(*prepared(codes), False)[0].values()))
     rng, made = random.Random(nd.DRAW_SEED), {}
     for code, prices in nd.closes_of(codes).items():
         level, last, series = 1e6, None, {}
@@ -295,7 +311,7 @@ def rehearse(codes: dict) -> dict:
             level *= math.exp(rng.gauss(0, 0.01)) if price != last else 1
             series[day.isoformat()], last = [None, level], price
         made[code] = series
-    score(made)
+    score(made, lambda rows: None)
     return {}
 
 
