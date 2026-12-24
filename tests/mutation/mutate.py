@@ -184,7 +184,7 @@ def outcome(code: int | None) -> str:
 def run(root: Path, file: str, tests: list[str], chosen: list[dict], names, workers: int,
         slots: threading.Semaphore) -> tuple[list[dict], float]:
     source = (root / file).read_text(encoding="utf-8")
-    spent, killers = [], []
+    spent = []
 
     def timed(copy: Path, limit: float) -> int | None:
         with slots:
@@ -216,20 +216,12 @@ def run(root: Path, file: str, tests: list[str], chosen: list[dict], names, work
                 drop_compiled(copy / file)
                 code = timed(copy, limit)
                 detail = (copy / ".output").read_text(errors="replace")[-600:] if outcome(code) == "error" else ""
-                found = re.search(r"^(?:FAILED|ERROR) (tests/[\w/]+\.py)", (copy / ".output").read_text(errors="replace"), re.M)
-                killers.append((found[1] if found else "none", mutant["text"][:90], mutant["change"]))
                 return dict(mutant, outcome=outcome(code), code=code, detail=detail)
             finally:
                 copies.put(copy)
 
         with ThreadPoolExecutor(max_workers=copies.qsize()) as pool:
-            done = list(pool.map(one, chosen)), sum(spent)
-        counts = {test: sum(k[0] == test for k in killers) for test in [*tests, "none"]}
-        print(f"MEASURE {file} baseline {spent[0]:.1f}s each {sum(spent[1:]) / max(len(chosen), 1):.2f}s {counts}")
-        late = [k for k in killers if k[0] not in (tests[0], "none")]
-        for test, text, change in late if len(late) < 45 else []:
-            print(f"LATE {file} {test} | {text} | {change}")
-        return done
+            return list(pool.map(one, chosen)), sum(spent)
 
 
 def changed_lines(diff: str) -> set[int]:
@@ -321,7 +313,6 @@ def main(argv=None) -> int:
                 line = f"{'PASS' if passed else 'FAIL'} {name} ({spent:.0f}s of tests): {report}"
             print(line, flush=True)
             lines.append(line)
-    print("MEASURE cpu " + "".join(sorted({v for v in Path("/proc/cpuinfo").read_text().splitlines() if "CPU part" in v})))
     lines.append(f"mutation: {ran} targets run, {failed} failed" if ran else "mutation: skipped, nothing relevant changed")
     print(lines[-1])
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
