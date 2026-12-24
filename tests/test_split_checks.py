@@ -58,8 +58,8 @@ def test_nothing_is_printed_unless_the_loop_asks(capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_a_broken_check_never_stops_the_build(capsys):
-    assert checked(capsys, None) is None
+def test_a_broken_check_never_stops_the_build_and_is_not_clean(capsys):
+    assert checked(capsys, None) == (False, False)
 
 
 @pytest.mark.parametrize("output", ["", "split check: compared=1", "x split check: compared=1 open=0"])

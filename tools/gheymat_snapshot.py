@@ -221,7 +221,8 @@ def report_splits(wanted: bool, results: list[dict]) -> None:
         apart = any(g > REPLACE_PCT for g in gaps) or sum(g >= DIVERGE_PCT for g in gaps) >= DIVERGE_CODES
         print(split_checks.output_line(bool(gaps), apart))
     except Exception as e:
-        print(f"split check: skipped: {type(e).__name__}")
+        print(f"split check: failed: {type(e).__name__}")
+        print(split_checks.output_line(False, False))
 
 
 def _publish(args) -> int:
