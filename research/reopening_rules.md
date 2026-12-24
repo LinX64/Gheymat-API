@@ -1,5 +1,7 @@
 # Where do coins reopen after closed days: rules
 
+**Withdrawn on 24 December 2026.** No check and no score was run. A live test with prices from the evening and the night (branch `feat/morning-live-test`) takes its place.
+
 Written before any tether value of these days was paired with any coin or dollar price. The counts, the check of the inputs, the power estimate and the outcome go into the pull request.
 
 **Question.** The coin market rests on Fridays and holidays; tether trades on. Does tether's move over the closed days forecast the next close of the five gold coins better than "no change"?
