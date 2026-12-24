@@ -4,12 +4,17 @@ from __future__ import annotations
 import json
 import math
 import os
+import random
 import sys
 import tempfile
 import time
 import traceback
-from datetime import date
+from bisect import bisect_left, bisect_right
+from datetime import date, timedelta
+from multiprocessing import Pool
+from operator import itemgetter
 from pathlib import Path
+from statistics import fmean, pvariance
 
 import requests
 
@@ -23,7 +28,17 @@ import gheymat_seal
 
 SNAPSHOT = "70e8b4b7e6d9475368eda33c4c8086683ebcc600"
 HISTORY_END = date(2026, 12, 23)
-MAX_MOVE = accuracy_report.JUMP
+WRONG_UNIT = math.log(2)
+MAX_REPEATS = 1 - fc.BAND
+NAMES = ("follows", "fixed", "even")
+STATES = ("low", "mid", "high")
+COVERAGE_WHOLE, COVERAGE_LAST = (0.78, 0.82), (0.75, 0.85)
+LAST_WEEKS = 52
+BLOCK_WEEKS = 4
+DRAWS = 20000
+DRAW_SEED = 20261224
+SATURDAY = 5
+WORKERS = 4
 OWNER_KEY, STUDY_KEY = "GHEYMAT_OWNER_PUBKEY", "STUDY_PUBKEY"
 
 
@@ -32,47 +47,184 @@ def closes_of(codes: dict) -> dict:
             for code, series in sorted(codes.items())}
 
 
-def changed_shares(closes: dict, codes: list[str]) -> dict:
-    out, last = {}, {}
-    for day in sorted({d for c in codes for d in closes[c]}):
-        known = [c for c in codes if day in closes[c] and c in last]
-        if known:
-            out[day] = sum(closes[c][day] != last[c] for c in known) / len(known)
-        last |= {c: closes[c][day] for c in codes if day in closes[c]}
+def open_days(closes: dict) -> list[date]:
+    coins, out, last = [closes[c] for c in fc.COINS if c in closes], [], {}
+    for day in sorted({d for prices in coins for d in prices}):
+        now = {i: prices[day] for i, prices in enumerate(coins) if day in prices}
+        if day.weekday() != fc.FRIDAY and any(last.get(i) != price for i, price in now.items()):
+            out.append(day)
+        last |= now
     return out
 
 
-def check(codes: dict) -> dict:
-    closes, out = closes_of(codes), {}
-    groups = {"coins": [c for c in closes if c in fc.COINS], "currencies": [c for c in closes if c not in fc.COINS]}
-    for name, members in groups.items():
-        shares, spread = changed_shares(closes, members), {}
-        for day, share in shares.items():
-            for key in (day.strftime("%a"), str(day.year)):
-                row = spread.setdefault(key, [0] * 7)
-                row[0 if share == 0 else 6 if share == 1 else 1 + min(int(share * 5), 4)] += 1
-        out[name] = spread
-        open_days = [d for d, share in shares.items() if share >= 0.5 and d.weekday() != fc.FRIDAY]
-        out[f"{name}Gaps"] = sorted(((b - a).days for a, b in zip(open_days, open_days[1:])), reverse=True)[:12]
-        for code in members:
-            out[code] = shape(closes[code], open_days)
+def next_day_returns(series: fc.Series, days: list[date]) -> list[tuple]:
+    after = dict(zip(days, days[1:]))
+    return [(a, b, math.log(q / p), s)
+            for a, b, p, q, s in zip(series.dates, series.dates[1:], series.prices, series.prices[1:], series.sigma)
+            if after[a] == b]
+
+
+def window_of(returns: list[tuple], day: date) -> list[tuple]:
+    first = bisect_left(returns, day - timedelta(days=fc.LOOKBACK_DAYS), key=itemgetter(0))
+    return returns[first:bisect_right(returns, day, key=itemgetter(1))]
+
+
+def bands_at(series: fc.Series, returns: list[tuple], day: date) -> dict | None:
+    sigma, window = series.sigma_at(day), window_of(returns, day)
+    follows = fc.band_at(window, day, sigma, fc.DEFAULT_METHOD)
+    if follows is None or sum(r == 0 for _, _, r, _ in window) >= MAX_REPEATS * len(window):
+        return None
+    fixed = fc.quantile(sorted(abs(r) for _, _, r, _ in window), fc.BAND)
+    even = fc.quantile(sorted(abs(r) / s for _, _, r, s in window), fc.BAND) * sigma
+    return {"follows": (follows[0], follows[2]), "fixed": (-fixed, fixed), "even": (-even, even)}
+
+
+def code_rows(job: tuple) -> dict:
+    code, prices, days = job
+    series = fc.Series([(d, prices[d]) for d in days if d in prices])
+    returns = next_day_returns(series, days)
+    rows, wrong_unit, held_back = [], 0, 0
+    states = dict(zip(series.dates, series.regimes()))
+    for i, (day, target, moved, _) in enumerate(returns):
+        if len(window_of(returns, day)) < fc.MIN_RETURNS_FOR_BAND:
+            continue
+        bands = bands_at(series, returns, day)
+        if bands is None:
+            held_back += 1
+        elif abs(moved) > WRONG_UNIT:
+            wrong_unit += 1
+        else:
+            still = i >= 2 and returns[i - 1][2] == returns[i - 2][2] == 0
+            rows.append({"code": code, "day": target, "moved": moved, "state": states[day], "still": still,
+                         "bands": bands})
+    return {"code": code, "rows": rows, "wrongUnit": wrong_unit, "heldBack": held_back}
+
+
+def loss(row: dict, name: str) -> tuple[float, float, float]:
+    low, high = row["bands"][name]
+    return (fc.interval_score(math.exp(low), math.exp(high), math.exp(row["moved"])),
+            float(low <= row["moved"] <= high), math.exp(high) - math.exp(low))
+
+
+def day_means(rows: list[dict]) -> dict:
+    by_day: dict = {}
+    for row in rows:
+        by_day.setdefault(row["day"], []).append([v for name in NAMES for v in loss(row, name)])
+    return {day: [fmean(column) for column in zip(*found)] for day, found in sorted(by_day.items())}
+
+
+def week_of(day: date) -> date:
+    return day - timedelta(days=(day.weekday() - SATURDAY) % 7)
+
+
+def resampled(days: dict) -> list[list[float]]:
+    weeks: dict = {}
+    for day, values in days.items():
+        slot = weeks.setdefault(week_of(day), [0.0] * (len(values) + 1))
+        for k, value in enumerate((*values, 1.0)):
+            slot[k] += value
+    totals = [[0.0] * len(next(iter(weeks.values())))]
+    for week in sorted(weeks):
+        totals.append([a + b for a, b in zip(totals[-1], weeks[week])])
+    n, rng, out = len(weeks), random.Random(DRAW_SEED), []
+    size = min(BLOCK_WEEKS, n)
+    for _ in range(DRAWS):
+        total, left = [0.0] * len(totals[0]), n
+        while left:
+            start, take = rng.randrange(n - size + 1), min(size, left)
+            total = [t + b - a for t, a, b in zip(total, totals[start], totals[start + take])]
+            left -= take
+        out.append(total)
     return out
 
 
-def shape(prices: dict, open_days: list[date]) -> dict:
-    days, years, runs, run = [d for d in open_days if d in prices], {}, [], 0
-    jumps = []
-    for a, b in zip(days, days[1:]):
-        same, size = prices[a] == prices[b], abs(math.log(prices[b] / prices[a]))
-        row = years.setdefault(b.year, [0, 0])
-        row[0] += 1
-        row[1] += same
-        run = run + 1 if same else 0
-        runs.append(run)
-        if size > 0.1:
-            jumps.append([b.isoformat(), round(size, 2)])
-    return {"first": days[0].isoformat(), "days": len(days), "years": years, "longestRepeat": max(runs),
-            "over10": len(jumps), "over25": [j for j in jumps if j[1] > MAX_MOVE]}
+def interval(values: list[float], tail: float) -> list[float]:
+    ordered = sorted(values)
+    return [fc.quantile(ordered, tail), fc.quantile(ordered, 1 - tail)]
+
+
+def measure(rows: list[dict]) -> dict:
+    if not rows:
+        return {"codeDays": 0, "days": 0}
+    days = day_means(rows)
+    means = [fmean(column) for column in zip(*days.values())]
+    moving = day_means([r for r in rows if r["moved"]])
+    out = {"codeDays": len(rows), "days": len(days), "weeks": len({week_of(d) for d in days}),
+           "codes": len({r["code"] for r in rows}), "first": min(days).isoformat(), "last": max(days).isoformat(),
+           "repeated": fmean(r["moved"] == 0 for r in rows), "meanMove": fmean(abs(r["moved"]) for r in rows)}
+    draws = resampled(days)
+    for k, name in enumerate(NAMES):
+        out[name] = {"score": means[3 * k], "coverage": means[3 * k + 1], "width": means[3 * k + 2],
+                     "coverageMoving": fmean(v[3 * k + 1] for v in moving.values()) if moving else None}
+    fixed = 3 * NAMES.index("fixed")
+    for k, name in enumerate(NAMES):
+        if name != "fixed":
+            gains = [1 - d[3 * k] / d[fixed] for d in draws]
+            out[name] |= {"gain": 1 - means[3 * k] / means[fixed], "interval95": interval(gains, 0.025),
+                          "interval995": interval(gains, 0.0025)}
+    covered = [d[1] / d[-1] for d in draws]
+    spread = pvariance(covered)
+    out["follows"]["coverage95"] = interval(covered, 0.025)
+    out["independentDays"] = means[1] * (1 - means[1]) / spread if spread else None
+    return out
+
+
+def verdict(earlier: dict, recent: dict, whole: dict) -> dict:
+    checks = {"gainEarlier": earlier["follows"]["interval995"][0] > 0, "gainRecent": recent["follows"]["gain"] > 0,
+              "coverage": COVERAGE_WHOLE[0] <= whole["follows"]["coverage"] <= COVERAGE_WHOLE[1],
+              "coverageRecent": COVERAGE_LAST[0] <= recent["follows"]["coverage"] <= COVERAGE_LAST[1]}
+    return {**checks, "passes": all(checks.values())}
+
+
+def holds_without_repeats(recent: dict, whole: dict) -> bool:
+    return (COVERAGE_WHOLE[0] <= whole["follows"]["coverageMoving"] <= COVERAGE_WHOLE[1]
+            and COVERAGE_LAST[0] <= recent["follows"]["coverageMoving"] <= COVERAGE_LAST[1])
+
+
+def state_sizes(rows: list[dict]) -> dict:
+    sizes: dict = {}
+    for row in rows:
+        sizes.setdefault(row["code"], {}).setdefault(row["state"], []).append(abs(row["moved"]))
+    full = {c: {s: fmean(found[s]) for s in STATES} for c, found in sizes.items() if all(s in found for s in STATES)}
+    return {"byCode": full, "codesRising": sum(f["low"] < f["mid"] < f["high"] for f in full.values()),
+            "codes": len(full), "means": {s: fmean(f[s] for f in full.values()) for s in STATES} if full else None}
+
+
+def study(codes: dict, mapper=map) -> dict:
+    closes = closes_of(codes)
+    days = open_days(closes)
+    found = list(mapper(code_rows, [(code, prices, days) for code, prices in closes.items()]))
+    rows = [row for f in found for row in f["rows"]]
+    edge = sorted({week_of(r["day"]) for r in rows})[-LAST_WEEKS]
+    earlier, recent = [r for r in rows if week_of(r["day"]) < edge], [r for r in rows if week_of(r["day"]) >= edge]
+    measured = {"earlier": measure(earlier), "recent": measure(recent), "whole": measure(rows)}
+    picks = {"coins": lambda r: r["code"] in fc.COINS, "currencies": lambda r: r["code"] not in fc.COINS,
+             "saturdays": lambda r: r["day"].weekday() == SATURDAY, "afterStillDays": lambda r: r["still"],
+             **{f"state_{s}": lambda r, s=s: r["state"] == s for s in STATES}}
+    return {"openDays": len(days), "wrongUnit": {f["code"]: f["wrongUnit"] for f in found if f["wrongUnit"]},
+            "heldBack": {f["code"]: [f["heldBack"], len(f["rows"])] for f in found}, **measured,
+            "verdict": verdict(**measured), "holdsWithoutRepeats": holds_without_repeats(recent=measured["recent"],
+                                                                                          whole=measured["whole"]),
+            "readings": {name: {"earlier": measure([r for r in earlier if pick(r)]),
+                                "recent": measure([r for r in recent if pick(r)])} for name, pick in picks.items()},
+            "stateSizes": {"earlier": state_sizes(earlier), "recent": state_sizes(recent)}}
+
+
+def run(codes: dict) -> dict:
+    with Pool(WORKERS) as pool:
+        return study(codes, pool.map)
+
+
+def rehearse(codes: dict) -> dict:
+    rng, made = random.Random(DRAW_SEED), {}
+    for code, prices in closes_of(codes).items():
+        level, last, series = 1e6, None, {}
+        for day, price in prices.items():
+            level *= math.exp(rng.gauss(0, 0.01)) if price != last else 1
+            series[day.isoformat()], last = [None, level], price
+        made[code] = series
+    run(made)
+    return {}
 
 
 def fetch(env, target: Path, log, http=requests) -> int:
@@ -103,7 +255,7 @@ def seal(body: dict, env, folder: Path) -> int:
     return sealed
 
 
-COMMANDS = {"check": check}
+COMMANDS = {"rehearse": rehearse, "run": run}
 
 
 def main(argv=None, env=None, log=print) -> int:
