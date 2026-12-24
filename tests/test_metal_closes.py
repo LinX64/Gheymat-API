@@ -203,20 +203,14 @@ def seed_backfill(tmp):
             "azadi": {"buy": 4900, "sell": 5000}, "gram": {"price": 1000.0}}})
 
 
-def test_backfill_is_off_by_default_and_turning_it_off_removes_marked_points(tmp_path, monkeypatch):
-    assert mc.HISTORY_BACKFILL_ENABLED is False
+def test_published_history_never_holds_backfilled_points(tmp_path):
     seed_backfill(tmp_path)
     now = datetime(2026, 2, 15, 9, 0, tzinfo=timezone.utc)
     disk = Disk()
     run(tmp_path, disk, [], now)
     plain = disk.docs["v1/history/azadi"]
     assert not any("backfill" in p for p in plain["points"])
-    monkeypatch.setattr(mc, "HISTORY_BACKFILL_ENABLED", True)
-    run(tmp_path, disk, [], now)
-    full = disk.docs["v1/history/azadi"]
-    assert full["days"] == plain["days"] + 30
-    assert [p for p in full["points"] if "backfill" not in p] == plain["points"]
-    assert not any("backfill" in p for p in disk.docs["v1/history/gram"]["points"])
-    monkeypatch.setattr(mc, "HISTORY_BACKFILL_ENABLED", False)
+    marked = [{**p, "date": f"2025-{p['date'][5:]}", "backfill": True} for p in plain["points"]]
+    disk.docs["v1/history/azadi"] = {**plain, "points": marked + plain["points"]}
     run(tmp_path, disk, [], now)
     assert disk.docs["v1/history/azadi"] == plain

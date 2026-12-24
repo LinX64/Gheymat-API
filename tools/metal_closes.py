@@ -13,7 +13,6 @@ from news_archive import tehran_date
 NAME = "metal_closes"
 CODES = ("gram", "mithqal", "ounce", "emami", "azadi", "half", "quarter", "gerami")
 KINDS = ("gold", "coin")
-HISTORY_BACKFILL_ENABLED = False
 BACKFILL_NAME = "metal_backfill"
 BACKFILL_MARK = "backfill"
 SOURCE_KEYS = {"emami": "emami1", "azadi": "azadi1", "half": "azadi1_2", "quarter": "azadi1_4", "gerami": "azadi1g"}
@@ -214,7 +213,6 @@ def run(state_dir, rates, now: datetime, load_doc, write_doc, log=print, store=N
         record_today(store, state_dir, rates, now, log)
         today = tehran_date(now)
         written = 0
-        older = closed_points(store.load(state_dir, BACKFILL_NAME, log), today) if HISTORY_BACKFILL_ENABLED else {}
         for code, points in closed_points(store.load(state_dir, NAME, log), today).items():
             if not points or code in known:
                 continue
@@ -223,8 +221,6 @@ def run(state_dir, rates, now: datetime, load_doc, write_doc, log=print, store=N
             old_points = old.get("points") if isinstance(old, dict) else None
             real = [p for p in old_points or [] if not (isinstance(p, dict) and p.get(BACKFILL_MARK))]
             merged = crypto_history.merge_points(real, points)
-            if code in SOURCE_KEYS:
-                merged = join(merged, older.get(code, []))
             if old_points == merged:
                 continue
             write_doc(logical, {"code": code, "days": len(merged), "points": merged})

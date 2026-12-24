@@ -245,3 +245,14 @@ def test_saved_pound_rate_expires_after_a_week_and_must_be_plausible(tmp_path, c
     saved(tmp_path, **change)
     assert mod.pound_rate(tmp_path, DAY) == expected
     assert mod.pound_rate(None, DAY) is None
+
+
+def test_a_refusal_names_its_reason(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(mod, "archive_shrank", lambda out, daily: (4000, 9))
+    enough = {"rates": [{}] * mod.MIN_DIRECT}
+    assert mod.refusal({"rates": enough["rates"][1:]}, tmp_path, {}) == 2
+    assert f"only {mod.MIN_DIRECT - 1} rates" in capsys.readouterr().err
+    assert mod.refusal(enough, tmp_path, {}) == 3
+    assert "shrank from 4000 to 9 days" in capsys.readouterr().err
+    monkeypatch.setattr(mod, "archive_shrank", lambda out, daily: None)
+    assert mod.refusal(enough, tmp_path, {}) is None

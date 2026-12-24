@@ -208,14 +208,14 @@ def test_a_held_live_row_is_excused_only_when_the_hold_can_end_and_is_saved(monk
     monkeypatch.setattr(mod, "save_guard_state", lambda *args: saved)
     monkeypatch.setattr(mod, "apply_live_first_guards", lambda rows, now, instruments, skip: (seen.append(skip) or rows, 0))
     rows = results(live=100)
-    assert mod.guard_results(rows, {}, [TOMAN], None, {}, NOW, True, set()) == (
+    assert mod.guard_results(rows, {}, [TOMAN], (None, {}), NOW, True, set()) == (
         rows, {"a": {PRIMARY}, "b": {LIVE}}, skipped - {"a"})
     assert seen == [skipped]
 
 
 def test_the_gap_line_names_the_real_limit(capsys):
     rows = [dict(s, rates=[priced("a", value)]) for s, value in zip(results(live=1, primary=1), (100, 110))]
-    mod.guard_results(rows, {}, [coin("a")], None, {}, NOW, False, set())
+    mod.guard_results(rows, {}, [coin("a")], (None, {}), NOW, False, set())
     assert "live: 1 codes 3% apart" in capsys.readouterr().err
 
 
@@ -262,8 +262,8 @@ def test_a_wild_computed_row_is_swapped_for_its_last_value(capsys):
     state = {"kept": {"carried": [mod.STALE_CARRY_SECONDS, NOW - 1]}, "fresh": {"last": 100}}
     computed = [priced("fine", 101), priced("wild", 1000), priced("fresh", 1000)]
     carried = [priced("kept")]
-    got = mod.guard_computed(computed, [priced("passed", 5), priced("blank", None)], carried, last, codes, None, state,
-                             NOW, set())
+    got = mod.guard_computed(computed, [priced("passed", 5), priced("blank", None)], carried, last, codes,
+                             (None, state), NOW, set())
     assert got == [priced("fine", 101), last["wild"]]
     assert carried == [priced("kept"), last["wild"]]
     assert (state["passed"]["last"], state["fine"]["last"]) == (5, 101) and "blank" not in state
