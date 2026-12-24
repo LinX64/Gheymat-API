@@ -44,6 +44,7 @@ All times are Tehran time.
 - If the newest run ended red or timed out, wait (`backoff`): 2 minutes after a single failure, 10 minutes when the run before it failed too. That way a persistent failure does not become one red run a minute.
 - Otherwise dispatch the workflow on `master` (`dispatched`). Outside the window it makes no calls (`closed`).
 - Any `error:*` result makes the cron invocation fail, so it shows as a failure in the Worker's Cron Events. `error:401` or `error:403` usually means the token expired.
+- In the day window, from 10 minutes after opening, the Worker also reads the public file at `FEED_STATUS_URL`. When its `generatedAt` is more than 10 minutes old the minute fails with `error:feed-stale`, and with `error:feed-unreachable` when the file cannot be read. This is the only check from outside the publish runs. It never starts or stops a run.
 - `HOURS` in `wrangler.toml` mirrors the repository variable `GHEYMAT_HOURS`. Change both together.
 
 ## Owner steps

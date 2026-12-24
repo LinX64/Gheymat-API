@@ -13,6 +13,7 @@ const RECORD_SLOTS = [[1, 30], [3, 30], [5, 30]];
 const ACTIVE_WITHIN = 600;
 const FIRST_FAILURE_SECONDS = 120;
 const BACKOFF_SECONDS = 600;
+const STALE_SECONDS = 600;
 const QUIET_CONCLUSIONS = new Set(["success", "cancelled", "skipped"]);
 const API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -140,10 +141,24 @@ export async function tick(env, nowSeconds, fetchFn) {
   }
 }
 
+export async function feedState(env, nowSeconds, fetchFn) {
+  if (!inDayWindow(nowSeconds) || !inDayWindow(nowSeconds - STALE_SECONDS)) return "closed";
+  try {
+    const res = await fetchFn(env.FEED_STATUS_URL, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    if (!res.ok) return "error:feed-unreachable";
+    const { generatedAt } = await res.json();
+    return nowSeconds - seconds(generatedAt) <= STALE_SECONDS ? "fresh" : "error:feed-stale";
+  } catch {
+    return "error:feed-unreachable";
+  }
+}
+
 export default {
   async scheduled(event, env) {
-    const result = await tick(env, event.scheduledTime / 1000, fetch);
-    console.log(result);
-    if (result.startsWith("error:")) throw new Error(result);
+    const nowSeconds = event.scheduledTime / 1000;
+    const results = [await tick(env, nowSeconds, fetch), await feedState(env, nowSeconds, fetch)];
+    console.log(results.join(" "));
+    const errors = results.filter((result) => result.startsWith("error:"));
+    if (errors.length) throw new Error(errors.join(" "));
   },
 };

@@ -4,6 +4,7 @@
 
 - Publish runs install the deploy tool from the saved downloads first, so a slow package registry delays them less.
 - Security problems can be reported privately. See `SECURITY.md`.
+- The scheduler reports an error when the public feed is more than 10 minutes old in open hours. It takes effect with the next scheduler deploy.
 - The scheduler waits 2 minutes instead of 10 after a single failed run. It takes effect with the next scheduler deploy.
 - The scheduler starts the nightly day record, with two retries. It takes effect with the next scheduler deploy.
 - The nightly report says which share of publishes in open hours had the price sources in agreement, over up to 30 days.
