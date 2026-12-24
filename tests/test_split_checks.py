@@ -117,7 +117,10 @@ def test_the_clean_share_is_rounded_down():
     assert sc.line({}) == "report: agreement days=0 publishes=0 compared=0 clean_percent=none"
 
 
-def serve(line=sc.output_line(True, True), start=OPEN_NOW, **script):
+OPEN_LINE = sc.output_line(True, True)
+
+
+def serve(line=OPEN_LINE, start=OPEN_NOW, **script):
     loop, env = make(10, GHEYMAT_STATE_DIR=STATE)
     env.t = start
     env.outputs["prices"] = line

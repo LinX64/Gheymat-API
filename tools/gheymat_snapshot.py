@@ -232,12 +232,11 @@ def _publish(args) -> int:
     session = requests.Session()
     now = time.time()
     quiet = live_first_active(now) and live_guard.is_quiet(feed_sources._LIVE_STATE, now)
-    results, live_first = collect_planned(session, instruments, now, quiet)
-    collected = results
+    collected, live_first = collect_planned(session, instruments, now, quiet)
     previous, last_rows = load_previous(out)
     guard = open_guard(last_rows)
     accepted: set[str] = set()
-    results, conflicts, held_live = guard_results(results, last_rows, instruments, guard, now, live_first, accepted)
+    results, conflicts, held_live = guard_results(collected, last_rows, instruments, guard, now, live_first, accepted)
     live_snap = next((s for s in results if s["source"] == LIVE_NAME), None)
     if live_snap is not None:
         conflicts.update({c: {PRIMARY_NAME} for c in held_live})
