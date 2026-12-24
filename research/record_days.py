@@ -19,6 +19,7 @@ from statistics import fmean, median
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import closed_hours as ch
 import live_prices as lp
+import live_ranges as lr
 import saved_record
 
 fc, nd, DAY = lp.fc, lp.nd, lp.DAY
@@ -26,6 +27,9 @@ SIGNAL = lp.SIGNAL
 FIRST_DAY, LAST_DAY = date(2025, 10, 20), date(2026, 12, 23)
 SETTLED = clock(20, 0)
 FROZEN_HOURS = timedelta(hours=8)
+COINS_STILL = timedelta(hours=3)
+VIEWS_FROM = date(2026, 11, 9)
+READERS = 8
 MIN_DAYS = 120
 BLOCK_WEEKS = 2
 DRAWS, DRAW_SEED = 10_000, 20261225
@@ -39,12 +43,30 @@ NULL_SPREAD = 0.5
 WORKERS = 4
 
 
-def merged(record: dict, live: dict) -> dict:
+class Series:
+    def __init__(self, points: dict, saved: dict):
+        rows = sorted(points.items())
+        self.moments, self.prices = [m for m, _ in rows], [p for _, p in rows]
+        self.saved = [saved.get(m) for m in self.moments]
+
+    def known(self, start: datetime, cutoff: datetime, stamp_only: bool) -> dict:
+        chosen = range(bisect_left(self.moments, start), bisect_right(self.moments, cutoff))
+        return {self.moments[i]: self.prices[i] for i in chosen
+                if stamp_only or (self.saved[i] is not None and self.saved[i] <= cutoff)}
+
+
+def utc(moment: float) -> datetime:
+    return datetime.fromtimestamp(moment, timezone.utc)
+
+
+def merged(record: dict, live: dict, seen: dict) -> dict:
     out = {}
     for code in (*fc.COINS, SIGNAL):
         points = {**dict(live.get(code, [])), **record["points"].get(code, {})}
-        out[code] = {datetime.fromtimestamp(m, timezone.utc): p for m, p in sorted(points.items())
-                     if FIRST_DAY - DAY <= datetime.fromtimestamp(m, lp.TEHRAN).date() <= LAST_DAY}
+        kept = {utc(m): p for m, p in sorted(points.items())
+                if FIRST_DAY - DAY <= utc(m).astimezone(lp.TEHRAN).date() <= LAST_DAY}
+        saved = {utc(m): t for m, t in seen.get(code, {}).items()}
+        out[code] = Series(kept, saved | {utc(m): utc(t) for m, t in record["saved"].get(code, {}).items()})
     return out
 
 
@@ -61,64 +83,52 @@ def marked(points: dict) -> dict:
     return {m: {"stamp": m.isoformat(), "price": p} for m, p in points.items()}
 
 
-class Quotes:
-    def __init__(self, points: dict):
-        self.moments, self.prices = list(points), list(points.values())
-
-    def at(self, moment: datetime) -> float | None:
-        i = bisect_right(self.moments, moment) - 1
-        return self.prices[i] if i >= 0 else None
-
-    def between(self, start: datetime, end: datetime) -> list[float]:
-        return self.prices[bisect_left(self.moments, start):bisect_right(self.moments, end)]
-
-
-def alive(quotes: Quotes, stamp: str) -> bool:
+def alive(signal: dict, stamp: str) -> bool:
     moment = datetime.fromisoformat(stamp)
-    return len(set(quotes.between(moment - FROZEN_HOURS, moment))) > 1
+    return len({p for m, p in signal.items() if moment - FROZEN_HOURS <= m <= moment}) > 1
 
 
-def coin_day(prices: dict, coin: Quotes, signal: dict, quotes: Quotes, opened: date, day: date) -> dict:
-    cutoff = lp.at(day, lp.CUTOFF)
+def coin_day(coin: dict, signal: dict, actual: float | None, opened: date, day: date) -> dict:
+    cutoff, prices = lp.at(day, lp.CUTOFF), closes_of(coin)
     gaps = any(opened + DAY * n not in prices for n in range((day - opened).days))
     last = None if gaps else lp.last_change(prices, opened, day)
-    if last is None or day not in prices:
+    if last is None or actual is None:
         return {"failed": "previousClose"}
-    start = lp.nearest(signal, lp.at(last, lp.CLOSE), cutoff)
-    end = lp.nearest(signal, cutoff, cutoff)
+    start = lp.nearest(marked(signal), lp.at(last, lp.CLOSE), cutoff)
+    end = lp.nearest(marked(signal), cutoff, cutoff)
     if start is None:
         return {"failed": "start"}
     if end is None:
         return {"failed": "end"}
-    if not alive(quotes, start["stamp"]):
+    if not alive(signal, start["stamp"]):
         return {"failed": "alive"}
-    if coin.at(cutoff) != prices[last]:
+    if list(coin.values())[-1] != prices[last]:
         return {"failed": "still"}
-    return {"failed": None, "last": last, "start": start, "end": end, "basis": prices[last], "actual": prices[day]}
+    return {"failed": None, "last": last, "start": start, "end": end, "basis": prices[last], "actual": actual}
 
 
-def candidates(points: dict) -> tuple[dict, list[date], list[date]]:
-    closes = {code: closes_of(points[code]) for code in fc.COINS}
-    opened = nd.open_days(closes)
-    weekdays = sorted({d for prices in closes.values() for d in prices if d.weekday() != fc.FRIDAY and d >= FIRST_DAY})
-    return closes, opened, weekdays
+def coins_stood_still(coins: list[dict], opened: date) -> bool:
+    evening = lp.at(opened, lp.CLOSE)
+    return all(len({p for m, p in coin.items() if evening - COINS_STILL <= m <= evening}) <= 1 for coin in coins)
 
 
-def days_of(points: dict) -> list[dict]:
-    closes, opened, weekdays = candidates(points)
-    signal, quotes = marked(points[SIGNAL]), Quotes(points[SIGNAL])
-    coins, out = {code: Quotes(points[code]) for code in fc.COINS}, []
-    for day in weekdays:
+def days_of(series: dict, stamp_only: bool = False) -> list[dict]:
+    closes = {c: closes_of(dict(zip(series[c].moments, series[c].prices))) for c in fc.COINS}
+    opened, out = nd.open_days(closes), []
+    for day in sorted({d for prices in closes.values() for d in prices if d.weekday() != fc.FRIDAY and d >= FIRST_DAY}):
         i = bisect_left(opened, day) - 1
-        if i >= 0:
-            found = {c: coin_day(closes[c], coins[c], signal, quotes, opened[i], day) for c in fc.COINS}
-            out.append({"day": day, "previous": opened[i], "open": day in set(opened), "coins": found})
+        if i < 0:
+            continue
+        window = lp.at(opened[i], clock(0, 0)) - FROZEN_HOURS, lp.at(day, lp.CUTOFF)
+        known = {code: series[code].known(*window, stamp_only) for code in (*fc.COINS, SIGNAL)}
+        found = {c: coin_day(known[c], known[SIGNAL], closes[c].get(day), opened[i], day) for c in fc.COINS}
+        out.append({"day": day, "previous": opened[i], "open": day in set(opened), "coins": found,
+                    "stoodStill": coins_stood_still([known[c] for c in fc.COINS], opened[i])})
     return out
 
 
-def spacing(points: dict) -> dict:
+def spacing(moments: list[datetime]) -> dict:
     by_month: dict = {}
-    moments = list(points)
     for before, after in zip(moments, moments[1:]):
         by_month.setdefault(after.strftime("%Y-%m"), []).append((after - before).total_seconds() / 60)
     return {month: {"points": len(gaps), "median": median(gaps), "p90": fc.quantile(sorted(gaps), 0.9)}
@@ -135,19 +145,26 @@ def usable_days(days: list[dict]) -> list[date]:
     return [d["day"] for d in days if any(found["failed"] is None for found in d["coins"].values())]
 
 
-def counts(points: dict) -> dict:
-    days = days_of(points)
+def end_age(days: list[dict]) -> dict:
+    ages = sorted(-next(f["end"]["minutesOff"] for f in d["coins"].values() if f["failed"] is None) for d in days)
+    return {"median": median(ages), "p90": fc.quantile(ages, 0.9), "within45": sum(a <= CLOSE_BY for a in ages)}
+
+
+def counts(series: dict, stamp_only: bool = False) -> dict:
+    days = days_of(series, stamp_only)
     opened, quiet = [d for d in days if d["open"]], [d for d in days if not d["open"]]
     months = sorted({d["day"].strftime("%Y-%m") for d in days})
-    usable = usable_days(opened)
+    usable = set(usable_days(opened))
+    used = [d for d in opened if d["day"] in usable]
     return {"openDays": len(opened), "usableDays": len(usable), "quietWeekdays": len(quiet),
             "usableQuietDays": len(usable_days(quiet)), "weeks": len({ch.week_of(d) for d in usable}),
-            "afterClosure": sum((d["day"] - d["previous"]).days > 1 for d in opened if d["day"] in set(usable)),
+            "afterClosure": sum((d["day"] - d["previous"]).days > 1 for d in used),
+            "coinsStoodStill": sum(d["stoodStill"] for d in used), "endAgeMinutes": end_age(used) if used else None,
             "byMonth": {m: {"open": len(found := [d for d in opened if d["day"].strftime("%Y-%m") == m]),
                             "usableDays": len(usable_days(found)), **funnel(found)} for m in months},
             "byCoin": {c: funnel(opened, c) for c in fc.COINS},
-            "coinsPerUsableDay": Counter(sum(f["failed"] is None for f in d["coins"].values()) for d in opened),
-            "signalSpacing": spacing(points[SIGNAL]), "coinSpacing": spacing(points[fc.COINS[0]])}
+            "coinsPerUsableDay": Counter(sum(f["failed"] is None for f in d["coins"].values()) for d in used),
+            "signalSpacing": spacing(series[SIGNAL].moments)}
 
 
 def drawn_gains(weeks: list[tuple[float, float]], draws: int, seed: int = DRAW_SEED) -> list[float]:
@@ -216,17 +233,18 @@ def verdict(main_part: dict, with_quiet: dict, near: dict) -> dict:
     return {"legs": legs, "result": result, "passes": all(legs.values())}
 
 
-def readings(opened: list[dict]) -> dict:
+def readings(opened: list[dict], stamp_only: list[dict]) -> dict:
     parts = {"afterClosure": lambda d: (d["day"] - d["previous"]).days > 1,
              "ordinary": lambda d: (d["day"] - d["previous"]).days == 1,
-             "recorded": lambda d: d["day"] < PUBLISHED_FROM, "published": lambda d: d["day"] >= PUBLISHED_FROM}
+             "recorded": lambda d: d["day"] < PUBLISHED_FROM, "published": lambda d: d["day"] >= PUBLISHED_FROM,
+             "coinsStoodStill": lambda d: d["stoodStill"], "coinsMoved": lambda d: not d["stoodStill"]}
     return {**{name: summary(day_errors([d for d in opened if keep(d)])) for name, keep in parts.items()},
             "byCoin": {c: summary(day_errors(opened, codes=(c,))) for c in fc.COINS},
-            "slopeOne": summary(day_errors(opened, slope=1.0))}
+            "slopeOne": summary(day_errors(opened, slope=1.0)), "stampOnly": summary(day_errors(stamp_only))}
 
 
-def decide(points: dict) -> dict:
-    days = days_of(points)
+def decide(series: dict) -> dict:
+    days = days_of(series)
     opened = [d for d in days if d["open"]]
     errors = day_errors(opened)
     if len(errors) < MIN_DAYS:
@@ -234,49 +252,40 @@ def decide(points: dict) -> dict:
     parts = {"main": summary(errors), "withQuietDays": summary(day_errors(days)),
              "punctual": summary(day_errors(opened, wanted=punctual))}
     return {**parts, "verdict": verdict(parts["main"], parts["withQuietDays"], parts["punctual"]),
-            "readings": readings(opened)}
+            "readings": readings(opened, [d for d in days_of(series, stamp_only=True) if d["open"]])}
 
 
-def rehearse(points: dict) -> dict:
-    rng, level, made = random.Random(DRAW_SEED), 0.0, {}
-    for moment in points[SIGNAL]:
-        level += rng.gauss(0, 0.002)
-        made[moment] = math.exp(level)
-    decide({**points, SIGNAL: made})
-    return {}
+def pushes(hub) -> list[tuple[datetime, str]]:
+    out, url, params = [], "/activity", {"ref": "refs/heads/gh-pages", "time_period": "quarter", "per_page": 100}
+    while url:
+        reply = hub.get(url, **params)
+        out += [(lp.moment(item["timestamp"]), item["after"]) for item in reply.json()]
+        url, params = reply.links.get("next", {}).get("url"), {}
+        if out and out[-1][0] < lp.at(VIEWS_FROM, clock(0, 0)):
+            break
+    return sorted(out)
 
 
-def fat(rng: random.Random, freedom: int = 4) -> float:
-    return rng.gauss(0, 1) / math.sqrt(rng.gammavariate(freedom / 2, 2) / freedom) / math.sqrt(freedom / (freedom - 2))
-
-
-def sample(job: tuple) -> tuple[float, bool, bool]:
-    share, slope, per_week, seed = job
-    rng, mood, weeks = random.Random(seed), 0.0, []
-    spread = math.sqrt(share) / slope if slope else NULL_SPREAD
-    for size in per_week:
-        flat = made = 0.0
-        for _ in range(size):
-            mood = 0.9 * mood + rng.gauss(0, 0.2)
-            moved = spread * math.exp(mood) * fat(rng)
-            local = slope * moved + math.sqrt(1 - share) * math.exp(mood) * fat(rng)
-            flat += abs(local)
-            made += abs(local - lp.SLOPE * moved)
-        weeks.append((flat, made))
-    draws = drawn_gains(weeks, SAMPLE_DRAWS, seed)
-    gain = 1 - sum(m for _, m in weeks) / sum(f for f, _ in weeks)
-    return gain, lower_end(draws, STRICT) > 0, lower_end(draws, USUAL) > 0
-
-
-def power(days: list[date]) -> list[dict]:
-    per_week, out = list(Counter(ch.week_of(d) for d in days).values()), []
-    with Pool(WORKERS) as pool:
-        for share, slope in SHARES:
-            found = pool.map(sample, [(share, slope, per_week, seed) for seed in range(SAMPLES)], chunksize=10)
-            gains, strict, usual = zip(*found)
-            out.append({"explained": share, "trueSlope": slope, "meanGain": fmean(gains), "passes": fmean(strict),
-                        "above95": fmean(usual)})
+def morning_views(found: list[tuple[datetime, str]]) -> list[tuple[datetime, str]]:
+    out, moments, day = [], [m for m, _ in found], VIEWS_FROM
+    while day <= LAST_DAY:
+        cutoff = lp.at(day, lp.CUTOFF)
+        i = bisect_right(moments, cutoff) - 1
+        if i >= 0 and cutoff - moments[i] <= DAY:
+            out.append(found[i])
+        day += DAY
     return out
+
+
+def first_seen(views: list[tuple[datetime, str]], read) -> dict:
+    jobs = [(moment, ref, code) for moment, ref in views for code in (*fc.COINS, SIGNAL)]
+    seen: dict = {}
+    with ThreadPoolExecutor(READERS) as pool:
+        docs = pool.map(lambda job: ch.samples(read(job[1], f"v1/intraday/{job[2]}")), jobs)
+        for (moment, _, code), points in zip(jobs, docs):
+            for stamp in points:
+                seen.setdefault(code, {}).setdefault(stamp, moment)
+    return seen
 
 
 def load(env) -> dict:
@@ -290,14 +299,26 @@ def load(env) -> dict:
 
     with ThreadPoolExecutor(2) as pool:
         record = pool.submit(saved_record.load, env["GITHUB_REPOSITORY"])
+        seen = first_seen(morning_views(pushes(lr.GitHub(env))), read)
         live = {code: published(code) for code in (*fc.COINS, SIGNAL)}
-        return merged(record.result(), live)
+        return merged(record.result(), live, seen)
 
 
-def count(points: dict) -> dict:
-    found = counts(points)
-    days = usable_days([d for d in days_of(points) if d["open"]])
-    return {**found, "power": power(days) if days else None}
+def count(series: dict) -> dict:
+    days = usable_days([d for d in days_of(series) if d["open"]])
+    stamped = counts(series, stamp_only=True)
+    return {**counts(series), "stampOnly": {k: stamped[k] for k in ("usableDays", "endAgeMinutes")},
+            "power": power(days) if days else None}
+
+
+def rehearse(series: dict) -> dict:
+    rng, level, made = random.Random(DRAW_SEED), 0.0, []
+    for _ in series[SIGNAL].moments:
+        level += rng.gauss(0, 0.002)
+        made.append(math.exp(level))
+    signal = Series(dict(zip(series[SIGNAL].moments, made)), dict(zip(series[SIGNAL].moments, series[SIGNAL].saved)))
+    decide({**series, SIGNAL: signal})
+    return {}
 
 
 COMMANDS = {"count": count, "rehearse": rehearse, "run": decide}

@@ -19,7 +19,7 @@ def git(folder: Path, *args: str, text: str | None = None) -> str:
                           check=True).stdout
 
 
-def add(found: dict, raw: bytes) -> None:
+def add(found: dict, raw: bytes, saved: int) -> None:
     try:
         doc = json.loads(raw)
     except ValueError:
@@ -39,9 +39,10 @@ def add(found: dict, raw: bytes) -> None:
             else:
                 moment = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
                 found["points"].setdefault(code, {}).setdefault(moment, float(price))
+                found["saved"].setdefault(code, {}).setdefault(moment, saved)
 
 
-def versions(log: str) -> list[str]:
+def versions(log: str) -> dict[str, int]:
     rows, stamp = [], 0
     for line in log.splitlines():
         if line.startswith("@"):
@@ -50,7 +51,10 @@ def versions(log: str) -> list[str]:
             blob = line.split()[3]
             if set(blob) != {"0"}:
                 rows.append((stamp, blob))
-    return list(dict.fromkeys(blob for _, blob in sorted(rows, key=lambda row: row[0])))
+    first: dict = {}
+    for saved, blob in sorted(rows, key=lambda row: row[0]):
+        first.setdefault(blob, saved)
+    return first
 
 
 def blobs(folder: Path, names: list[str]):
@@ -67,7 +71,7 @@ def blobs(folder: Path, names: list[str]):
 
 
 def load(repository: str) -> dict:
-    found: dict = {"daily": {}, "points": {}}
+    found: dict = {"daily": {}, "points": {}, "saved": {}}
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
         git(folder, "init", "-q", "--bare")
@@ -77,6 +81,6 @@ def load(repository: str) -> dict:
                              "--format=@%ct", TIP, "--", *FILES))
         git(folder, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
             "--filter=blob:none", "--stdin", "origin", text="\n".join(names) + "\n")
-        for raw in blobs(folder, names):
-            add(found, raw)
+        for saved, raw in zip(names.values(), blobs(folder, list(names))):
+            add(found, raw, saved)
     return found

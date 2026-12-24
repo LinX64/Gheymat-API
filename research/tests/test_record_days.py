@@ -36,8 +36,12 @@ def made_up():
             "usdt": half_hours(THURSDAY, MONDAY, lambda t: 50 + t.day + t.hour / 100)}
 
 
+def ready(points, delay=timedelta(minutes=5)):
+    return {code: rd.Series(found, {m: m + delay for m in found}) for code, found in points.items()}
+
+
 def by_day(points):
-    return {d["day"]: d for d in rd.days_of(points)}
+    return {d["day"]: d for d in rd.days_of(ready(points))}
 
 
 def test_the_rules_are_fixed():
@@ -69,12 +73,12 @@ def test_each_missing_input_is_counted_under_its_own_step(change, step):
 
 
 def test_the_counts_hold_no_price_relation():
-    out = rd.counts(made_up())
+    out = rd.counts(ready(made_up()))
     assert (out["openDays"], out["usableDays"], out["quietWeekdays"], out["usableQuietDays"]) == (2, 2, 1, 1)
     assert out["byCoin"]["half"]["usable"] == 2 and out["afterClosure"] == 2
     assert out["signalSpacing"]["2026-01"]["median"] == 30
     assert set(out) == {"openDays", "usableDays", "quietWeekdays", "usableQuietDays", "weeks", "afterClosure", "byMonth",
-                        "byCoin", "coinsPerUsableDay", "signalSpacing", "coinSpacing"}
+                        "byCoin", "coinsPerUsableDay", "signalSpacing", "coinsStoodStill", "endAgeMinutes"}
 
 
 def test_the_power_estimate_rises_with_the_effect(monkeypatch):
@@ -89,7 +93,7 @@ def test_the_log_shows_only_a_status(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(rd, "power", lambda days: [])
     lines = []
-    for command, days in (("count", made_up()), ("rehearse", season(0.0)), ("run", season(0.0))):
+    for command, days in (("count", ready(made_up())), ("rehearse", ready(season(0.0))), ("run", ready(season(0.0)))):
         assert rd.main([command], {rd.ch.OWNER_KEY: "CQ" + "A" * 41 + "="}, lines.append, lambda _, d=days: d) == 0
     assert [line.rsplit(" ", 1)[0] for line in lines] == [
         "record: count sealed 1 seconds", "record: rehearse sealed 0 seconds", "record: run sealed 1 seconds"]
@@ -119,21 +123,22 @@ def season(slope, seed=1, length=240, step=0.003, noise=0.01, own=0.0, jump=None
 
 
 def test_no_effect_fails():
-    out = rd.decide(season(0.0))
+    out = rd.decide(ready(season(0.0)))
     assert out["main"]["days"] > 190 and out["verdict"]["passes"] is False
 
 
 def test_a_useful_effect_passes_and_every_part_is_reported():
-    out = rd.decide(season(0.6, own=0.002))
+    out = rd.decide(ready(season(0.6, own=0.002)))
     assert out["verdict"] == {"legs": {"main": True, "withQuietDays": True, "punctual": True}, "result": "pass",
                               "passes": True}
     assert out["main"]["strict"][0] < out["main"]["usual"][0] < out["main"]["gain"]
-    assert set(out["readings"]) == {"afterClosure", "ordinary", "recorded", "published", "byCoin", "slopeOne"}
+    assert set(out["readings"]) == {"afterClosure", "ordinary", "recorded", "published", "byCoin", "slopeOne",
+                                    "stampOnly", "coinsStoodStill", "coinsMoved"}
     assert out["readings"]["afterClosure"]["days"] + out["readings"]["ordinary"]["days"] == out["main"]["days"]
 
 
 def test_one_huge_day_cannot_carry_a_pass():
-    out = rd.decide(season(0.0, step=0.0005, jump=date(2026, 2, 4)))
+    out = rd.decide(ready(season(0.0, step=0.0005, jump=date(2026, 2, 4))))
     assert out["main"]["gain"] > 0.02
     assert out["main"]["strict"][0] <= 0 and out["verdict"]["passes"] is False
 
@@ -145,7 +150,7 @@ def test_a_move_above_the_limit_is_left_out_for_both():
 
 
 def test_five_coins_that_move_together_count_as_one():
-    out = rd.decide(season(0.6))
+    out = rd.decide(ready(season(0.6)))
     alone = out["readings"]["byCoin"]["emami"]
     assert alone["days"] == out["main"]["days"]
     for name in ("gain", "strict", "usual"):
@@ -154,7 +159,7 @@ def test_five_coins_that_move_together_count_as_one():
 
 def test_a_close_recorded_after_the_evening_is_the_basis_of_the_next_day():
     points = season(0.6, late=21)
-    found = {d["day"]: d for d in rd.days_of(points)}
+    found = {d["day"]: d for d in rd.days_of(ready(points))}
     monday, sunday = date(2026, 1, 5), date(2026, 1, 4)
     row = found[monday]["coins"]["half"]
     assert row["failed"] is None and row["basis"] == points["half"][tehran(sunday, 23, 15)]
@@ -166,19 +171,19 @@ def test_a_close_recorded_after_midnight_drops_the_coin_and_keeps_the_day():
     monday, sunday = date(2026, 1, 5), date(2026, 1, 4)
     for hour in range(11, 24):
         points["half"][tehran(sunday, hour, 15)] = points["half"][tehran(sunday, 0, 15)]
-    found = {d["day"]: d["coins"] for d in rd.days_of(points)}[monday]
+    found = {d["day"]: d["coins"] for d in rd.days_of(ready(points))}[monday]
     assert found["half"]["failed"] == "still" and found["emami"]["failed"] is None
 
 
 def test_nothing_after_nine_changes_a_forecast():
     points, day = season(0.6), date(2026, 1, 5)
     later = {**points, "usdt": {m: p * (3 if m > tehran(day, 9) else 1) for m, p in points["usdt"].items()}}
-    parts = [next(d for d in rd.days_of(p) if d["day"] == day)["coins"] for p in (points, later)]
+    parts = [next(d for d in rd.days_of(ready(p)) if d["day"] == day)["coins"] for p in (points, later)]
     assert parts[0] == parts[1]
 
 
 def test_too_few_days_give_no_score():
-    assert rd.decide(season(0.6, length=100)) == {"days": rd.decide(season(0.6, length=100))["days"],
+    assert rd.decide(ready(season(0.6, length=100))) == {"days": rd.decide(ready(season(0.6, length=100)))["days"],
                                                   "result": "stopped: too few days"}
 
 
@@ -196,5 +201,60 @@ def test_a_pass_needs_all_three(parts, result):
     assert out["result"] == result and out["passes"] is (result == "pass")
 
 
-def test_the_study_is_off_until_the_rules_are_checked():
-    assert 'STEP: "off"' in (ROOT / ".github/workflows/record-study.yml").read_text()
+
+def test_a_point_saved_after_nine_is_not_the_end_point():
+    points, day = made_up(), SATURDAY
+    series = ready(points)
+    late = {m: m + timedelta(minutes=5 if m <= tehran(day, 7) else 180) for m in points["usdt"]}
+    series["usdt"] = rd.Series(points["usdt"], late)
+    row, stamped = ({d["day"]: d for d in rd.days_of(series, only)}[day]["coins"]["emami"] for only in (False, True))
+    assert row["end"]["minutesOff"] == -135 and stamped["end"]["minutesOff"] == -15
+    changed = {m: p * (2 if tehran(day, 7) < m else 1) for m, p in points["usdt"].items()}
+    series["usdt"] = rd.Series(changed, late)
+    assert {d["day"]: d for d in rd.days_of(series)}[day]["coins"]["emami"] == row
+
+
+@pytest.mark.parametrize("code, step", [("usdt", "start"), ("emami", "previousClose")])
+def test_the_start_and_the_last_close_must_be_saved_by_nine_too(code, step):
+    points, series = made_up(), ready(made_up())
+    from_, until = tehran(THURSDAY, 17), tehran(FRIDAY, 1)
+    series[code] = rd.Series(points[code], {m: tehran(SATURDAY, 9, 1) if from_ < m < until else m for m in points[code]})
+    assert {d["day"]: d for d in rd.days_of(series)}[SATURDAY]["coins"]["emami"]["failed"] == step
+
+
+def test_a_point_never_seen_saved_counts_only_in_the_stamp_only_reading():
+    series = ready(made_up())
+    series["usdt"] = rd.Series(made_up()["usdt"], {})
+    assert rd.counts(series)["usableDays"] == 0 and rd.counts(series, stamp_only=True)["usableDays"] == 2
+
+
+def test_evenings_without_a_coin_change_are_told_apart():
+    points = made_up()
+    assert by_day(points)[SATURDAY]["stoodStill"] is True
+    points["half"][tehran(THURSDAY, 19, 45)] = 99
+    assert by_day(points)[SATURDAY]["stoodStill"] is False
+
+
+def test_the_view_of_a_day_is_the_last_publication_by_nine():
+    day = date(2026, 12, 7)
+    found = [(tehran(day, 8, 50), "a"), (tehran(day, 8, 59), "b"), (tehran(day, 9, 1), "c")]
+    assert (tehran(day, 8, 59), "b") in rd.morning_views(found) and len(rd.morning_views(found)) == 2
+
+
+def test_a_published_point_is_dated_by_the_first_view_that_holds_it():
+    stamp = "2026-12-06T17:00:00Z"
+    docs = {"a": {"points": []}, "b": {"points": [{"ts": stamp, "price": 5}]}, "c": {"points": [{"ts": stamp, "price": 5}]}}
+    views = [(tehran(date(2026, 12, n), 8, 59), ref) for n, ref in ((6, "a"), (7, "b"), (8, "c"))]
+    seen = rd.first_seen(views, lambda ref, logical: docs[ref])
+    assert seen["usdt"] == {lp.moment(stamp).timestamp(): views[1][0]}
+
+
+def test_saved_points_carry_the_time_of_their_first_commit():
+    old, new, none = "a" * 40, "b" * 40, "0" * 40
+    log = f"@20\n\n:100644 100644 {old} {new} M\tx\n@10\n\n:000000 100644 {none} {old} A\tx\n"
+    assert rd.saved_record.versions(log) == {old: 10, new: 20}
+    found = {"daily": {}, "points": {}, "saved": {}}
+    raw = b'[{"ab": "usdt", "ps": [{"sp": 7, "ts": "2026-01-02T10:28:51Z"}]}]'
+    for saved in (100, 200):
+        rd.saved_record.add(found, raw, saved)
+    assert list(found["saved"]["usdt"].values()) == [100]
