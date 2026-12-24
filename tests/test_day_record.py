@@ -251,10 +251,10 @@ def test_missing_earlier_days_are_counted_and_today_is_still_sealed():
     assert lines[0] == "::warning::day record: earlier files with problems 0, missed days 1"
 
 
-def test_the_oldest_readable_copy_of_a_day_wins():
+def test_only_a_readable_copy_of_a_day_counts():
     seal_day(NIGHT)
     good = kept()["2026-12-23.bin"]
-    other = dr.sealed({**body(WEDNESDAY), "made": "later"}, KEYS)
+    other = dr.sealed({**body(WEDNESDAY), "made": tehran(THURSDAY, 2).isoformat()}, KEYS)
     archives = ({"2026-12-23.bin": b"damaged"}, {"2026-12-23.bin": good}, {"2026-12-23.bin": other, "x.txt": b""},
                 None)
     files, records, problems = dr.stored_days(Hub(*archives), KEYS)

@@ -38,7 +38,7 @@ WRONG_UNIT = math.log(2)
 MAX_REPEATS = 1 - fc.BAND
 HEADLINE_FIELDS = ("id", "first_seen", "category", "model_effect", "model_confidence")
 PUBLISHED_FIELDS = ("method", "basis", "target", "generatedAt", "low", "likely", "high")
-REQUIRED = frozenset({"day", "history", "forecasts"})
+REQUIRED = frozenset({"day", "made", "history", "forecasts"})
 INFO = b"day-record"
 ARTIFACT = "day-record"
 MEMBER = re.compile(r"(\d{4}-\d{2}-\d{2})\.bin")
@@ -183,20 +183,31 @@ def saved(logical: str) -> dict | None:
     return gheymat_seal.load_published(DIST, logical, gheymat_reader.Reader.from_env())
 
 
-def saved_inputs(day: date) -> tuple[dict, dict]:
+def saved_inputs(day: date, problems: list[str]) -> tuple[dict, dict]:
     daily = saved("v1/daily.json")
     if not daily or not daily.get("codes"):
         raise NotReady("no saved history")
-    docs = {code: saved(f"v1/intraday/{code}") or {} for code in CODES}
-    newest = max((local(p["ts"]) for doc in docs.values() for p in doc.get("points", [])), default=None)
-    if newest is None or newest < datetime.combine(day, COMPLETE, TEHRAN):
+    found = {code: saved(f"v1/intraday/{code}") for code in CODES}
+    docs = {code: doc or {} for code, doc in found.items()}
+    complete = datetime.combine(day, COMPLETE, TEHRAN)
+    early = [code for code, doc in docs.items() if all(local(p["ts"]) < complete for p in day_points(doc, day))]
+    if len(early) == len(CODES):
         raise NotReady("saved points stop before the end of the day")
+    problems += [f"intraday missing {code}" if found[code] is None else f"points stop early {code}" for code in early]
     return daily, docs
 
 
-def published_forecasts() -> dict:
-    docs = {code: saved(f"v1/ai/forecast/{code}") for code in CODES}
-    return {code: {k: doc.get(k) for k in PUBLISHED_FIELDS} for code, doc in docs.items() if doc}
+def published_forecasts(day: date, problems: list[str]) -> dict:
+    out = {}
+    for code in CODES:
+        doc = saved(f"v1/ai/forecast/{code}")
+        if not doc:
+            problems.append(f"forecast missing {code}")
+            continue
+        if local(doc["generatedAt"]).date() > day:
+            problems.append(f"forecast after day {code}")
+        out[code] = {k: doc.get(k) for k in PUBLISHED_FIELDS}
+    return out
 
 
 def headlines(env, day: date, problems: list[str]) -> list[dict]:
@@ -210,19 +221,23 @@ def headlines(env, day: date, problems: list[str]) -> list[dict]:
         return []
 
 
-def hourly_points(fetch, problems: list[str]) -> list[list]:
+def hourly_points(fetch, day: date, problems: list[str]) -> list[list]:
     try:
         rows = fetch(requests.Session())
-        return sorted([stamp, p.get("sp"), p.get("bp")]
-                      for row in rows if isinstance(row, dict) and row.get("ab") == TETHER
-                      for p in row.get("ps") or [] if (stamp := gheymat_snapshot.normalize_ts(p.get("ts"))))
+        points = sorted([stamp, p.get("sp"), p.get("bp")]
+                        for row in rows if isinstance(row, dict) and row.get("ab") == TETHER
+                        for p in row.get("ps") or []
+                        if (stamp := gheymat_snapshot.normalize_ts(p.get("ts"))) and local(stamp).date() <= day)
+        if not points:
+            problems.append("hourly missing")
+        return points
     except Exception as e:
         problems.append(f"hourly {type(e).__name__}")
         return []
 
 
 def build(env, day: date, now: datetime, fetch, records: list[dict], problems: list[str]) -> dict:
-    daily, docs = saved_inputs(day)
+    daily, docs = saved_inputs(day, problems)
     known = replay([r for r in records if r["day"] < day.isoformat()])
     no_history = [code for code in CODES if code not in daily["codes"]]
     history = {code: used_history(code, daily, docs[code], day) for code in CODES}
@@ -234,12 +249,12 @@ def build(env, day: date, now: datetime, fetch, records: list[dict], problems: l
         "made": now.isoformat(),
         "points": {code: day_points(docs[code], day) for code in CODES},
         "closes": {code: {"price": found[0], "ts": found[1]} for code, found in closes.items() if found},
-        "hourly": hourly_points(fetch, problems),
+        "hourly": hourly_points(fetch, day, problems),
         "headlines": headlines(env, day, problems),
         "history": {code: changed(known.get(code, {}), history[code]) for code in CODES},
         "forecasts": {"target": target.date().isoformat(), "late": now >= target, "method": fc.METHODS[fc.DEFAULT_METHOD],
                       "codes": ranges(history)},
-        "published": published_forecasts(),
+        "published": published_forecasts(day, problems),
         "outcome": outcome(records, day, history),
         "noHistory": no_history,
         "missedDays": [],
@@ -270,6 +285,10 @@ def downloaded(hub: GitHub, url: str) -> dict[str, bytes]:
     raise RuntimeError("unreachable")
 
 
+def made_at(body: dict) -> datetime:
+    return datetime.fromisoformat(body["made"])
+
+
 def stored_days(hub: GitHub, keys) -> tuple[dict[str, bytes], list[dict], list[str]]:
     files: dict[str, bytes] = {}
     records: dict[str, dict] = {}
@@ -286,14 +305,16 @@ def stored_days(hub: GitHub, keys) -> tuple[dict[str, bytes], list[dict], list[s
             continue
         for name, raw in found.items():
             match = MEMBER.fullmatch(name)
-            if not match or match[1] in records:
+            if not match:
                 continue
             files.setdefault(match[1], raw)
             try:
-                records[match[1]] = opened(raw, keys)
-                files[match[1]] = raw
+                body = opened(raw, keys)
             except Exception as e:
                 problems.add(f"unreadable {match[1]} {type(e).__name__}")
+                continue
+            if match[1] not in records or made_at(body) < made_at(records[match[1]]):
+                records[match[1]], files[match[1]] = body, raw
     return files, list(records.values()), sorted(problems)
 
 
