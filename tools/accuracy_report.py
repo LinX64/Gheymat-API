@@ -561,13 +561,14 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
     scan = {c: quality(daily["codes"][c], today) for c in codes if isinstance(daily["codes"][c], dict)}
     track = track_stats(feed_dir, env)
     cross = cross_check(daily["codes"], live_closes(feed_dir, env))
+    import price_check
     import weekly_shadow
     weekly = weekly_shadow.report(feed_dir, env, daily, log)
     pooled = _pooled(results)
     body = {"generated": generated_at, "historyDate": latest, "partial": partial, "codes": results,
             "quality": scan, "regimeVerdict": _verdict(results), "pooledCoverage": pooled, "track": track,
             "archiveVsLive": cross, "switch": switch, "range": spread, "cryptoHistory": crypto,
-            "weekly": weekly}
+            "weekly": weekly, "priceCheck": price_check.report(feed_dir, env, log)}
     withheld: dict = {}
     for r in results.values():
         if not r.get("pass") and isinstance(r.get("reason"), str):
