@@ -43,7 +43,7 @@ def test_every_value_is_in_range_and_of_the_right_type():
 def test_every_row_has_an_open_source_that_is_credited():
     known = known_specs()
     prefixes = tuple(c["url"] for c in known["credit"])
-    assert all(c["name"] for c in known["credit"])
+    assert all(c["en"] and c["fa"] for c in known["credit"])
     for entry in known["names"].values():
         assert entry["source"].startswith(prefixes) and entry["source"] not in prefixes
 
