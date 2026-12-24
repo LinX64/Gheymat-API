@@ -1093,19 +1093,13 @@ def drop_repaired_points(code: str, points: list, reference: float | None, repai
     if not repairs:
         return points
 
-    def repaired(p) -> bool:
-        if not isinstance(p, dict):
-            return False
-        ts, level = str(p.get("ts", "")), _level(p)
-        for e in repairs:
-            if code not in e["codes"] or not e["from"] <= ts < e["to"]:
-                continue
-            if e["belowFactor"] is None:
-                return True
-            if level is not None and reference is not None and level * e["belowFactor"] < reference:
-                return True
-        return False
-    return [p for p in points if not repaired(p)]
+    def repairs_point(entry: dict, ts: str, level: float | None) -> bool:
+        factor = entry["belowFactor"]
+        return code in entry["codes"] and entry["from"] <= ts < entry["to"] and (
+            factor is None or (level is not None and reference is not None and level * factor < reference))
+
+    return [p for p in points if not isinstance(p, dict)
+            or not any(repairs_point(entry, str(p.get("ts", "")), _level(p)) for entry in repairs)]
 
 
 INTRADAY_MIN_GAP = 150
