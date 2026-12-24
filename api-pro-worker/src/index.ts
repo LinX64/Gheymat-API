@@ -123,7 +123,7 @@ async function handleWebhook(request: Request, env: Env, deps: Deps): Promise<Re
   if (!verifyWebhook(raw, request.headers.get("stripe-signature"), env.STRIPE_WEBHOOK_SECRET, deps.now())) {
     return fail(400, "invalid_signature");
   }
-  let event;
+  let event: Parameters<typeof handleEvent>[1];
   try {
     event = JSON.parse(raw);
   } catch {

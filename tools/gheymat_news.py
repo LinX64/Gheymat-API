@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import html
@@ -10,7 +11,7 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, localcontext
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -20,6 +21,7 @@ import requests
 import endpoints
 import headline_log
 import news_icons
+from times import TEHRAN, iso, parsed
 
 LOGICAL = "v1/ai/news"
 MODEL = "claude-haiku-5-5"
@@ -42,7 +44,6 @@ FEED_DEADLINE_SECONDS = 12.0
 RANKING_VERSION = 3
 HEALTH_FILE = "news_health.json"
 HEALTH_HOUR = 12
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 SUMMARY_MAX = 140
 TITLE_MAX = 300
 TEXT_MAX = 600
@@ -67,8 +68,8 @@ ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 LATIN = re.compile(r"[A-Za-z]")
 TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 SPACE = re.compile(r"\s+")
-UNSAFE = re.compile(r"https?:|www\.|@|[<>]|\b[\w-]+\.[a-z]{2,}(?:/|\b)", re.I)
-UNSAFE_DOCTYPE = re.compile(rb"<!(DOCTYPE|ENTITY)", re.I)
+UNSAFE = re.compile(r"https?:|www\.|@|[<>]|\b[\w-]+\.[a-z]{2,}(?:/|\b)", re.IGNORECASE)
+UNSAFE_DOCTYPE = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
 NUMBER_WORDS = {w: str(n) for n, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
     "eighteen nineteen twenty".split())}
@@ -152,16 +153,12 @@ class FeedError(Exception):
         self.kind = kind
 
 
-def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def parse_date(text) -> datetime | None:
     text = text.strip() if isinstance(text, str) else ""
     if not text:
         return None
     try:
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        dt = parsed(text)
     except ValueError:
         try:
             dt = parsedate_to_datetime(text)
@@ -169,7 +166,7 @@ def parse_date(text) -> datetime | None:
             return None
     if dt is None or dt.tzinfo is None:
         return None
-    return dt.astimezone(timezone.utc)
+    return dt.astimezone(UTC)
 
 
 def clean(text: str | None, strict: bool = False) -> str | None:
@@ -329,10 +326,6 @@ def parse_sources(env) -> tuple[list[dict], int]:
     return sources, rejected
 
 
-def load_sources(env) -> list[dict]:
-    return parse_sources(env)[0]
-
-
 def lexicon_topics(text: str) -> tuple[list[str], int]:
     flat = SPACE.sub(" ", (text or "").translate(DIGITS).translate(PERSIAN_FIX).lower())
     bare = SPACE.sub(" ", AMOUNT.sub(" ", flat))
@@ -429,15 +422,15 @@ def outcome_of(exc: Exception) -> str:
     return "parse"
 
 
-def fetch_all(make_http, sources: list[dict], now: datetime, clock) -> list[tuple[list[dict] | None, str]]:
-    total = len(sources)
-    slots: list = [None] * total
-    outcomes: list = [None] * total
+def close_quietly(session) -> None:
+    with contextlib.suppress(Exception):
+        session.close()
+
+
+def start_workers(make_http, total: int, workers: int, stopped, handle) -> list[threading.Thread]:
     todo: queue.Queue = queue.Queue()
     for index in range(total):
         todo.put(index)
-    lock = threading.Lock()
-    closed = []
 
     def work():
         try:
@@ -445,32 +438,41 @@ def fetch_all(make_http, sources: list[dict], now: datetime, clock) -> list[tupl
         except Exception:
             session = None
         try:
-            while not closed:
+            while not stopped():
                 try:
                     index = todo.get_nowait()
                 except queue.Empty:
                     return
-                try:
-                    if session is None:
-                        raise FeedError("status")
-                    got = fetch_source(session, sources[index], now, clock)
-                    outcome = None
-                except Exception as exc:
-                    got, outcome = None, outcome_of(exc)
-                with lock:
-                    if not closed:
-                        slots[index], outcomes[index] = got, outcome
+                handle(session, index)
         finally:
-            close = getattr(session, "close", None)
-            if close:
-                try:
-                    close()
-                except Exception:
-                    pass
+            close_quietly(session)
 
-    threads = [threading.Thread(target=work, daemon=True) for _ in range(min(FETCH_THREADS, total))]
+    threads = [threading.Thread(target=work, daemon=True) for _ in range(min(workers, total))]
     for thread in threads:
         thread.start()
+    return threads
+
+
+def fetch_all(make_http, sources: list[dict], now: datetime, clock) -> list[tuple[list[dict] | None, str]]:
+    total = len(sources)
+    slots: list = [None] * total
+    outcomes: list = [None] * total
+    lock = threading.Lock()
+    closed = []
+
+    def fetch(session, index):
+        try:
+            if session is None:
+                raise FeedError("status")
+            got = fetch_source(session, sources[index], now, clock)
+            outcome = None
+        except Exception as exc:
+            got, outcome = None, outcome_of(exc)
+        with lock:
+            if not closed:
+                slots[index], outcomes[index] = got, outcome
+
+    threads = start_workers(make_http, total, FETCH_THREADS, lambda: closed, fetch)
     deadline = time.monotonic() + FETCH_SECONDS
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
@@ -543,7 +545,7 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
     seen = obj.get("effect") if obj.get("confidence") == "high" else None
     shadow = seen if seen in EFFECTS else None
     effect = shadow if TAGS_ENABLED else None
-    try:
+    with contextlib.suppress(Exception):
         raw = obj.get("effect")
         (CAPTURED if capture is None else capture).append({
             "id": hashlib.sha256(item["title"].encode("utf-8")).hexdigest()[:16],
@@ -552,8 +554,6 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
             "model_confidence": obj.get("confidence") if obj.get("confidence") in ("high", "low") else None,
             "model": MODEL, "ranking_version": RANKING_VERSION,
             "description": item["desc"], "summary_en": en, "summary_fa": fa})
-    except Exception:
-        pass
     return {"en": en, "fa": fa, "effect": effect, "shadowEffect": shadow}
 
 
@@ -725,14 +725,12 @@ def save_health(env, health: dict) -> None:
     path = health_path(env)
     if not path:
         return
-    try:
+    with contextlib.suppress(Exception):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         temp = path + ".tmp"
         with open(temp, "w", encoding="utf-8") as handle:
             json.dump(health, handle)
         os.replace(temp, path)
-    except Exception:
-        pass
 
 
 def track_health(env, fetched: list, total: int, now: datetime, log=print) -> None:
@@ -777,15 +775,13 @@ def save_memo(env, memo: dict, key: str | None = None) -> None:
     directory = env.get("GHEYMAT_STATE_DIR")
     if not directory or not key:
         return
-    try:
+    with contextlib.suppress(Exception):
         os.makedirs(directory, exist_ok=True)
         target = os.path.join(directory, MEMO_FILE)
         temp = target + ".tmp"
         with open(temp, "w", encoding="utf-8") as handle:
             json.dump({"failed": {k: iso(v) for k, v in sorted(memo.items())}}, handle)
         os.replace(temp, target)
-    except Exception:
-        pass
 
 
 class Slot:
@@ -797,42 +793,21 @@ class Slot:
 
 def start_models(make_http, key: str, pool: list[dict], capture: list | None = None):
     slots = [Slot() for _ in pool]
-    todo: queue.Queue = queue.Queue()
-    for index in range(len(pool)):
-        todo.put(index)
     halt = threading.Event()
 
-    def work():
+    def ask(session, index):
+        slot = slots[index]
         try:
-            session = make_http()
-        except Exception:
-            session = None
-        try:
-            while not halt.is_set():
-                try:
-                    index = todo.get_nowait()
-                except queue.Empty:
-                    return
-                slot = slots[index]
-                try:
-                    if session is None:
-                        raise ApiError("network")
-                    slot.value = summarize(session, key, pool[index], capture)
-                except BaseException as exc:
-                    if isinstance(exc, ApiStop):
-                        halt.set()
-                    slot.error = exc
-                slot.done.set()
-        finally:
-            close = getattr(session, "close", None)
-            if close:
-                try:
-                    close()
-                except Exception:
-                    pass
+            if session is None:
+                raise ApiError("network")
+            slot.value = summarize(session, key, pool[index], capture)
+        except BaseException as exc:
+            if isinstance(exc, ApiStop):
+                halt.set()
+            slot.error = exc
+        slot.done.set()
 
-    for _ in range(min(MODEL_WORKERS, len(pool))):
-        threading.Thread(target=work, daemon=True).start()
+    start_workers(make_http, len(pool), MODEL_WORKERS, halt.is_set, ask)
     return slots, halt
 
 
@@ -901,14 +876,15 @@ def read_slot(slot, stats: dict) -> dict | None:
     return result
 
 
-def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], failed: dict, key: str,
-                      now: datetime, stats: dict, model_deadline: float, out_of_time, clock, log) -> bool:
+def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], stats: dict, ready,
+                      log) -> tuple[bool, list[dict]]:
+    rejected = []
     api_errors = 0
     cut = False
     incomplete = False
     try:
         for cand, slot in zip(pool, slots):
-            if not cut and not slot_ready(slot, model_deadline, out_of_time, clock, log):
+            if not cut and not ready(slot):
                 cut = True
                 incomplete = True
                 halt.set()
@@ -924,7 +900,7 @@ def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], fai
             result = read_slot(slot, stats)
             api_errors = 0
             if result is None:
-                failed[memo_key(key, cand["id"])] = now
+                rejected.append(cand)
             else:
                 kept.append({**cand, **result})
     except ApiStop as stop:
@@ -932,33 +908,41 @@ def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], fai
         log(f"::warning::news: API stopped this run ({stop})")
     finally:
         halt.set()
-    return incomplete
+    return incomplete, rejected
 
 
-def ask_models(make_http, key: str, pool: list[dict], kept: list[dict], failed: dict, now: datetime, stats: dict,
-               out_of_time, clock, log) -> tuple[bool, list[dict]]:
+def ask_models(make_http, key: str, pool: list[dict], kept: list[dict], stats: dict, out_of_time, clock,
+               log) -> tuple[bool, list[dict], list[dict]]:
     capture: list[dict] = []
     model_deadline = clock() + MODEL_SECONDS
     slots, halt = start_models(make_http, key, pool, capture) if pool else ([], threading.Event())
-    stopped = collect_summaries(pool, slots, halt, kept, failed, key, now, stats, model_deadline, out_of_time, clock, log)
-    return stopped, list(capture)
+
+    def ready(slot) -> bool:
+        return slot_ready(slot, model_deadline, out_of_time, clock, log)
+
+    stopped, rejected = collect_summaries(pool, slots, halt, kept, stats, ready, log)
+    return stopped, rejected, list(capture)
+
+
+def usable_sources(env, refresh: bool, log) -> list[dict]:
+    sources, rejected = parse_sources(env)
+    if refresh and (env.get("GHEYMAT_AI_SOURCES") or "").strip():
+        log(f"news: sources {len(sources)} usable ({rejected} rejected)")
+    if refresh and not sources:
+        log("::warning::news: no usable sources configured")
+    return sources
 
 
 def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, log=print, archive_root=None,
             refresh: bool = True) -> dict | None:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     env = env if env is not None else os.environ
     previous = load_doc(LOGICAL)
     kept = previous_items(previous, now)
     key = env.get("ANTHROPIC_API_KEY")
-    sources, rejected = parse_sources(env)
+    sources = usable_sources(env, refresh, log)
     categories = {s["name"]: s["category"] for s in sources}
-    if refresh:
-        if (env.get("GHEYMAT_AI_SOURCES") or "").strip():
-            log(f"news: sources {len(sources)} usable ({rejected} rejected)")
-        if not sources:
-            log("::warning::news: no usable sources configured")
     checked = last_check(previous)
     if not refresh or not key or not sources or (checked and now - checked < MIN_INTERVAL):
         return sealed(write_doc, previous, kept, categories, now)
@@ -981,7 +965,8 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
     fresh = pick_fresh(candidates, kept, failed, key)
     stats = {"new": 0, "dropped": 0, "in": 0, "out": 0}
     pool = choose(fresh, kept)
-    stopped, capture = ask_models(make_http, key, pool, kept, failed, now, stats, out_of_time, clock, log)
+    stopped, rejected, capture = ask_models(make_http, key, pool, kept, stats, out_of_time, clock, log)
+    failed.update({memo_key(key, cand["id"]): now for cand in rejected})
     incomplete = scoring_cut or stopped
     if failed != memo_before:
         save_memo(env, failed, key)

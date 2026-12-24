@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 import archive_store
 import forecast_confidence
@@ -16,12 +16,13 @@ import news_archive
 import news_icons
 import news_summary
 import signal_shadow
-from live_close import _price
+from times import TEHRAN, iso
+from values import is_price
 
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 BUDGET_SECONDS = 120.0
 CRYPTO_BUDGET_SECONDS = 60.0
 CRYPTO_MIN_PRICE = 0.01
+PEGGED = frozenset({"usdc"})
 BRIEF_NEWS_CARDS = 3
 BRIEF_ICON_ROOM = 48 * 1024
 CARD_PRIORITY = ("usd", "eur", "gram", "emami", "gbp", "aed", "try", "usdt", "btc")
@@ -55,11 +56,7 @@ def tehran_today(now: datetime):
 
 
 def default_today(now: datetime | None = None):
-    return tehran_today(now or datetime.now(timezone.utc))
-
-
-def iso(now: datetime) -> str:
-    return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return tehran_today(now or datetime.now(UTC))
 
 
 def points_from_series(series: dict) -> list[dict]:
@@ -67,7 +64,7 @@ def points_from_series(series: dict) -> list[dict]:
     for day in sorted(series):
         buy, sell = series[day]
         price = sell if sell is not None else buy
-        if _price(price):
+        if is_price(price):
             points.append({"date": day, "price": float(price)})
     return points
 
@@ -174,31 +171,44 @@ def move_sentences(daily: dict, load_doc) -> tuple[list[str], list[str]]:
     return en_parts, fa_parts
 
 
-def publish_brief(published: list[str], crypto: list[str], changes: dict, daily: dict, write_doc, load_doc,
-                  news_ids, archive_root, now: datetime, log, env) -> None:
+def brief_document(published: list[str], crypto: list[str], changes: dict, moves: tuple[list[str], list[str]],
+                   news_ids, extra: dict, now: datetime) -> dict:
     featured = [c for c in published if c not in crypto]
     en, fa = brief_text(len(featured))
-    en_parts, fa_parts = move_sentences(daily, load_doc)
+    en_parts, fa_parts = moves
     if en_parts:
         en, fa = " ".join(en_parts + [en]), " ".join(fa_parts + [fa])
-    previous_brief = load_doc("v1/ai/brief")
     cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
-    brief = {"generatedAt": iso(now), "en": en, "fa": fa, "cards": cards, "forecastCodes": published,
-             **safe_summary(archive_root, previous_brief, now, log, env)}
-    if isinstance(previous_brief, dict) and all(
-            previous_brief.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
-        brief = previous_brief
-    write_doc("v1/ai/brief", brief)
+    return {"generatedAt": iso(now), "en": en, "fa": fa, "cards": cards, "forecastCodes": published, **extra}
+
+
+def kept_brief(previous, brief: dict) -> dict:
+    if isinstance(previous, dict) and all(
+            previous.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
+        return previous
+    return brief
+
+
+def reusable(previous, last: dict, accepted, today) -> bool:
+    return (fc.basis_is_fresh(fc.date.fromisoformat(last["date"]), today) and isinstance(previous, dict)
+            and previous.get("method") in accepted
+            and previous.get("basis") == {"date": last["date"], "price": last["price"]})
+
+
+def unfit_reason(code: str, points: list) -> str | None:
+    if code in PEGGED:
+        return "pegged"
+    return "below-display-precision" if points[-1]["price"] < CRYPTO_MIN_PRICE else None
 
 
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     started = clock()
     today = default_today(now)
     generated_at = iso(now)
-    published, rebuilt, resealed, withheld, changes = [], 0, 0, {}, {}
+    published, resealed, withheld, changes = [], 0, {}, {}
     accepted = gheymat_blend.expected_methods(signal_ctx)
     track_state = forecast_track.open_state(archive_root, log, env)
     currencies = sorted(daily.get("codes", {}))
@@ -217,17 +227,15 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             continue
         if not points:
             continue
-        if is_crypto and points[-1]["price"] < CRYPTO_MIN_PRICE:
-            withheld[code] = "below-display-precision"
+        if is_crypto and (reason := unfit_reason(code, points)):
+            withheld[code] = reason
             continue
         if not is_crypto:
             changes[code] = last_change(points)
         logical = f"v1/ai/forecast/{code}"
         previous = load_doc(logical)
         last = points[-1]
-        fresh = fc.basis_is_fresh(fc.date.fromisoformat(last["date"]), today)
-        if (fresh and isinstance(previous, dict) and previous.get("method") in accepted
-                and previous.get("basis") == {"date": last["date"], "price": last["price"]}):
+        if reusable(previous, last, accepted, today):
             reseal_forecast(logical, previous, (live_prices or {}).get(code), track_state, write_doc, log)
             published.append(code)
             resealed += 1
@@ -238,16 +246,19 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             withheld[code] = reason
             continue
         doc["track"] = [] if is_crypto else forecast_track.build_track(track_state, code, points, previous, log)
-        confidence = forecast_confidence.safe_confidence(doc, (live_prices or {}).get(code), previous, log)
-        doc["confidence"] = confidence if confidence is not None else {"level": "normal", "reasons": []}
+        doc["confidence"] = forecast_confidence.safe_confidence(
+            doc, (live_prices or {}).get(code), previous, log) or {"level": "normal", "reasons": []}
         write_doc(logical, doc)
         forecast_track.record_forecast(track_state, doc, log)
         published.append(code)
-        rebuilt += 1
     publish_coins(track_state, archive_root, write_doc, today, generated_at, log)
     forecast_track.flush(track_state, log)
-    publish_brief(published, crypto, changes, daily, write_doc, load_doc, news_ids, archive_root, now, log, env)
-    return {"published": published, "rebuilt": rebuilt, "resealed": resealed, "withheld": withheld}
+    moves = move_sentences(daily, load_doc)
+    previous_brief = load_doc("v1/ai/brief")
+    extra = safe_summary(archive_root, previous_brief, now, log, env)
+    write_doc("v1/ai/brief", kept_brief(
+        previous_brief, brief_document(published, crypto, changes, moves, news_ids, extra, now)))
+    return {"published": published, "rebuilt": len(published) - resealed, "resealed": resealed, "withheld": withheld}
 
 
 def signal_context(http, archive_root, now: datetime | None = None, log=print):
@@ -270,7 +281,7 @@ def run_news(write_doc, load_doc, now: datetime | None = None, log=print, env=No
     except Exception as e:
         log(f"ai: news step failed, forecasts unaffected: {type(e).__name__}")
         try:
-            kept = gheymat_news.reseal(write_doc, load_doc(gheymat_news.LOGICAL), now or datetime.now(timezone.utc))
+            kept = gheymat_news.reseal(write_doc, load_doc(gheymat_news.LOGICAL), now or datetime.now(UTC))
         except Exception:
             kept = None
         return kept["ids"] if kept else []
@@ -312,9 +323,14 @@ def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=
     try:
         import news_days
         news_days.update(write_doc, load_doc, state_dir, load_doc(gheymat_news.LOGICAL),
-                         now or datetime.now(timezone.utc), log, env=env)
+                         now or datetime.now(UTC), log, env=env)
     except Exception as e:
         log(f"ai: news archive skipped: {type(e).__name__}")
+    try:
+        import next_day
+        next_day.publish(daily, write_doc, load_doc, now or datetime.now(UTC), log)
+    except Exception as e:
+        log(f"ai: next-day ranges skipped: {type(e).__name__}")
     signal_ctx = signal_context(signals_http, archive_root, now, log) if SIGNALS_ENABLED and signals_http is not None else None
     try:
         summary = publish(daily, write_doc, load_doc, now, news_ids=news_ids, signal_ctx=signal_ctx,

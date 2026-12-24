@@ -33,7 +33,7 @@ export function deriveKeys(master: Uint8Array): FeedKeys {
 }
 
 export function opaquePath(pathKey: Uint8Array, logical: string): string {
-  return "d/" + bytesToHex(hmac(sha256, pathKey, text.encode(logical))).slice(0, OPAQUE_LEN);
+  return `d/${bytesToHex(hmac(sha256, pathKey, text.encode(logical))).slice(0, OPAQUE_LEN)}`;
 }
 
 export function buildHeader(logical: string, issued: number, nonce: Uint8Array, kid: number): Uint8Array {

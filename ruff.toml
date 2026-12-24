@@ -1,13 +1,26 @@
 target-version = "py312"
 
 [lint]
-select = ["B", "E7", "E9", "F", "PLE", "PLR0915", "RUF100"]
-ignore = ["B905", "E731", "E741"]
+select = ["B", "C4", "C901", "E7", "E9", "F", "FURB", "PERF", "PIE", "PLE", "PLR0912", "PLR0915", "PLW", "RET", "RUF100", "S", "SIM", "UP"]
+ignore = ["B905", "E731", "E741", "FURB162", "PLW0603", "S311", "S603", "S607", "SIM300", "SIM905"]
+
+[lint.mccabe]
+max-complexity = 10
 
 [lint.pylint]
-max-statements = 55
+max-branches = 12
+max-statements = 50
 
 [lint.per-file-ignores]
+"tests/**" = ["S101", "S105"]
+"tests/feed_build.py" = ["PLW0108", "PLW1510", "UP017"]
+"tests/test_feed_sync.py" = ["SIM118"]
+"tests/test_workflow_operations.py" = ["S307"]
+"tools/day_record.py" = ["UP017"]
+"tools/fcm_hint.py" = ["S105"]
+"tools/gheymat_news.py" = ["S314"]
+"tools/news_reader.py" = ["UP017"]
+"tools/telegram_channel.py" = ["S310"]
 "tests/test_invalid_values.py" = ["F401"]
 "tests/test_limits_price_guard.py" = ["F401"]
 "tests/test_price_guard.py" = ["F401"]

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import worker, { inWindow, inNightSlot, hasActiveRun, canQueueNext, shouldBackOff, tick } from "../index.js";
+import worker, { inWindow, inNightSlot, hasActiveRun, canQueueNext, shouldBackOff, tick, feedState } from "../index.js";
 
 const tehran = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h, mi) / 1000 - 12600;
 
@@ -48,7 +48,15 @@ test("shouldBackOff", () => {
   const done = (conclusion, ago) => [{ status: "completed", conclusion, updated_at: iso(now - ago) }];
   assert.equal(shouldBackOff([], now), false);
   assert.equal(shouldBackOff(done("failure", 60), now), true);
-  assert.equal(shouldBackOff(done("failure", 700), now), false);
+  assert.equal(shouldBackOff(done("failure", 119), now), true);
+  assert.equal(shouldBackOff(done("failure", 120), now), false);
+  assert.equal(shouldBackOff([...done("failure", 120), ...done("success", 300)], now), false);
+  assert.equal(shouldBackOff([...done("failure", 120), ...done("cancelled", 300)], now), false);
+  assert.equal(shouldBackOff([...done("failure", 599), ...done("failure", 900)], now), true);
+  assert.equal(shouldBackOff([...done("failure", 599), ...done("timed_out", 900)], now), true);
+  assert.equal(shouldBackOff([...done("failure", 600), ...done("failure", 900)], now), false);
+  assert.equal(shouldBackOff([...done("success", 60), ...done("failure", 300)], now), false);
+  assert.equal(shouldBackOff([{ status: "in_progress" }, ...done("failure", 60)], now), false);
   assert.equal(shouldBackOff(done("success", 60), now), false);
   assert.equal(shouldBackOff(done("cancelled", 60), now), false);
   assert.equal(shouldBackOff(done("timed_out", 60), now), true);
@@ -74,6 +82,7 @@ const env = {
   REPO: "o/r",
   WORKFLOW: "w.yml",
   REF: "master",
+  RECORD_REF: "develop",
   HOURS: "on",
   GH_DISPATCH_TOKEN: "tok",
 };
@@ -211,6 +220,38 @@ test("scheduled stays quiet when closed", async () => {
   await worker.scheduled({ scheduledTime: CLOSED_NOW * 1000 }, { ...env });
 });
 
+test("feedState judges the public file only when the feed should be fresh", async () => {
+  const now = tehran(2026, 11, 15, 10, 0);
+  const feedEnv = { FEED_STATUS_URL: "https://feed.example/versions.json" };
+  const feed = (generatedAt, status = 200) => makeFetch([{ status, body: { generatedAt } }]);
+  const asked = feed(iso(now - 600));
+  assert.equal(await feedState(feedEnv, now, asked), "fresh");
+  assert.equal(asked.calls[0].url, feedEnv.FEED_STATUS_URL);
+  assert.equal(await feedState(feedEnv, now, feed(iso(now - 601))), "error:feed-stale");
+  assert.equal(await feedState(feedEnv, now, feed("not a time")), "error:feed-stale");
+  assert.equal(await feedState(feedEnv, now, feed(iso(now), 503)), "error:feed-unreachable");
+  assert.equal(await feedState(feedEnv, now, () => Promise.reject(new Error("down"))), "error:feed-unreachable");
+  const quiet = makeFetch([]);
+  for (const time of [tehran(2026, 11, 15, 8, 9), tehran(2026, 11, 15, 17, 0), tehran(2026, 11, 20, 12, 1)]) {
+    assert.equal(await feedState(feedEnv, time, quiet), "closed");
+  }
+  assert.equal(quiet.calls.length, 0);
+  assert.equal(await feedState(feedEnv, tehran(2026, 11, 15, 8, 10), feed("2026-11-14T13:29:00Z")), "error:feed-stale");
+});
+
+test("scheduled reports a stale feed after it has started a run", async (t) => {
+  const answers = [{ workflow_runs: [] }, null, { generatedAt: iso(OPEN_NOW - 700) }];
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    urls.push(url);
+    return { ok: true, json: async () => answers[urls.length - 1] };
+  });
+  const feedEnv = { ...env, FEED_STATUS_URL: "https://feed.example/versions.json" };
+  await assert.rejects(worker.scheduled({ scheduledTime: OPEN_NOW * 1000 }, feedEnv), /^Error: error:feed-stale$/);
+  assert.equal(urls.length, 3);
+  assert.match(urls[1], /dispatches$/);
+});
+
 test("night slot edges every day", () => {
   for (const day of [14, 19, 20]) {
     for (const [h, m] of [[20, 30], [23, 30]]) {
@@ -265,6 +306,37 @@ test("report dispatch errors surface", async () => {
   assert.equal(await tick(noToken, tehran(2026, 11, 20, 1, 0), makeFetch([])), "error:config");
 });
 
+test("the day record is asked for at 01:30, 03:30 and 05:30 only", async () => {
+  for (const [h, m, expected] of [[1, 30, "record-dispatched"], [3, 30, "record-dispatched"], [5, 30, "record-dispatched"], [1, 29, "closed"], [1, 31, "closed"], [2, 30, "closed"], [3, 0, "closed"], [4, 30, "closed"], [7, 30, "closed"]]) {
+    const f = makeFetch([{ status: 204 }]);
+    assert.equal(await tick(env, tehran(2026, 11, 20, h, m), f), expected, `${h}:${m}`);
+    assert.equal(f.calls.length, expected === "closed" ? 0 : 1);
+  }
+});
+
+test("the day record starts only its own job, on its own ref", async () => {
+  const f = makeFetch([{ status: 204 }]);
+  await tick({ ...env, HOURS: "off" }, tehran(2026, 11, 20, 1, 30), f);
+  assert.equal(f.calls[0].url, "https://api.github.com/repos/o/r/actions/workflows/report.yml/dispatches");
+  assert.equal(f.calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(f.calls[0].init.body), { ref: "develop", inputs: { job: "day-record" } });
+  assert.equal(f.calls[0].init.headers.Authorization, "Bearer tok");
+});
+
+test("day record errors surface", async () => {
+  const now = tehran(2026, 11, 20, 1, 30);
+  assert.equal(await tick(env, now, makeFetch([{ status: 422 }])), "error:422");
+  assert.equal(await tick(env, now, makeFetch([new Error("x")])), "error:network");
+  const { GH_DISPATCH_TOKEN, ...noToken } = env;
+  assert.equal(await tick(noToken, now, makeFetch([])), "error:config");
+});
+
+test("the settings name the job and the ref that exist", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.match(read("../wrangler.toml"), /^RECORD_REF = "develop"$/m);
+  assert.match(read("../../.github/workflows/report.yml"), /options: \[[^\]]*\bday-record\b/);
+});
+
 test("friday noon slot edges", () => {
   assert.equal(inWindow(tehran(2026, 11, 20, 11, 59) + 59), false);
   assert.equal(inWindow(tehran(2026, 11, 20, 12, 0)), true);
@@ -305,12 +377,12 @@ test("every request carries its own 10 second timeout", async (t) => {
   await tick(env, OPEN_NOW, publish);
   await tick(env, REPORT_NOW, report);
   assert.deepEqual(made.map(({ ms }) => ms), [10000, 10000, 10000]);
-  [...publish.calls, ...report.calls].forEach((call, i) => assert.equal(call.init.signal, made[i].signal));
+  for (const [i, call] of [...publish.calls, ...report.calls].entries()) assert.equal(call.init.signal, made[i].signal);
 });
 
 test("a request that hangs ends as a network error", async (t) => {
   t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
-  const hangs = (url, init) => new Promise((resolve, reject) => {
+  const hangs = (_url, init) => new Promise((resolve, reject) => {
     if (init.signal?.aborted) reject(init.signal.reason);
     else setTimeout(() => resolve({ ok: false, status: 599 }), 50);
   });

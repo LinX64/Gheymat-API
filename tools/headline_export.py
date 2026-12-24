@@ -47,8 +47,7 @@ def main(argv=None) -> int:
                                 ensure_ascii=False) + "\n")
             preds.append({"id": r["id"], "effect": r["model_effect"], "confidence": r["model_confidence"]})
     with open(args.predictions, "w", encoding="utf-8") as fh:
-        for p in preds:
-            fh.write(json.dumps(p) + "\n")
+        fh.writelines(json.dumps(p) + "\n" for p in preds)
     print(f"exported {len(preds)} rows, {len(preds)} predictions, {skipped} without a model effect, "
           f"{untexted} without text")
     return 0

@@ -13,6 +13,7 @@ SPEC = importlib.util.spec_from_file_location("forecast_track", TOOLS / "forecas
 ft = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ft)
 import accuracy_report as ar
+import headline_log
 
 MASTER = bytes(range(32))
 KEY_B64 = base64.b64encode(MASTER).decode()
@@ -29,12 +30,12 @@ def key_env(monkeypatch):
 
 
 def read_log(root, master=MASTER):
-    key = ft._derive(master)
+    key = headline_log.derive(master, ft.INFO)
     return ft._decrypt(key, (pathlib.Path(root) / LOG_FILE).read_bytes())
 
 
 def write_log(root, records, master=MASTER):
-    (pathlib.Path(root) / LOG_FILE).write_bytes(ft._encrypt(ft._derive(master), records))
+    (pathlib.Path(root) / LOG_FILE).write_bytes(ft._encrypt(headline_log.derive(master, ft.INFO), records))
 
 
 def make_doc(code="usd", basis=BASIS, low=90.0, likely=100.0, high=110.0):
@@ -320,7 +321,7 @@ def test_wrong_key_is_backed_up_as_ciphertext_and_never_shrinks_the_track(tmp_pa
 
 
 def test_a_log_that_is_not_a_list_of_records_is_treated_as_corrupt(tmp_path):
-    (tmp_path / LOG_FILE).write_bytes(ft._encrypt(ft._derive(MASTER), {"date": "x"}))
+    (tmp_path / LOG_FILE).write_bytes(ft._encrypt(headline_log.derive(MASTER, ft.INFO), {"date": "x"}))
     state = ft.open_state(tmp_path, lambda *_: None)
     assert state["records"] == {}
     assert (tmp_path / (LOG_FILE + ".corrupt")).exists()

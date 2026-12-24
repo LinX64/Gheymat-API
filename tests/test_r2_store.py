@@ -75,8 +75,8 @@ def test_suite_vector_get_vanilla_signature():
     headers = {"host": "example.amazonaws.com", "x-amz-date": FIXED_DATE}
     empty = hashlib.sha256(b"").hexdigest()
     auth = r2_store.authorization_header(
-        "GET", "/", "", headers, empty,
-        "AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", FIXED_DATE, "us-east-1", "service",
+        "GET", "/", "", headers, empty, FIXED_DATE,
+        r2_store.Signer("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "us-east-1", "service"),
     )
     assert "SignedHeaders=host;x-amz-date" in auth
     assert "Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request" in auth
@@ -107,8 +107,8 @@ def test_suite_vector_intermediate_steps():
 
 def test_sign_v4_adds_amz_headers_and_signs_all():
     out = sign_v4(
-        "GET", "example.amazonaws.com", "/", "", {"Host-Extra": "x"}, hashlib.sha256(b"").hexdigest(),
-        "AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", FIXED_DATE, "us-east-1", "service",
+        "GET", "example.amazonaws.com", "/", "", {"Host-Extra": "x"}, hashlib.sha256(b"").hexdigest(), FIXED_DATE,
+        r2_store.Signer("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "us-east-1", "service"),
     )
     assert out["x-amz-date"] == FIXED_DATE
     assert out["x-amz-content-sha256"] == hashlib.sha256(b"").hexdigest()
@@ -127,7 +127,7 @@ def test_put_request_shape_and_signature_verifies():
     assert call["timeout"] == (5, 30)
     headers = call["headers"]
     payload_hash = hashlib.sha256(body).hexdigest()
-    assert set(k.lower() for k in headers) == {
+    assert {k.lower() for k in headers} == {
         "content-type", "cache-control", "host", "x-amz-content-sha256", "x-amz-date", "authorization",
     }
     assert headers["host"] == f"{ACCOUNT}.r2.cloudflarestorage.com"
@@ -260,9 +260,8 @@ def assert_clean(text):
 )
 def test_no_sensitive_text_in_any_failure_path(script, caplog, capsys):
     store, _, _ = make_store(script)
-    with caplog.at_level(logging.DEBUG):
-        with pytest.raises(StoreError) as info:
-            store.put("k.json", b"x")
+    with caplog.at_level(logging.DEBUG), pytest.raises(StoreError) as info:
+        store.put("k.json", b"x")
     assert_clean(str(info.value))
     assert_clean(repr(info.value))
     assert_clean(repr(info.value.args))

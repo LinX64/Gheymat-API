@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -47,10 +48,8 @@ def write_atomic(path: Path, data: bytes, fsync: bool = False) -> None:
                 os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 
@@ -68,10 +67,8 @@ def append(root, name: str, record: dict, log=print) -> bool:
         raw = path.read_bytes()
         if raw.strip() not in (b"", b"[]"):
             backup = path.with_name(path.name + ".corrupt")
-            try:
+            with contextlib.suppress(OSError):
                 backup.write_bytes(raw)
-            except OSError:
-                pass
             log(f"archive {name}: unreadable file kept as backup, starting empty")
     merged = {r["date"]: r for r in existing}
     merged[record["date"]] = record

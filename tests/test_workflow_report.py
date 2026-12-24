@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import forecast_track
+import headline_log
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github/workflows"
 TEXT = (WORKFLOWS / "report.yml").read_text()
@@ -18,7 +19,7 @@ PUBLISH = (WORKFLOWS / "gheymat-latest.yml").read_text()
 
 
 def job(name):
-    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z]+:\n|\Z)", TEXT, re.S | re.M)
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z-]+:\n|\Z)", TEXT, re.DOTALL | re.MULTILINE)
     assert match
     return match.group(1)
 
@@ -26,7 +27,7 @@ def job(name):
 def test_report_job_conditions():
     body = job("report")
     assert "needs:" not in body
-    assert "if: github.ref == 'refs/heads/master'" in body
+    assert "github.ref == 'refs/heads/master' &&" in body
     assert "continue-on-error: true" in body
     assert "timeout-minutes: 4" in body
     assert "contents: read" in body and "actions: read" in body and "write" not in body.split("steps:")[0]
@@ -46,10 +47,10 @@ def test_report_has_no_lead_secret():
 
 def test_publish_workflow_has_no_idle_report_or_self_start():
     for name in ("idle", "report"):
-        assert not re.search(rf"^  {name}:", PUBLISH, re.M)
+        assert not re.search(rf"^  {name}:", PUBLISH, re.MULTILINE)
     assert "idle.py" not in PUBLISH and "force_report" not in PUBLISH
     assert not (WORKFLOWS / "watchdog.yml").exists()
-    assert not re.search(r"^  gate:", PUBLISH, re.M) and "needs" not in PUBLISH and "publish:" in PUBLISH
+    assert not re.search(r"^  gate:", PUBLISH, re.MULTILINE) and "needs" not in PUBLISH and "publish:" in PUBLISH
 
 
 def test_publish_step_gets_the_extra_sources_secret_and_deploy_steps_do_not():
@@ -64,13 +65,13 @@ def test_every_publish_step_after_the_window_check_needs_an_open_window():
     later = steps[ids[0] + 1:]
     assert later
     for body in later:
-        condition = re.search(r"^        if: (.+)$", body, re.M)
+        condition = re.search(r"^        if: (.+)$", body, re.MULTILINE)
         assert condition and "steps.window.outputs.open == 'true'" in condition.group(1), body
         assert "||" not in condition.group(1), body
 
 
 def test_report_runs_on_a_schedule_through_the_closed_hours():
-    head = TEXT.split("concurrency:")[0]
+    head = TEXT.split("\njobs:\n")[0]
     crons = re.findall(r"- cron: '(\d+) (\d+) \* \* \*'", head)
     assert len(crons) >= 20
     hours = {int(h) for _, h in crons}
@@ -88,7 +89,7 @@ def test_report_secrets_only_in_build_step():
     assert "GHEYMAT_PAYLOAD_KEY" not in before
     assert "GHEYMAT_SIGNING_KEY" not in TEXT
     assert "GHEYMAT_OWNER_PUBKEY" not in before
-    assert TEXT.count("GHEYMAT_OWNER_PUBKEY") == step.count("GHEYMAT_OWNER_PUBKEY")
+    assert body.count("GHEYMAT_OWNER_PUBKEY") == step.count("GHEYMAT_OWNER_PUBKEY")
 
 
 def test_report_upload_pinned_with_retention():
@@ -99,7 +100,7 @@ def test_report_upload_pinned_with_retention():
 
 
 def test_force_input_declared():
-    head = TEXT.split("concurrency:")[0]
+    head = TEXT.split("\njobs:\n")[0]
     assert "force_report:" in head and "type: boolean" in head
 
 
@@ -162,7 +163,7 @@ KEY = bytes(range(32))
 
 
 def log_of(day):
-    return forecast_track._encrypt(forecast_track._derive(KEY), [{"date": day, "codes": {}}])
+    return forecast_track._encrypt(headline_log.derive(KEY, forecast_track.INFO), [{"date": day, "codes": {}}])
 
 
 def artifact(run=1, branch="master", head=7, expired=False):

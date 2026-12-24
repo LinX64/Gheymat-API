@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import format_datetime
-from typing import Callable
+from collections.abc import Callable
+
+import car_photos
 
 SCHEMA = 1
 STATUSES = ("current", "stable", "deprecated", "sunset")
@@ -66,11 +68,11 @@ def registry_document(now_iso: str, registry: list[dict] | None = None) -> dict:
 
 
 def _epoch(date: str) -> int:
-    return int(datetime.fromisoformat(date).replace(tzinfo=timezone.utc).timestamp())
+    return int(datetime.fromisoformat(date).replace(tzinfo=UTC).timestamp())
 
 
 def _http_date(date: str) -> str:
-    return format_datetime(datetime.fromisoformat(date).replace(tzinfo=timezone.utc), usegmt=True)
+    return format_datetime(datetime.fromisoformat(date).replace(tzinfo=UTC), usegmt=True)
 
 
 def _block(path: str, lines: list[str]) -> str:
@@ -83,7 +85,9 @@ def headers_text(registry: list[dict] | None = None) -> str:
     doc_headers = ["Content-Type: application/json", "X-Robots-Tag: noindex, nofollow", "Access-Control-Allow-Origin: *"]
     blocks = [_block("/*", ["X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer",
                              "Strict-Transport-Security: max-age=31536000; includeSubDomains"]),
-              _block("/d/*", doc_headers)]
+              _block("/d/*", doc_headers),
+              _block(f"/{car_photos.PUBLIC}/*", ["Cache-Control: public, max-age=31536000, immutable",
+                                                "Content-Type: image/jpeg"])]
     for v in registry:
         blocks.append(_block(f"/{v['id']}/d/*", doc_headers))
         notices = []

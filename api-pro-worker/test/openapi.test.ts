@@ -28,7 +28,7 @@ function validate(schemaIn: Schema, value: unknown, at = "$"): string[] {
   if (types.length && !types.some((t) => typeOk(t, value))) return [`${at}: expected ${types.join("|")}`];
   const errors: string[] = [];
   if (schema.enum && !schema.enum.includes(value)) errors.push(`${at}: not in enum`);
-  if (Array.isArray(value) && schema.items) value.forEach((v, i) => errors.push(...validate(schema.items, v, `${at}[${i}]`)));
+  if (Array.isArray(value) && schema.items) for (const [i, v] of value.entries()) errors.push(...validate(schema.items, v, `${at}[${i}]`));
   if (typeOk("object", value)) {
     const record = value as Record<string, unknown>;
     const props: Schema = schema.properties ?? {};

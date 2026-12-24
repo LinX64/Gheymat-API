@@ -28,6 +28,47 @@ def make_daily(codes=("a", "b")):
     return {"codes": out}
 
 
+def no_lookahead(points: list[dict], method: str, cut):
+    closes = fc.clean_series(points)
+    if not closes:
+        return True
+    full = fc.Series(closes)
+    weeks = fc.backtest(full, full.horizon_returns(), method)
+    head = fc.Series([c for c in closes if c[0] <= cut])
+    composed = method in fc.COMPOSED_METHODS
+    head_returns = None if composed else head.horizon_returns(method)
+    for w in weeks:
+        if w["basisDate"] + timedelta(days=fc.HORIZON_DAYS) > cut:
+            continue
+        if composed:
+            band = fc.method_band(head, w["basisDate"], method)
+        else:
+            band = fc.band_at(head_returns, w["basisDate"], head.sigma_at(w["basisDate"], method), method)
+        if band is None:
+            return False
+        expected = tuple(w["basis"] * math.exp(x) for x in band)
+        if expected != (w["low"], w["likely"], w["high"]):
+            return False
+    return True
+
+
+def regime_no_lookahead(points: list[dict], method: str, cut):
+    closes = fc.clean_series(points)
+    if not closes:
+        return True
+    full = fc.Series(closes)
+    full_returns = full.horizon_returns()
+    weeks = fc.backtest(full, full_returns, method)
+    head = fc.Series([c for c in closes if c[0] <= cut])
+    head_returns = head.horizon_returns()
+    for w in weeks:
+        if w["basisDate"] > cut:
+            continue
+        if fe._features(full, full_returns, w["basisDate"], w["basis"]) != fe._features(head, head_returns, w["basisDate"], w["basis"]):
+            return False
+    return True
+
+
 def test_evaluate_keys_and_ranges():
     for method in fc.METHODS:
         r = fe.evaluate(make_points(), method)
@@ -46,7 +87,7 @@ def test_no_lookahead_three_cuts():
     pts = make_points()
     for method in fc.METHODS:
         for cut in (date(2022, 6, 1), date(2022, 12, 15), date(2022, 9, 1)):
-            assert fe.check_no_lookahead(pts, method, cut)
+            assert no_lookahead(pts, method, cut)
 
 
 def test_no_lookahead_detects_future_leak(monkeypatch):
@@ -63,7 +104,7 @@ def test_no_lookahead_detects_future_leak(monkeypatch):
 
         monkeypatch.setattr(fc, "backtest", leaky)
         for cut in (date(2022, 6, 1), date(2022, 9, 1)):
-            assert fe.check_no_lookahead(pts, method, cut) is False
+            assert no_lookahead(pts, method, cut) is False
         monkeypatch.setattr(fc, "backtest", original)
 
 
@@ -217,13 +258,13 @@ def test_regime_features_unchanged_by_future_data():
     early_b = [(w["basisDate"], w["pct"], w["unusual"]) for w in b if w["basisDate"] <= cut]
     assert early_a and early_a == early_b
     for c in (date(2022, 6, 1), date(2022, 9, 1), date(2022, 12, 15)):
-        assert fe.check_regime_no_lookahead(pts, "fhs", c)
+        assert regime_no_lookahead(pts, "fhs", c)
 
 
 def test_regime_no_lookahead_detects_leak(monkeypatch):
     pts = make_points()
     monkeypatch.setattr(fe, "sigma_percentile", lambda series, day: len(series.dates) / 10000)
-    assert fe.check_regime_no_lookahead(pts, "fhs", date(2022, 6, 1)) is False
+    assert regime_no_lookahead(pts, "fhs", date(2022, 6, 1)) is False
 
 
 def test_unusual_flag_matches_build_forecast_rule():
@@ -413,7 +454,7 @@ def test_cli_without_regimes_unchanged(tmp_path, capsys):
 def test_variant_lookahead_check_passes():
     pts = make_points()
     cut = date.fromisoformat(pts[800]["date"])
-    assert fe.check_no_lookahead(pts, "fhs2", cut)
+    assert no_lookahead(pts, "fhs2", cut)
 
 
 def test_permutation_is_deterministic_and_bounded():
@@ -495,8 +536,7 @@ def _small_inside(i):
 def _outcomes(n=300, cand=None):
     default = {c: _rows(n, 1.0, _default_inside) for c in "wxyz"}
     cand_out = {c: _rows(n, 0.8, _cand_inside) for c in "wxyz"}
-    for c, rows in (cand or {}).items():
-        cand_out[c] = rows
+    cand_out.update(cand or {})
     return default, cand_out
 
 

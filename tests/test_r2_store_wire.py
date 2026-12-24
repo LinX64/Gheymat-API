@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
-from r2_store import R2Store, sign_v4
+from r2_store import R2Store, Signer, sign_v4
 
 KEY_ID = "KEYIDEXAMPLE01"
 SECRET = "secretexample/0123456789+abcdef"
@@ -69,11 +69,8 @@ def test_a_real_signed_put_verifies_on_the_wire():
         "",
         {name: headers[name] for name in ("content-type", "cache-control")},
         headers["x-amz-content-sha256"],
-        KEY_ID,
-        SECRET,
         headers["x-amz-date"],
-        "auto",
-        "s3",
+        Signer(KEY_ID, SECRET, "auto", "s3"),
     )["Authorization"]
     assert f"Signature={claimed}" in expected
 

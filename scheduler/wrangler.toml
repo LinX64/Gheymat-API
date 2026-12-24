@@ -12,7 +12,9 @@ REPO = "LinX64/Gheymat-API"
 WORKFLOW = "gheymat-latest.yml"
 REPORT_WORKFLOW = "report.yml"
 REF = "master"
+RECORD_REF = "develop"
 HOURS = "on"
+FEED_STATUS_URL = "https://gheymat-feed.pages.dev/versions.json"
 
 [observability]
 enabled = true

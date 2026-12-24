@@ -134,7 +134,7 @@ def test_missing_secret_skips_without_loading_or_state(monkeypatch, tmp_path):
 
 def test_empty_state_dir_skips_before_loading():
     loaded = []
-    status = fcm_hint.run(LIVE, "dist", "", log=lambda line: None, load_health=lambda d: loaded.append(d))
+    status = fcm_hint.run(LIVE, "dist", "", log=lambda line: None, load_health=loaded.append)
     assert status == "skipped"
     assert loaded == []
 

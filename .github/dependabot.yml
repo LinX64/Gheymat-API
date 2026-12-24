@@ -31,6 +31,9 @@ updates:
     commit-message:
       prefix: deps
     open-pull-requests-limit: 5
+    groups:
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
 
   - package-ecosystem: npm
     directory: /tools/wrangler

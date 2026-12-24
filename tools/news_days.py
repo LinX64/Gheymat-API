@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import headline_log
 import news_icons
 from gheymat_seal import MAX_ENVELOPE_BYTES
+from times import TEHRAN, iso, parsed
 
 LOGICAL = "v1/ai/news-archive"
 NAME = "news_days"
@@ -22,18 +23,13 @@ ICON_ROOM = 96 * 1024
 EFFECTS = ("usd_up", "usd_down", "gold_up", "gold_down", "coins_up", "coins_down", "neutral")
 TEXT_FIELDS = ("url", "source", "title", "lang", "en", "fa")
 FIELDS = ("id", "url", "source", "publishedAt", "title", "lang", "en", "fa", "effect", "tagger")
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
-
-
-def _iso(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def day_key(published) -> str | None:
     if not isinstance(published, str):
         return None
     try:
-        moment = datetime.fromisoformat(published.strip().replace("Z", "+00:00"))
+        moment = parsed(published.strip())
     except ValueError:
         return None
     if moment.tzinfo is None:
@@ -137,7 +133,7 @@ def update(write_doc, load_doc, state_dir, news_doc, now: datetime, log=print, s
         base = merge(merge({}, saved), carried)
         items = news_doc.get("items") if isinstance(news_doc, dict) else None
         merged = merge(base, items)
-        stamp = _iso(now)
+        stamp = iso(now)
         doc = build(merged, now, stamp)
         out = with_icons(doc, news_icons.load(state_dir))
         if isinstance(previous, dict) and previous.get("generatedAt") and all(

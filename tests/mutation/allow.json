@@ -13,18 +13,6 @@
   },
   {
     "file": "tools/cadence.py",
-    "line": "def next_open(epoch, horizon_hours=24 * 8):",
-    "change": "24 -> 25",
-    "reason": "a day window always opens long before either horizon"
-  },
-  {
-    "file": "tools/cadence.py",
-    "line": "def next_open(epoch, horizon_hours=24 * 8):",
-    "change": "8 -> 9",
-    "reason": "a day window always opens long before either horizon"
-  },
-  {
-    "file": "tools/cadence.py",
     "line": "t = epoch - (epoch + offset) % 3600 + 3600",
     "change": "+ -> -",
     "reason": "offset is 3.5 hours, so adding or subtracting it gives the same value modulo an hour"
@@ -73,8 +61,140 @@
   },
   {
     "file": "tools/verify_sealed.py",
-    "line": "for base, dirs, files in os.walk(site, followlinks=False):",
+    "line": "for base, dirs, files in os.walk(root, followlinks=False) for n in dirs + files)",
     "change": "False -> True",
     "reason": "a link is rejected while listing its parent, before the walk could follow it"
+  },
+  {
+    "file": "tools/crypto_markets.py",
+    "line": "return float(round(value)) if value >= 1 else float(f\"{value:.6g}\")",
+    "change": ">= -> >",
+    "reason": "both sides give the same number at exactly 1"
+  },
+  {
+    "file": "tools/crypto_history.py",
+    "line": "price = round(close, 2) if close >= 1 else float(f\"{close:.6g}\")",
+    "change": ">= -> >",
+    "reason": "both sides give the same number at exactly 1"
+  },
+  {
+    "file": "tools/crypto_history.py",
+    "line": "if price is not None and price < 1 and point[\"price\"] == round(price, 6):",
+    "change": "< -> <=",
+    "reason": "a price of exactly 1 is replaced by itself"
+  },
+  {
+    "file": "tools/crypto_history.py",
+    "line": "first = start % len(coins) if coins else 0",
+    "change": "0 -> 1",
+    "reason": "with no coins every start gives the same empty list"
+  },
+  {
+    "file": "tools/live_close.py",
+    "line": "path.with_name(path.name + \".corrupt\").unlink(missing_ok=True)",
+    "change": "True -> False",
+    "reason": "the missing file error is caught by the same block"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "if move_in * move_out >= 0 or min(abs(move_in), abs(move_out)) <= SPIKE_MOVE:",
+    "change": ">= -> >",
+    "reason": "a move of zero is rejected by the second condition"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "return not (together * move_in > 0 and abs(together) >= abs(move_in) / 2)",
+    "change": "> -> >=",
+    "reason": "a shared move of zero fails the second condition"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "return not (together * move_in > 0 and abs(together) >= abs(move_in) / 2)",
+    "change": "* -> /",
+    "reason": "only the sign is used, and move_in is never zero here"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "if not recorded or not older:",
+    "change": "or -> and",
+    "reason": "an empty side has no overlap and returns the same list"
+  },
+  {
+    "file": "tools/feed_history.py",
+    "line": "identical_run = 0",
+    "change": "0 -> 1",
+    "reason": "the first day always resets the count"
+  },
+  {
+    "file": "tools/gheymat_forecast.py",
+    "line": "end = bisect_right(returns, basis_date, key=itemgetter(0))",
+    "change": "0 -> 1",
+    "reason": "the filter on the finish day below keeps the same rows"
+  },
+  {
+    "file": "tools/gheymat_forecast.py",
+    "line": "if actual < lo:",
+    "change": "< -> <=",
+    "reason": "at the edge the added charge is zero"
+  },
+  {
+    "file": "tools/gheymat_forecast.py",
+    "line": "elif actual > hi:",
+    "change": "> -> >=",
+    "reason": "at the edge the added charge is zero"
+  },
+  {
+    "file": "tools/gheymat_forecast.py",
+    "line": "return q * diff if diff >= 0 else (q - 1) * diff",
+    "change": ">= -> >",
+    "reason": "a difference of zero costs zero on either side"
+  },
+  {
+    "file": "tools/gheymat_forecast.py",
+    "line": "return round(value, 2) if value >= 1 else float(f\"{value:.6g}\")",
+    "change": ">= -> >",
+    "reason": "both sides give the same number at exactly 1"
+  },
+  {
+    "file": "tools/gheymat_blend.py",
+    "line": "sxy = sum((xs[i] - mx) * (ys[i] - my) for i in idx)",
+    "change": "- -> +",
+    "reason": "the distances of x sum to zero, so a shift of y changes nothing"
+  },
+  {
+    "file": "tools/gheymat_blend.py",
+    "line": "sxy = sum((xs[i] - mx) * (ys[i] - my) for i in idx)",
+    "change": "- -> +",
+    "reason": "the distances of y sum to zero, so a shift of x changes nothing"
+  },
+  {
+    "file": "tools/gheymat_forecast.py",
+    "line": "key = method in BLEND_METHODS",
+    "change": "in -> not in",
+    "reason": "the key only names a slot in a private store, and both labels swap together"
+  },
+  {
+    "file": "tools/gheymat_forecast.py",
+    "line": "var = sum(r * r for r in seed) / len(seed) if seed else MIN_SIGMA ** 2",
+    "change": "2 -> 3",
+    "reason": "the lower limit on sigma replaces the smaller start value"
+  },
+  {
+    "file": "tools/forecast_track.py",
+    "line": "return weekly([merged[d] for d in sorted(merged, reverse=True)])",
+    "change": "True -> False",
+    "reason": "the rows are sorted again by the weekly step"
+  },
+  {
+    "file": "tools/forecast_track.py",
+    "line": "if week is None or sealed_at[:10] >= doc[\"target\"]:",
+    "change": "10 -> 11",
+    "reason": "one extra character never changes the order against a ten character day"
+  },
+  {
+    "file": "tools/day_record.py",
+    "line": "if follows is None or sum(r == 0 for _, _, r, _ in window) >= MAX_REPEATS * len(window):",
+    "change": ">= -> >",
+    "reason": "the limit is never a whole number, so a count cannot equal it"
   }
 ]

@@ -7,7 +7,7 @@ import math
 import os
 import re
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -19,6 +19,7 @@ import gheymat_ai
 import gheymat_forecast as fc
 import gheymat_news
 import headline_log
+from values import is_price
 
 KEY = forecast_track.WEEKLY_KEY
 FLAG = "GHEYMAT_WEEKLY_SHADOW"
@@ -63,10 +64,6 @@ SCHEMA = {
 
 class Stop(Exception):
     pass
-
-
-def number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
 def call(http, method: str, url: str, key: str, body=None):
@@ -154,7 +151,7 @@ def entry_of(line: dict, record: dict, batch: dict, now: datetime) -> tuple[str,
         return None
     low, middle, high = (reply.get(k) for k in ("low", "middle", "high"))
     price = default.get("basis")
-    if not all(number(v) for v in (low, middle, high, price)):
+    if not all(is_price(v) for v in (low, middle, high, price)):
         return None
     if not price / 2 <= low <= middle <= high <= price * 2 or gheymat_ai.tehran_today(now).isoformat() >= default["target"]:
         return None
@@ -179,15 +176,20 @@ def collect(http, key: str, state: dict, batch: dict, week, now: datetime, log) 
     log(f"weekly: recorded {len(record[KEY]) if saved else 0} of {len(lines)}")
 
 
-def step(env, now: datetime, http, load_daily, log) -> None:
+def open_log(env, log) -> tuple[str, str, dict]:
     key, folder = (env.get("ANTHROPIC_API_KEY") or "").strip(), env.get("GHEYMAT_STATE_DIR")
-    if env.get(FLAG) != "on":
-        return
     if not key or not folder:
         raise Stop("no key")
     state = forecast_track.open_state(folder, log, env)
     if state is None:
         raise Stop("no log")
+    return key, folder, state
+
+
+def step(env, now: datetime, http, load_daily, log) -> None:
+    if env.get(FLAG) != "on":
+        return
+    key, folder, state = open_log(env, log)
     today = gheymat_ai.tehran_today(now)
     week = forecast_track._week_of(today.isoformat())
     if any(KEY in r and forecast_track._week_of(d) == week for d, r in state["records"].items()):
@@ -270,7 +272,7 @@ def published_daily():
 
 def main(env=None, now=None, http=None, load_daily=published_daily, log=print) -> int:
     try:
-        step(os.environ if env is None else env, now or datetime.now(timezone.utc), http or requests, load_daily, log)
+        step(os.environ if env is None else env, now or datetime.now(UTC), http or requests, load_daily, log)
     except Stop as e:
         log(f"weekly: stopped ({e})")
     except (Exception, SystemExit) as e:

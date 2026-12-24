@@ -5,9 +5,12 @@ on:
     branches: [develop, master]
   push:
     branches: [develop]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 6'
 
 concurrency:
-  group: checks-${{ github.event.pull_request.number || github.ref }}
+  group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -18,10 +21,11 @@ env:
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: master
 
+
 jobs:
   checks:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,20 +33,36 @@ jobs:
           persist-credentials: false
 
       - name: Python and dependencies
+        id: python
         uses: ./.github/actions/setup-python-deps
 
       - name: Test tools
+        id: tools
         run: pip install -q --require-hashes -r requirements.txt -r requirements-dev.txt
 
       - name: Lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: ruff check --output-format=concise tools tests
 
       - name: Tests (line coverage of tools/, Python only)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         env:
           COVERAGE_CORE: sysmon
-        run: pytest -q -n auto --durations=15 --cov=tools --cov-report=term-missing --cov-fail-under=95
+        run: pytest -q -n auto --durations=15 --cov=tools --cov=tests/mutation --cov-report=term-missing --cov-fail-under=95
 
-  node:
+      - name: Lint workflows
+        if: ${{ !cancelled() }}
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  workers:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
@@ -56,61 +76,88 @@ jobs:
           npm ci --ignore-scripts --prefix tools/wrangler
           tools/wrangler/node_modules/.bin/wrangler --version
 
-      - name: Scheduler tests
-        run: node --test scheduler/test/*.test.js
-
-      - name: Giveaway tests
-        run: node --test giveaway/test/*.test.js
-
-  workflows:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 3
-    env:
-      ACTIONLINT_VERSION: 1.7.12
-      ACTIONLINT_SHA256: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Lint workflows
-        run: |
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" -color
-
-  api-pro-worker:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: api-pro-worker
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Node
+        id: node
+        if: ${{ !cancelled() }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: api-pro-worker/package-lock.json
 
+      - name: Scheduler tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test --experimental-test-coverage --test-coverage-include=scheduler/index.js --test-coverage-lines=80 scheduler/test/*.test.js
+
+      - name: Giveaway tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test --experimental-test-coverage --test-coverage-include=giveaway/index.js --test-coverage-lines=80 giveaway/test/*.test.js
+
       - name: Install
+        id: install
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        working-directory: api-pro-worker
         run: npm ci
 
+      - name: Lint JavaScript and TypeScript
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: api-pro-worker/node_modules/.bin/biome lint --error-on-warnings --max-diagnostics=100
+
       - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: api-pro-worker
         run: npm run typecheck
 
       - name: Paid API Worker tests
-        run: npm test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: api-pro-worker
+        run: npm test -- --coverage
+
+      - name: Lowest covered file of the paid API Worker
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: api-pro-worker
+        run: |
+          node <<'EOF'
+          const summary = require("./coverage/coverage-summary.json");
+          const [file, share] = Object.entries(summary)
+            .filter(([name]) => name !== "total")
+            .map(([name, part]) => [name, part.lines.pct])
+            .sort((a, b) => a[1] - b[1])[0];
+          console.log(`Lowest line coverage: ${file.replace(process.cwd(), "api-pro-worker")} ${share}%`);
+          EOF
 
       - name: Bundle without install scripts
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        working-directory: api-pro-worker
         run: |
           npm ci --ignore-scripts
           npx --no-install wrangler deploy --dry-run
+
+  mutation:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Skipped
+        if: github.base_ref == 'master'
+        run: echo "mutation skipped on pull requests to master"
+
+      - name: Python and dependencies
+        if: github.base_ref != 'master'
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Test tools
+        if: github.base_ref != 'master'
+        run: pip install -q --require-hashes -r requirements.txt -r requirements-dev.txt
+
+      - name: Mutation check
+        if: github.base_ref != 'master'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: python tests/mutation/mutate.py ${BASE:+--base "$BASE"}

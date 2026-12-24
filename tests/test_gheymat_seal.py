@@ -62,8 +62,8 @@ def test_header_layout_is_canonical():
     assert h == (b"gheymat-seal" + bytes([2, 3]) + (9).to_bytes(2, "big") + b"v1/latest"
                  + (1792051212).to_bytes(8, "big") + nonce)
     assert gs.header("v1/latest", 1, nonce) != gs.header("v1/latest", 1, nonce, kid=2)
-    for bad in (dict(logical=""), dict(logical="x" * 70000), dict(kid=256), dict(issued=-1), dict(nonce=b"\0" * 11)):
-        args = dict(logical="v1/latest", issued=1, nonce=nonce)
+    for bad in ({"logical": ""}, {"logical": "x" * 70000}, {"kid": 256}, {"issued": -1}, {"nonce": b"\0" * 11}):
+        args = {"logical": "v1/latest", "issued": 1, "nonce": nonce}
         args.update(bad)
         with pytest.raises(ValueError):
             gs.header(args["logical"], args["issued"], args["nonce"], args.get("kid", 1))
@@ -72,7 +72,7 @@ def test_header_layout_is_canonical():
 def test_seal_open_roundtrip_and_envelope_shape(sealer):
     obj = {"seq": 1, "rates": [{"code": "usd", "fa": "دلار"}], "flags": None}
     env = sealer.seal("v1/latest", obj, issued=NOW - 30)
-    assert set(env) == set(gs.ENVELOPE_FIELDS) and "path" not in env
+    assert set(env) == {"v", "kid", "issued", "nonce", "ciphertext", "sig"}
     assert env["v"] == 2 and env["kid"] == 1 and env["issued"] == NOW - 30
     assert len(gs.unb64(env["nonce"])) == 12 and len(gs.unb64(env["sig"])) == 64
     assert opened(env) == obj

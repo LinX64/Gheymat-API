@@ -1,6 +1,6 @@
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,7 +11,7 @@ import metal_closes as mc
 import night_export
 import rebuild_long_history as rebuild
 
-KEY = lc.derive_key({lc.ENV_KEY: base64.b64encode(bytes(range(32))).decode()})
+KEY = lc.derive_key({"GHEYMAT_PAYLOAD_KEY": base64.b64encode(bytes(range(32))).decode()})
 quiet = lambda *_: None
 
 
@@ -176,7 +176,7 @@ def test_live_values_ignore_rows_without_prices():
 def test_a_history_failure_never_stops_the_publish(tmp_path):
     logs = []
     store = type("Broken", (), {"load": staticmethod(refuse)})
-    assert mc.run(str(tmp_path), [{"code": "gram", "kind": "gold", "price": 1.0}], datetime.now(timezone.utc),
+    assert mc.run(str(tmp_path), [{"code": "gram", "kind": "gold", "price": 1.0}], datetime.now(UTC),
                   quiet, quiet, logs.append, store) == 0
     assert logs == ["history: gold and coin closes skipped: OSError"]
 

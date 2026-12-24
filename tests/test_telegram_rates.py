@@ -1,8 +1,9 @@
+import contextlib
 import json
 import pathlib
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,7 +12,7 @@ import telegram_rates as tr
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENV = {"TELEGRAM_BOT_TOKEN": "123:secret-token"}
-NOW = datetime(2026, 12, 9, 10, 5, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 9, 10, 5, tzinfo=UTC)
 RATES = [
     {"code": "usd", "sell": 85200, "buy": 85000, "price": None},
     {"code": "eur", "sell": 99000, "buy": 98800, "price": None},
@@ -129,13 +130,8 @@ def test_runs_without_state_dir():
     assert go(None, Send())
 
 
-def test_snapshot_calls_it_and_workflow_passes_token():
-    snapshot = (ROOT / "tools/gheymat_snapshot.py").read_text()
-    assert "telegram_rates.run(" in snapshot
-    workflow = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    assert "TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.TELEGRAM_BOT_TOKEN || '' }}" in workflow
-    import publish_loop
-    assert "TELEGRAM_BOT_TOKEN" in publish_loop.APP_SECRETS[1:]
+def test_snapshot_calls_it():
+    assert "telegram_rates.run(" in (ROOT / "tools/gheymat_snapshot.py").read_text()
 
 
 def test_persian_digits_only_outside_links(tmp_path):
@@ -149,10 +145,8 @@ def test_send_killed_after_delivery_does_not_repost(tmp_path):
     def killed(post):
         raise SystemExit(1)
 
-    try:
+    with contextlib.suppress(SystemExit):
         go(tmp_path, killed)
-    except SystemExit:
-        pass
     send = Send()
     assert not go(tmp_path, send, now=NOW.replace(hour=17, minute=30))
     assert send.texts == []
@@ -184,12 +178,6 @@ def test_corrupt_state_does_not_silence_channel(tmp_path, content):
     send = Send()
     assert go(tmp_path, send)
     assert len(send.texts) == 1
-
-
-def test_wrangler_deploy_env_drops_telegram_token():
-    src = (ROOT / "tools/publish_loop.py").read_text()
-    block = src[src.index("scrub_deploy = ("):src.index("code, output = self.env.run(", src.index("scrub_deploy = ("))]
-    assert '"TELEGRAM_BOT_TOKEN"' in block and '"LIVE_NOTIFY_SECRET"' in block
 
 
 def _with(code, sell, rates=RATES):
@@ -240,7 +228,7 @@ def test_notify_mode_sends_from_the_published_documents(tmp_path, monkeypatch):
     calls = []
     docs = {"v1/latest": {"rates": RATES, "fetchedAt": "2026-12-09T09:58:00Z"}}
     monkeypatch.setattr(snap, "load_published", lambda out, logical, sealer: docs.get(logical))
-    monkeypatch.setattr(snap.Sealer, "from_env", classmethod(lambda cls: None))
+    monkeypatch.setattr(snap.gheymat_reader.Reader, "from_env", classmethod(lambda cls: None))
     monkeypatch.setattr(live_notify, "run", lambda env, state, rates, daily, today, as_of, **kwargs:
                         calls.append(("live", rates, as_of)))
     monkeypatch.setattr(tr, "run", lambda env, state, rates, now, **kwargs:

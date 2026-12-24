@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 
 import requests
 import endpoints
+from values import positive, rate_row
 
 URL = endpoints.TICKER_FIRST
 SECOND_URL = endpoints.TICKER_SECOND
@@ -66,6 +67,7 @@ PAIRS = {
     "aster": ("ASTERUSD", "ASTERUSD"),
     "pol": ("POLUSD", "POLUSD"),
     "jup": ("JUPUSD", "JUPUSD"),
+    "usdc": ("USDCUSD", "USDCUSD"),
 }
 
 
@@ -101,14 +103,6 @@ def get_payload(session, pairs: str, timeout: float):
         return r.json()
     except (requests.RequestException, ValueError):
         return None
-
-
-def positive(value):
-    try:
-        price = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return price if math.isfinite(price) and price > 0 else None
 
 
 def invalid(value) -> bool:
@@ -233,12 +227,7 @@ def new_rows(prices: dict[str, float], instruments: list[dict], taken: set[str] 
         if ins["kind"] != "crypto" or ins["quote"] != "usd" or (ins.get("bonbast_key") and not fallback) \
                 or code not in prices:
             continue
-        rows.append({
-            "code": code, "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
-            "buy": None, "sell": None, "price": prices[code],
-            "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"], "computed": False,
-            "buyRaw": None, "sellRaw": None,
-        })
+        rows.append(rate_row(ins, price=prices[code]))
     return rows
 
 

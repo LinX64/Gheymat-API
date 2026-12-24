@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import os
 import threading
 import time
@@ -15,6 +14,8 @@ import requests
 import cadence
 import endpoints
 import headline_log
+from times import parsed
+from values import positive
 
 FLAG = "GHEYMAT_PRICE_CHECK"
 FILE_NAME = "price-check.bin"
@@ -30,24 +31,16 @@ OUNCE_GRAMS = 31.1034768
 CLOSE = 0.02
 
 
-def number(value) -> float | None:
-    try:
-        n = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return n if math.isfinite(n) and n > 0 else None
-
-
 def usd_price(doc) -> float | None:
-    bid, ask = number(doc["bids"][0][0]), number(doc["asks"][0][0])
+    bid, ask = positive(doc["bids"][0][0]), positive(doc["asks"][0][0])
     return (bid + ask) / 2 if bid and ask and bid <= ask else None
 
 
 def pure_gram_share(doc) -> float | None:
-    price = number(doc["price"])
+    price = positive(doc["price"])
     if price is None or doc["symbol"] != "XAU" or doc["currency"] != "USD":
         return None
-    age = time.time() - datetime.fromisoformat(doc["updatedAt"].replace("Z", "+00:00")).timestamp()
+    age = time.time() - parsed(doc["updatedAt"]).timestamp()
     return price * PURITY / OUNCE_GRAMS if abs(age) <= MAX_AGE else None
 
 
@@ -128,7 +121,7 @@ def finish(check: dict | None, rates: list, observed: dict, env, log=print) -> N
         return
     try:
         path, keys = Path(env["GHEYMAT_STATE_DIR"]) / FILE_NAME, headline_log.state_keys(env, INFO)
-        ours = {r["code"]: number(r.get("sell") or r.get("price")) for r in rates
+        ours = {r["code"]: positive(r.get("sell") or r.get("price")) for r in rates
                 if r["code"] in check["wanted"] and recent(observed.get(r["code"]), check["at"])}
         state = load(path, keys)
         for code in check["wanted"]:

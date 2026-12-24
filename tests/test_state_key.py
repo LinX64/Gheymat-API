@@ -2,7 +2,7 @@ import base64
 import json
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -10,7 +10,7 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import accuracy_report
 import forecast_track as ft
-import gheymat_snapshot as snapshot
+import feed_guard
 import headline_log as hl
 import live_close as lc
 import news_days
@@ -19,7 +19,7 @@ import news_summary
 OLD = base64.b64encode(bytes(range(32))).decode()
 NEW = base64.b64encode(bytes(range(1, 33))).decode()
 THIRD = base64.b64encode(bytes(range(2, 34))).decode()
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 ROOT = TOOLS.parent
 
 
@@ -137,22 +137,22 @@ def use(monkeypatch, seen):
 def test_price_guard_state_moves_to_the_new_key(tmp_path, monkeypatch):
     state = {"usd": {"last": 1.0}}
     use(monkeypatch, env(tmp_path))
-    snapshot.save_guard_state(snapshot.load_guard_state()[0], state)
+    feed_guard.save_guard_state(feed_guard.load_guard_state()[0], state)
     use(monkeypatch, env(tmp_path, new=NEW))
-    store, loaded = snapshot.load_guard_state()
+    store, loaded = feed_guard.load_guard_state()
     assert loaded == state
-    snapshot.save_guard_state(store, loaded)
+    feed_guard.save_guard_state(store, loaded)
     use(monkeypatch, new_only(tmp_path))
-    assert snapshot.load_guard_state()[1] == state
+    assert feed_guard.load_guard_state()[1] == state
 
 
 def test_price_guard_state_is_left_alone_by_a_malformed_key(tmp_path, monkeypatch):
     use(monkeypatch, env(tmp_path))
-    snapshot.save_guard_state(snapshot.load_guard_state()[0], {"usd": {"last": 1.0}})
-    before = (tmp_path / snapshot.GUARD_FILE).read_bytes()
+    feed_guard.save_guard_state(feed_guard.load_guard_state()[0], {"usd": {"last": 1.0}})
+    before = (tmp_path / feed_guard.GUARD_FILE).read_bytes()
     use(monkeypatch, env(tmp_path, new="not-a-key"))
-    assert snapshot.load_guard_state() == (None, {})
-    assert (tmp_path / snapshot.GUARD_FILE).read_bytes() == before
+    assert feed_guard.load_guard_state() == (None, {})
+    assert (tmp_path / feed_guard.GUARD_FILE).read_bytes() == before
 
 
 def test_accuracy_report_reads_both_generations(tmp_path):
@@ -278,4 +278,4 @@ def test_every_workflow_that_reads_state_gets_the_state_key():
             assert text.count("GHEYMAT_PAYLOAD_KEY: ${{") == text.count(line) >= 1, path.name
         else:
             assert "GHEYMAT_STATE_KEY" not in text, path.name
-    assert sorted(readers) == ["gheymat-latest.yml", "news-eval.yml", "report.yml"]
+    assert sorted(readers) == ["gheymat-latest.yml", "report.yml"]

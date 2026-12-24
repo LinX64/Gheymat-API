@@ -59,7 +59,7 @@ def test_helper_weekdays_match_names():
 
 def test_helper_is_tehran_local():
     assert at("saturday", "00:00") == int(
-        datetime.datetime(2026, 11, 13, 20, 30, tzinfo=datetime.timezone.utc).timestamp()
+        datetime.datetime(2026, 11, 13, 20, 30, tzinfo=datetime.UTC).timestamp()
     )
 
 
@@ -105,7 +105,7 @@ def test_poll_seconds_unknown_falls_back_to_peak():
 
 
 def test_local_time_offset_is_plus_three_thirty():
-    utc_zero = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
+    utc_zero = datetime.datetime.fromtimestamp(0, datetime.UTC)
     local = c.local_time(0)
     assert local - utc_zero == datetime.timedelta(hours=3, minutes=30)
     assert (local.hour, local.minute) == (3, 30)
@@ -164,7 +164,6 @@ def test_night_slot_is_not_day_window():
 def test_next_day_open_ignores_night_slots():
     evening = epoch("saturday", "20:00")
     assert c.next_day_open(evening) == epoch("sunday", "08:00")
-    assert c.next_open(evening) == epoch("sunday", "08:00")
 
 
 def test_next_night_start():

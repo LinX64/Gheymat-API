@@ -8,7 +8,7 @@ import threading
 import time
 import types
 from xml.sax.saxutils import escape
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 
 import pytest
@@ -19,7 +19,7 @@ sys.path.insert(0, str(TOOLS))
 import gheymat_ai as ai
 import gheymat_news as news
 
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 FEED = "https://a.example/rss"
 FEED2 = "https://b.example/rss"
 ENV = {"ANTHROPIC_API_KEY": "test-key", "GHEYMAT_AI_SOURCES": json.dumps([{"name": "Source A", "url": FEED, "lang": "en"}])}
@@ -325,8 +325,8 @@ def test_canonical_url_and_dates():
     assert news.canonical_url("http://site.example:8080/") == "http://site.example:8080/"
     for bad in ("ftp://x", "", None, "http://x:99999/", "/relative"):
         assert news.canonical_url(bad) is None
-    assert news.parse_date("Mon, 09 Nov 2026 10:00:00 GMT") == datetime(2026, 11, 9, 10, tzinfo=timezone.utc)
-    assert news.parse_date("2026-11-09T13:30:00+03:30") == datetime(2026, 11, 9, 10, tzinfo=timezone.utc)
+    assert news.parse_date("Mon, 09 Nov 2026 10:00:00 GMT") == datetime(2026, 11, 9, 10, tzinfo=UTC)
+    assert news.parse_date("2026-11-09T13:30:00+03:30") == datetime(2026, 11, 9, 10, tzinfo=UTC)
     for bad in ("2026-11-09", "2026-11-09T10:00:00", "", None, "garbage"):
         assert news.parse_date(bad) is None
 
@@ -707,27 +707,27 @@ def secret(entries):
     return {"GHEYMAT_AI_SOURCES": json.dumps(entries)}
 
 
-def test_load_sources_matrix():
+def test_parse_sources_matrix():
     assert not hasattr(news, "DEFAULT_SOURCES")
     for env in ({}, {"GHEYMAT_AI_SOURCES": ""}, {"GHEYMAT_AI_SOURCES": "  "}, {"GHEYMAT_AI_SOURCES": "not json"},
                 {"GHEYMAT_AI_SOURCES": "{}"}, {"GHEYMAT_AI_SOURCES": '"x"'}):
-        assert news.load_sources(env) == []
+        assert news.parse_sources(env)[0] == []
     defaults = {"category": "general", "max_items": 15, "keywords_only": False, "state_media": False}
     good = {"name": "N", "url": "https://x.example/rss", "lang": "fa"}
     bad = [{"name": "N", "url": "http://x.example/rss"}, {"name": "", "url": "https://x.example"}, {"name": "N", "url": "https://x.example", "lang": "de"},
            {"name": "x" * 41, "url": "https://x.example"}, "str", 5]
-    assert news.load_sources(secret(bad + [good])) == [{**good, **defaults}]
-    parsed = news.load_sources(secret([
+    assert news.parse_sources(secret(bad + [good]))[0] == [{**good, **defaults}]
+    parsed = news.parse_sources(secret([
         {"name": "A", "url": "https://x.example/a", "category": "fx", "max_items": 5, "keywords_only": True},
         {"name": "B", "url": "https://x.example/b", "category": "zzz", "max_items": 99, "keywords_only": "yes", "enabled": "no"},
         {"name": "C", "url": "https://x.example/c", "max_items": True, "enabled": False},
         {"name": "D", "url": "https://X.example/a/"},
-    ]))
+    ]))[0]
     assert parsed == [
         {"name": "A", "url": "https://x.example/a", "lang": None, "category": "fx", "max_items": 5, "keywords_only": True, "state_media": False},
         {"name": "B", "url": "https://x.example/b", "lang": None, **defaults}]
     many = [{"name": f"N{i}", "url": f"https://x.example/{i}"} for i in range(81)]
-    assert len(news.load_sources(secret(many))) == news.MAX_SOURCES == 80
+    assert len(news.parse_sources(secret(many))[0]) == news.MAX_SOURCES == 80
 
 
 def test_config_line_and_zero_source_warning_never_show_names_or_urls():
@@ -908,7 +908,7 @@ def test_the_archive_receives_a_stable_config_version_of_twelve_hex(archive):
     run([entry("Oil prices rise sharply", "1")], env=env)
     versions = [c["config_version"] for c in archive.calls]
     assert re.fullmatch(r"[0-9a-f]{12}", versions[0]) and versions[0] == versions[1]
-    assert news.config_version(news.load_sources(ENV)) != news.config_version(news.load_sources(ENV2))
+    assert news.config_version(news.parse_sources(ENV)[0]) != news.config_version(news.parse_sources(ENV2)[0])
     assert news.config_version(numbered_sources(2)) == news.config_version(numbered_sources(2))
 
 
@@ -1185,10 +1185,10 @@ def test_extra_sources_are_appended_and_deduplicated_by_url():
     main = [{"name": "A", "url": "https://x.example/a"}, {"name": "B", "url": "https://x.example/b"}]
     extra = [{"name": "A2", "url": "https://x.example/a"}, {"name": "C", "url": "https://x.example/c"}]
     env = {"GHEYMAT_AI_SOURCES": json.dumps(main), "GHEYMAT_AI_SOURCES_EXTRA": json.dumps(extra)}
-    assert [s["name"] for s in news.load_sources(env)] == ["A", "B", "C"]
+    assert [s["name"] for s in news.parse_sources(env)[0]] == ["A", "B", "C"]
     for bad in ("not json", "{}", '"x"', ""):
-        assert [s["name"] for s in news.load_sources({**env, "GHEYMAT_AI_SOURCES_EXTRA": bad})] == ["A", "B"]
-    assert news.load_sources({"GHEYMAT_AI_SOURCES_EXTRA": json.dumps(extra)}) == []
+        assert [s["name"] for s in news.parse_sources({**env, "GHEYMAT_AI_SOURCES_EXTRA": bad})[0]] == ["A", "B"]
+    assert news.parse_sources({"GHEYMAT_AI_SOURCES_EXTRA": json.dumps(extra)})[0] == []
 
 
 def test_limits_are_raised():
@@ -1270,7 +1270,7 @@ def health_lines(logs):
 def test_health_line_logged_once_per_tehran_day_after_noon(tmp_path):
     env = health_env(tmp_path)
     feeds = {FEED: rss([entry("Alpha story headline", "1")]), FEED2: Resp(500)}
-    early = datetime(2026, 11, 9, 7, 0, tzinfo=timezone.utc)
+    early = datetime(2026, 11, 9, 7, 0, tzinfo=UTC)
     _, _, logs, _ = run(feeds=feeds, env=env, now=early)
     assert health_lines(logs) == []
     _, _, logs, _ = run(feeds=feeds, env=env, now=NOW)
@@ -1285,7 +1285,7 @@ def test_health_line_has_no_warning_when_every_source_worked_once(tmp_path):
     env = health_env(tmp_path)
     flaky = {FEED: rss([entry("Alpha story headline", "1")]), FEED2: Resp(500)}
     good = {FEED: rss([entry("Alpha story headline", "1")]), FEED2: rss([entry("Beta story headline", "2", host="b.example")])}
-    run(feeds=flaky, env=env, now=datetime(2026, 11, 9, 7, 0, tzinfo=timezone.utc))
+    run(feeds=flaky, env=env, now=datetime(2026, 11, 9, 7, 0, tzinfo=UTC))
     _, _, logs, _ = run(feeds=good, env=env, now=NOW)
     assert health_lines(logs) == ["news: source health: 0 of 2 sources failed every fetch today"]
 

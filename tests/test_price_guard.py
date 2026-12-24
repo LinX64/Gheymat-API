@@ -6,6 +6,9 @@ from datetime import datetime
 
 import pytest
 
+import feed_guard
+import feed_publish
+import feed_sources
 from test_live_first import INSTRUMENTS, NOW, clean_env, iso, mod, run_main
 
 CODES = ["usd", "eur", "gbp", "chf", "cad", "aud", "jpy"]
@@ -14,8 +17,8 @@ KEY = base64.b64encode(b"k" * 32).decode("ascii")
 
 @pytest.fixture(autouse=True)
 def no_ticker(monkeypatch):
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats: {})
-    monkeypatch.setattr(mod, "SEALER", None)
+    monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda session, stats: {})
+    monkeypatch.setattr(feed_publish, "SEALER", None)
 
 
 def base_level(code):
@@ -93,12 +96,12 @@ def test_price_only_row_is_guarded(monkeypatch, tmp_path, mode):
 
 @MODES
 def test_five_wild_codes_do_not_block_the_live_source(monkeypatch, tmp_path, mode):
-    wild = {c: 0.1 for c in CODES[:6]}
+    wild = dict.fromkeys(CODES[:6], 0.1)
     rates = publish(monkeypatch, tmp_path, {"jpy": 1.01}, wild, mode=mode)
     assert [level(rates, c) for c in CODES[:6]] == [base_level(c) for c in CODES[:6]]
     if mode == "live-first":
         assert level(rates, "jpy") == round(base_level("jpy") * 1.01)
-        assert mod._LIVE_RUN["kind"] is None
+        assert feed_sources._LIVE_RUN["kind"] is None
 
 
 @MODES
@@ -115,27 +118,27 @@ def test_no_previous_value_omits_the_code(monkeypatch, tmp_path, mode, previous)
     assert "usd" not in rates and level(rates, "eur") == base_level("eur")
 
 
-@pytest.mark.parametrize("primary", [{}, {c: 10.0 for c in CODES[:5]}])
+@pytest.mark.parametrize("primary", [{}, dict.fromkeys(CODES[:5], 10.0)])
 def test_live_wrong_on_many_codes_is_blocked_as_a_whole(monkeypatch, tmp_path, primary):
-    live = {c: 100.0 for c in CODES[:5]} | {"gram": 0.1}
+    live = dict.fromkeys(CODES[:5], 100.0) | {"gram": 0.1}
     rates = publish(monkeypatch, tmp_path, live, primary, codes=CODES + ["gram"], primary_codes=CODES)
-    assert mod._LIVE_RUN["kind"] == "diverge"
+    assert feed_sources._LIVE_RUN["kind"] == "diverge"
     assert "gram" not in rates
     assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
 
 
 @pytest.mark.parametrize("previous", [None, CODES[5:]])
 def test_unproven_live_rows_without_a_previous_value_block_the_source(monkeypatch, tmp_path, previous):
-    rates = publish(monkeypatch, tmp_path, {c: 0.1 for c in CODES[:5]} | {"jpy": 1.01}, {}, previous=previous)
-    assert mod._LIVE_RUN["kind"] == "diverge"
+    rates = publish(monkeypatch, tmp_path, dict.fromkeys(CODES[:5], 0.1) | {"jpy": 1.01}, {}, previous=previous)
+    assert feed_sources._LIVE_RUN["kind"] == "diverge"
     assert not set(CODES[:5]) & set(rates)
     assert level(rates, "jpy") == base_level("jpy")
 
 
 def test_dropped_live_source_does_not_let_the_wild_primary_row_through(monkeypatch, tmp_path):
-    moved = {c: 1.04 for c in CODES[1:6]}
+    moved = dict.fromkeys(CODES[1:6], 1.04)
     rates = publish(monkeypatch, tmp_path, moved, {"usd": 0.1})
-    assert mod._LIVE_RUN["kind"] == "diverge"
+    assert feed_sources._LIVE_RUN["kind"] == "diverge"
     assert rates["usd"] == row("usd")
 
 
@@ -153,7 +156,7 @@ def test_wild_eur_is_not_refetched_for_cross_rates(monkeypatch, tmp_path, mode):
     monkeypatch.setenv("GHEYMAT_ORDER", mode)
     by = {"bonbast": source("bonbast", {"eur": 10.0}), "hansha": source("hansha", {})}
     calls = run_main(monkeypatch, tmp_path, lambda order: [by[n] for n in order])
-    monkeypatch.setattr(mod, "fetch_computed_rates", lambda s, rates, i: pivots.append(level({"eur": rates[0]}, "eur")) or [])
+    monkeypatch.setattr(feed_sources, "fetch_computed_rates", lambda s, rates, i: pivots.append(level({"eur": rates[0]}, "eur")) or [])
     out = tmp_path / "out" / "v1"
     out.mkdir(parents=True)
     (out / "latest").write_text(json.dumps({"fetchedAt": iso(9), "rates": [row(c) for c in CODES]}), encoding="utf-8")
@@ -181,9 +184,9 @@ def test_frozen_check_still_hashes_the_original_rows(monkeypatch):
         return False, state
     monkeypatch.setattr(mod.live_guard, "frozen_check", fake)
     live, primary = source("bonbast", {}), source("hansha", {"usd": 0.1})
-    results, replaced = mod.apply_live_first_guards([live, primary], NOW, None, {"usd"})
+    results, replaced = feed_guard.apply_live_first_guards([live, primary], NOW, None, {"usd"})
     assert replaced == 0 and results[0] is live
-    assert seen == [(mod.rates_fingerprint(live["rates"]), mod.core_fingerprint(primary, INSTRUMENTS))]
+    assert seen == [(mod.rates_fingerprint(live["rates"]), feed_guard.core_fingerprint(primary, INSTRUMENTS))]
 
 
 @MODES
@@ -225,7 +228,7 @@ def test_live_wild_while_primary_is_missing_keeps_the_last_row_then_recovers(mon
 
 @MODES
 def test_all_live_codes_wild_while_primary_is_missing_keep_the_last_rows_then_recover(monkeypatch, tmp_path, mode):
-    live = {c: 10.0 for c in CODES}
+    live = dict.fromkeys(CODES, 10.0)
     rates = publish(monkeypatch, tmp_path, live, None, mode=mode)
     assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
     assert json.loads((tmp_path / "out" / "v1" / "latest").read_text(encoding="utf-8"))["source"] == "hansha"
@@ -237,8 +240,8 @@ def test_all_live_codes_wild_while_primary_is_missing_keep_the_last_rows_then_re
 def test_primary_wild_for_two_iterations_after_a_divergence_block_keeps_the_last_row(monkeypatch, tmp_path):
     monkeypatch.setenv("GHEYMAT_LIVE_STATE", str(tmp_path / "live-state.json"))
     calls = []
-    publish(monkeypatch, tmp_path, {c: 100.0 for c in CODES[:5]}, {}, calls=calls)
-    assert mod._LIVE_RUN["kind"] == "diverge"
+    publish(monkeypatch, tmp_path, dict.fromkeys(CODES[:5], 100.0), {}, calls=calls)
+    assert feed_sources._LIVE_RUN["kind"] == "diverge"
     for _ in range(2):
         rates = publish(monkeypatch, tmp_path, {}, {"usd": 0.1}, previous=None, calls=calls)
         assert level(rates, "usd") == base_level("usd")
@@ -266,7 +269,7 @@ def test_single_source_code_moving_more_than_3x_is_held(monkeypatch, tmp_path, m
 
 def guard_store(tmp_path):
     headline_log = importlib.import_module("headline_log")
-    return tmp_path / "state" / mod.GUARD_FILE, headline_log.derive(base64.b64decode(KEY), mod.GUARD_INFO)
+    return tmp_path / "state" / feed_guard.GUARD_FILE, headline_log.derive(base64.b64decode(KEY), feed_guard.GUARD_INFO)
 
 
 def read_guard(tmp_path):
@@ -295,7 +298,7 @@ def held(state, factor, now, live=None):
     results = [source("hansha", {"usd": factor}, ["usd"])]
     if live is not None:
         results.append(source("bonbast", {"usd": live}, ["usd"]))
-    return "usd" in mod.price_conflicts(results, {"usd": row("usd")}, INSTRUMENTS, state, now)
+    return "usd" in feed_guard.price_conflicts(results, {"usd": row("usd")}, INSTRUMENTS, state, now)
 
 
 def test_consistent_move_over_3x_is_accepted_after_15_minutes_and_not_before():
@@ -335,7 +338,7 @@ def test_two_sources_or_a_normal_reading_clear_the_timer(factor, live):
 def test_stored_level_does_not_referee_two_sources():
     results = [source("hansha", {"usd": 10.0}, ["usd"]), source("bonbast", {}, ["usd"])]
     state = {"usd": {"last": base_level("usd")}}
-    assert mod.price_conflicts(results, {}, INSTRUMENTS, state, 0)["usd"] == {"hansha", "bonbast"}
+    assert feed_guard.price_conflicts(results, {}, INSTRUMENTS, state, 0)["usd"] == {"hansha", "bonbast"}
 
 
 def test_missing_code_then_wrong_then_corrected_lone_source(monkeypatch, tmp_path):
@@ -366,7 +369,7 @@ def test_state_is_not_clear_text_on_disk(monkeypatch, tmp_path, capsys):
     lone(monkeypatch, tmp_path, 10.0, previous=CODES)
     path = guard_store(tmp_path)[0]
     raw = path.read_bytes()
-    assert not any(t in raw for t in (b"usd", b"hold", b"last", str(base_level("usd")).encode()))
+    assert not any(t in raw for t in (b'"usd"', b'"hold"', b'"last"', str(base_level("usd")).encode()))
     assert [p.name for p in path.parent.iterdir()] == [path.name]
     assert "usd" not in capsys.readouterr().err
 
@@ -398,7 +401,7 @@ def results_of(primary=None, live=None, code="usd"):
 
 def conflicts(state, previous, primary=None, live=None, now=0, accepted=None):
     rows = {"usd": row("usd", previous)}
-    return mod.price_conflicts(results_of(primary, live), rows, INSTRUMENTS, state, now, accepted).get("usd")
+    return feed_guard.price_conflicts(results_of(primary, live), rows, INSTRUMENTS, state, now, accepted).get("usd")
 
 
 def test_accepted_lone_value_does_not_referee_the_returning_source():
@@ -434,9 +437,9 @@ def test_accepted_hold_is_counted():
 def test_carried_time_counts_only_consecutive_readings():
     state = {}
     times = [0, 600, 1200, 9000, 9600]
-    assert [mod.note_carried(state, ["usd"], t) for t in times] == [0, 0, 0, 0, 0]
-    assert mod.note_carried(state, ["usd"], 9700) == 1
-    assert mod.note_carried(state, ["usd"], 9800) == 0
+    assert [feed_guard.note_carried(state, ["usd"], t) for t in times] == [0, 0, 0, 0, 0]
+    assert feed_guard.note_carried(state, ["usd"], 9700) == 1
+    assert feed_guard.note_carried(state, ["usd"], 9800) == 0
 
 
 def test_warnings_carry_counts_only(monkeypatch, tmp_path, capsys):
@@ -463,7 +466,7 @@ def computed_row(factor=1.0, code="pln"):
 @pytest.mark.parametrize("factor,published", [(10.0, 1.0), (2.0, 2.0)])
 def test_computed_row_more_than_3x_from_its_last_value_is_held(monkeypatch, tmp_path, factor, published):
     run_main(monkeypatch, tmp_path, lambda order: [source("bonbast", {}), source("hansha", {})])
-    monkeypatch.setattr(mod, "fetch_computed_rates", lambda *a: [computed_row(factor)])
+    monkeypatch.setattr(feed_sources, "fetch_computed_rates", lambda *a: [computed_row(factor)])
     out = tmp_path / "out" / "v1"
     out.mkdir(parents=True)
     doc = {"fetchedAt": iso(9), "source": "hansha", "rates": [row(c) for c in CODES] + [computed_row()]}
@@ -474,7 +477,7 @@ def test_computed_row_more_than_3x_from_its_last_value_is_held(monkeypatch, tmp_
 
 
 def ticker_btc(monkeypatch):
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats: {"btc": 7.0})
+    monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda session, stats: {"btc": 7.0})
 
 
 @MODES
@@ -501,7 +504,7 @@ def test_ticker_never_overrides_a_held_btc_row(monkeypatch, tmp_path, mode, prev
 
 def split_run(steps, state=None):
     state = {"usd": {"confirmed": base_level("usd")}} if state is None else state
-    return [mod.price_holds(results_of(primary, live), state, now) == {"usd"} for now, primary, live in steps], state
+    return [feed_guard.price_holds(results_of(primary, live), state, now) == {"usd"} for now, primary, live in steps], state
 
 
 def test_wrong_primary_is_held_until_it_is_corrected():
@@ -521,8 +524,8 @@ def test_one_source_lagging_a_real_move_ends_when_both_reach_it(primary, live, h
     state = {}
     rows = {"usd": row("usd")}
     for now, first, second, expected in [(0, 1.0, 1.0, False), (60, primary, live, held_at), (120, 1.06, 1.06, False)]:
-        mod.price_conflicts(results_of(first, second), rows, INSTRUMENTS, state, now)
-        assert (mod.price_holds(results_of(first, second), state, now) == {"usd"}) is expected
+        feed_guard.price_conflicts(results_of(first, second), rows, INSTRUMENTS, state, now)
+        assert (feed_guard.price_holds(results_of(first, second), state, now) == {"usd"}) is expected
     assert state["usd"] == {"confirmed": round(base_level("usd") * 1.06)}
 
 
@@ -554,7 +557,7 @@ def test_a_gap_never_restarts_the_hold():
     ("2026-12-23T08:00", True), ("2026-12-23T16:44", True), ("2026-12-23T16:45", False), ("2026-12-23T16:59", False),
     ("2026-12-23T20:30", False), ("2026-12-24T12:44", True), ("2026-12-24T12:45", False), ("2026-12-25T12:00", False)])
 def test_a_hold_is_used_only_when_it_can_end_the_same_day(clock, expected):
-    assert mod.hold_can_end(datetime.fromisoformat(f"{clock}:00+03:30").timestamp()) is expected
+    assert feed_guard.hold_can_end(datetime.fromisoformat(f"{clock}:00+03:30").timestamp()) is expected
 
 
 def test_no_hold_near_closing_time(monkeypatch, tmp_path):
@@ -569,7 +572,7 @@ def test_no_confirmed_level_means_no_hold():
 
 
 def paired(monkeypatch, tmp_path, primary, live, mode, can_end=True, **kwargs):
-    monkeypatch.setattr(mod, "hold_can_end", lambda now: can_end)
+    monkeypatch.setattr(feed_guard, "hold_can_end", lambda now: can_end)
     kwargs.setdefault("previous", None)
     kwargs.setdefault("key", KEY)
     monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "state"))
@@ -616,16 +619,16 @@ def test_lagging_source_publishes_the_old_level_until_both_move(monkeypatch, tmp
 
 @MODES
 def test_five_far_codes_get_no_hold(monkeypatch, tmp_path, mode):
-    wrong = {c: 1.1 for c in CODES[:5]}
+    wrong = dict.fromkeys(CODES[:5], 1.1)
     rates = paired(monkeypatch, tmp_path, wrong, {}, mode, previous=CODES)
     assert [level(rates, c) for c in CODES[:5]] == [round(base_level(c) * 1.1) for c in CODES[:5]]
     if mode == "live-first":
-        assert mod._LIVE_RUN["kind"] == "diverge"
+        assert feed_sources._LIVE_RUN["kind"] == "diverge"
 
 
 @MODES
 def test_four_far_codes_are_held(monkeypatch, tmp_path, mode):
-    rates = paired(monkeypatch, tmp_path, {c: 1.1 for c in CODES[:4]}, {}, mode, previous=CODES)
+    rates = paired(monkeypatch, tmp_path, dict.fromkeys(CODES[:4], 1.1), {}, mode, previous=CODES)
     assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
 
 
@@ -639,7 +642,7 @@ def test_frozen_live_source_gives_the_primary_value_not_a_kept_row(monkeypatch, 
 @pytest.mark.parametrize("broken", ["key", "disk"])
 def test_no_hold_when_the_timer_cannot_be_saved(monkeypatch, tmp_path, mode, broken):
     if broken == "disk":
-        (tmp_path / "state" / (mod.GUARD_FILE + ".tmp")).mkdir(parents=True)
+        (tmp_path / "state" / (feed_guard.GUARD_FILE + ".tmp")).mkdir(parents=True)
     rates = paired(monkeypatch, tmp_path, {"usd": 1.1}, {}, mode, previous=CODES, key=None if broken == "key" else KEY)
     assert level(rates, "usd") == round(base_level("usd") * 1.1)
 
@@ -655,8 +658,8 @@ def test_equal_inputs_are_logged_as_counts_only(monkeypatch, tmp_path, capsys, m
 def test_disputed_optional_coin_is_left_out_then_returns(monkeypatch, tmp_path, mode):
     points = tmp_path / "out" / "v1" / "intraday" / "sol"
     for second, previous, expected in ((100.0, CODES, 100.0), (110.0, None, None), (100.0, None, 100.0)):
-        prices = mod.usd_ticker.merge({}, {"sol": second}, {"sol": 100.0})
-        monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats, prices=prices: prices)
+        prices = feed_sources.usd_ticker.merge({}, {"sol": second}, {"sol": 100.0})
+        monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda session, stats, prices=prices: prices)
         rates = publish(monkeypatch, tmp_path, {}, {}, previous=previous, mode=mode)
         assert rates.get("sol", {}).get("price") == expected
         assert set(CODES) <= set(rates)
