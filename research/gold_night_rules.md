@@ -53,7 +53,7 @@ All three must hold:
 - (changed) The target is the price our source quotes. It also changed on about 95 of 100 Fridays in these years, when the market is closed, so it is not proof of trades at that price.
 - A pass covers 18K gold only. Coins need their own proof.
 - Before a pass is shown to users it still needs 24 live open days. Live days count from the push of this rule.
-- A fail does not show that there is no effect, but the chance to miss a real one is small. With each series alone and made-up links between them: if half of the effect seen on the other days is real, all three rules hold in about 6 of 10 tries, and if all of it is real, nearly always. Without any effect the average gain is 1% below zero, because the shift then only adds noise, and none of 300 tries passed.
+- A fail does not show that there is no effect. With each series alone and made-up links between them: if half of the effect seen on the other days is real, all three rules hold in about 6 of 10 tries, and if all of it is real, nearly always. Without any effect the average gain is 1% below zero, because the shift then only adds noise, and none of 300 tries passed.
 
 ## Checks before the run
 
