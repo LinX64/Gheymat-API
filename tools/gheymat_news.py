@@ -20,7 +20,7 @@ import requests
 import endpoints
 import headline_log
 import news_icons
-from cadence import iso
+from times import TEHRAN, iso, parsed
 
 LOGICAL = "v1/ai/news"
 MODEL = "claude-haiku-5-5"
@@ -43,7 +43,6 @@ FEED_DEADLINE_SECONDS = 12.0
 RANKING_VERSION = 3
 HEALTH_FILE = "news_health.json"
 HEALTH_HOUR = 12
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 SUMMARY_MAX = 140
 TITLE_MAX = 300
 TEXT_MAX = 600
@@ -158,7 +157,7 @@ def parse_date(text) -> datetime | None:
     if not text:
         return None
     try:
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        dt = parsed(text)
     except ValueError:
         try:
             dt = parsedate_to_datetime(text)

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import archive_store
 import gheymat_forecast as fc
-from live_close import _number
+from values import is_number
 
 NAME = "forecast-log"
 FILE_NAME = "forecast-log.bin"
@@ -156,7 +156,7 @@ def open_state(root, log=print, env=None) -> dict | None:
 
 def _valid_entry(item) -> bool:
     return (isinstance(item, dict) and set(item) == set(TRACK_KEYS) and isinstance(item["basisDate"], str)
-            and isinstance(item["target"], str) and all(_number(item[k]) for k in ("likely", "low", "high", "actual"))
+            and isinstance(item["target"], str) and all(is_number(item[k]) for k in ("likely", "low", "high", "actual"))
             and isinstance(item["hit"], bool))
 
 
@@ -206,7 +206,7 @@ def resolve_pending(state: dict, code: str, series, key: str = "codes") -> None:
         if basis is None or target is None or latest < target:
             continue
         low, high = entry.get("low"), entry.get("high")
-        if not (_number(low) and _number(high)):
+        if not (is_number(low) and is_number(high)):
             continue
         found = series.close_on_or_before(target, target - timedelta(days=fc.TARGET_SLACK_DAYS))
         if found is not None and found[0] > basis:

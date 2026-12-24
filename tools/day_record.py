@@ -25,6 +25,7 @@ import gheymat_forecast as fc
 import gheymat_reader
 import gheymat_seal
 import headline_log
+from times import parsed
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 DAY = timedelta(days=1)
@@ -65,7 +66,7 @@ class GitHub:
 
 
 def local(stamp: str) -> datetime:
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(TEHRAN)
+    return parsed(stamp).astimezone(TEHRAN)
 
 
 def next_opening(day: date) -> datetime:

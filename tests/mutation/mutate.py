@@ -236,6 +236,15 @@ def on_lines(chosen: list[dict], lines: set[int]) -> list[dict]:
     return [m for m in chosen if lines.intersection(range(m["line"], m["end"] + 1))]
 
 
+def with_helpers(tests: list[str]) -> list[str]:
+    found = ["tests/conftest.py", *tests]
+    for test in found:
+        text = (ROOT / test).read_text(encoding="utf-8")
+        helpers = [f"tests/{name}.py" for name in re.findall(r"^(?:from|import) (\w+)", text, re.M)]
+        found += [path for path in helpers if path not in found and (ROOT / path).exists()]
+    return found
+
+
 def needs_full(changed_files: list[str], tests: list[str]) -> bool:
     return any(f.startswith("tests/mutation/") or f == ".github/workflows/ci.yml" or f in tests
                for f in changed_files)
@@ -276,7 +285,7 @@ def git(*args: str) -> str:
 def check(target: dict, allow: list[dict], base: str | None, changed: list[str], workers: int,
           slots: threading.Semaphore) -> tuple[bool, str, float] | None:
     file, tests, names = target["file"], target["tests"], target.get("names")
-    full = not base or needs_full(changed, tests)
+    full = not base or needs_full(changed, with_helpers(tests))
     if not full and file not in changed:
         return None
     chosen = mutants((ROOT / file).read_text(encoding="utf-8"), names)

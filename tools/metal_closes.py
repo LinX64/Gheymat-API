@@ -7,8 +7,8 @@ from datetime import date, datetime
 from pathlib import Path
 from statistics import median
 
-from live_close import _price
 from news_archive import tehran_date
+from values import is_price
 
 NAME = "metal_closes"
 CODES = ("gram", "mithqal", "ounce", "emami", "azadi", "half", "quarter", "gerami")
@@ -32,20 +32,20 @@ def live_values(rates) -> dict[str, dict]:
             continue
         if r["kind"] == "coin":
             buy, sell = r.get("buy"), r.get("sell")
-            if _price(sell) or _price(buy):
-                out[r["code"]] = {"buy": int(round(buy)) if _price(buy) else None,
-                                  "sell": int(round(sell)) if _price(sell) else None}
-        elif _price(r.get("price")):
+            if is_price(sell) or is_price(buy):
+                out[r["code"]] = {"buy": int(round(buy)) if is_price(buy) else None,
+                                  "sell": int(round(sell)) if is_price(sell) else None}
+        elif is_price(r.get("price")):
             out[r["code"]] = {"price": float(r["price"])}
     return out
 
 
 def point(day: str, value: dict) -> dict | None:
     if "price" in value:
-        return {"date": day, "price": value["price"]} if _price(value["price"]) else None
+        return {"date": day, "price": value["price"]} if is_price(value["price"]) else None
     buy, sell = value.get("buy"), value.get("sell")
-    price = sell if _price(sell) else buy
-    if not _price(price):
+    price = sell if is_price(sell) else buy
+    if not is_price(price):
         return None
     return {"date": day, "price": float(price), "buy": buy, "sell": sell}
 
@@ -125,13 +125,13 @@ def _screen(by_day: dict, dropped: list) -> tuple[dict[str, dict[str, float]], d
         for code, (buy, sell) in quotes.items():
             if stale:
                 dropped.append((day, code, "stale"))
-            elif not _price(sell):
+            elif not is_price(sell):
                 dropped.append((day, code, "invalid"))
-            elif _price(buy) and max(buy, sell) / min(buy, sell) > MAX_SPREAD_RATIO:
+            elif is_price(buy) and max(buy, sell) / min(buy, sell) > MAX_SPREAD_RATIO:
                 dropped.append((day, code, "mismatch"))
             else:
                 series[code][day] = sell
-                if _price(buy) and buy <= sell:
+                if is_price(buy) and buy <= sell:
                     buys[(day, code)] = buy
     return series, buys
 

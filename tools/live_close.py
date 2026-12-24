@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 from archive_store import write_atomic
+from values import is_price
 
 FILE_NAME = "live-close.bin"
 ENV_STATE = "GHEYMAT_STATE_DIR"
@@ -23,14 +23,6 @@ def derive_key(env) -> tuple[bytes, ...] | None:
     return headline_log.state_keys(env or {}, INFO) or None
 
 
-def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _price(x) -> bool:
-    return _number(x) and math.isfinite(x) and x > 0
-
-
 def _encrypt(key, data: dict) -> bytes:
     import headline_log
     return headline_log.seal(key, json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8"))
@@ -44,7 +36,7 @@ def _decrypt(key, raw: bytes) -> dict:
     for day, codes in data.items():
         if not isinstance(day, str) or not isinstance(codes, dict):
             raise StoreError("shape")
-        if not all(isinstance(c, str) and _price(v) for c, v in codes.items()):
+        if not all(isinstance(c, str) and is_price(v) for c, v in codes.items()):
             raise StoreError("shape")
     return data
 
@@ -105,7 +97,7 @@ def _trim(data: dict, day: str) -> bool:
 def record(directory, day, prices, key, log=print) -> bool:
     if key is None or not isinstance(day, str) or not day or not isinstance(prices, dict):
         return False
-    fresh = {c: float(v) for c, v in prices.items() if isinstance(c, str) and c and _price(v)}
+    fresh = {c: float(v) for c, v in prices.items() if isinstance(c, str) and c and is_price(v)}
     if not fresh:
         return False
     path = Path(directory) / FILE_NAME

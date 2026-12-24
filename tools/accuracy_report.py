@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
 import deploy_times
 from archive_store import write_atomic
-from live_close import _number, _price
+from times import iso
+from values import is_number, is_positive, is_price
 
 OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
@@ -126,7 +127,7 @@ def _close(entry):
     except (TypeError, ValueError):
         return None
     price = sell if sell is not None else buy
-    return price if _price(price) else None
+    return price if is_price(price) else None
 
 
 def quality(series: dict, today=None, gap_days=GAP_DAYS, jump=JUMP, run_limit=RUN_LIMIT) -> dict:
@@ -187,7 +188,7 @@ def crypto_quality(code: str, quote: str, points: list, daily: dict, today) -> d
     if stable and quote == "toman":
         for day, (price, _) in series.items():
             rate = crypto_history.usd_close(daily, day)
-            if rate and _number(price) and abs(price / rate - 1) > PEG_TOLERANCE:
+            if rate and is_number(price) and abs(price / rate - 1) > PEG_TOLERANCE:
                 off.append(date.fromisoformat(day))
     cutoff = today - timedelta(days=QUALITY_RECENT_DAYS)
     out["offPeg"] = len(off)
@@ -236,7 +237,7 @@ def cross_check(daily_codes: dict, live: dict) -> dict:
             archive = _close(series.get(day)) if isinstance(series, dict) and day in series else None
             if archive is None or not archive > 0:
                 continue
-            if not isinstance(price, (int, float)) or isinstance(price, bool) or not price > 0:
+            if not is_positive(price):
                 continue
             diff = abs(archive / price - 1)
             compared += 1
@@ -273,15 +274,15 @@ def _track_totals(records: list, keep) -> dict:
             continue
         if not isinstance(entry.get("hit"), bool):
             continue
-        above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
-        below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
+        above = int(is_number(entry.get("actual")) and is_number(entry.get("high")) and entry["actual"] > entry["high"])
+        below = int(is_number(entry.get("actual")) and is_number(entry.get("low")) and entry["actual"] < entry["low"])
         slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0, "above": 0, "below": 0})
         for target in (slot, out):
             target["scored"] += 1
             target["hits"] += entry["hit"]
             target["above"] += above
             target["below"] += below
-        if all(_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
+        if all(is_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
             scores.append(fc.interval_score(entry["low"], entry["high"], entry["actual"]) / entry["actual"])
         if isinstance(date_text, str):
             day = by_date.setdefault(date_text, [0, 0])
@@ -536,7 +537,7 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
     codes = sorted(daily["codes"])
     latest = _latest_date(daily)
     today = _today(now, latest)
-    generated_at = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    generated_at = iso(datetime.fromtimestamp(now, timezone.utc))
     results: dict = {}
     partial = False
     for code in codes:
