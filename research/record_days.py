@@ -30,6 +30,8 @@ MIN_DAYS = 120
 BLOCK_WEEKS = 2
 DRAWS, DRAW_SEED = 10_000, 20261225
 STRICT, USUAL = 0.993, 0.95
+CLOSE_BY = 45
+PUBLISHED_FROM = date(2026, 11, 1)
 STEPS = ("previousClose", "start", "end", "alive", "still")
 SHARES = ((0.0, 0.0), (0.05, 0.5), (0.10, 0.5), (0.15, 0.5), (0.20, 0.5), (0.30, 0.5), (0.15, 0.25), (0.15, 1.0))
 SAMPLES, SAMPLE_DRAWS = 300, 2_000
@@ -92,7 +94,7 @@ def coin_day(prices: dict, coin: Quotes, signal: dict, quotes: Quotes, opened: d
         return {"failed": "alive"}
     if coin.at(cutoff) != prices[last]:
         return {"failed": "still"}
-    return {"failed": None, "last": last, "start": start, "end": end}
+    return {"failed": None, "last": last, "start": start, "end": end, "basis": prices[last], "actual": prices[day]}
 
 
 def candidates(points: dict) -> tuple[dict, list[date], list[date]]:
@@ -170,6 +172,80 @@ def lower_end(draws: list[float], level: float) -> float:
     return fc.quantile(draws, (1 - level) / 2)
 
 
+def coin_errors(found: dict, slope: float) -> tuple[float, float] | None:
+    moved = math.log(found["end"]["price"] / found["start"]["price"])
+    local = math.log(found["actual"] / found["basis"])
+    if max(abs(moved), abs(local)) > lp.MAX_MOVE:
+        return None
+    return abs(local), abs(local - slope * moved)
+
+
+def day_errors(days: list[dict], slope: float = lp.SLOPE, wanted=lambda found: True, codes=fc.COINS) -> dict:
+    out = {}
+    for day in days:
+        used = [day["coins"][c] for c in codes if day["coins"][c]["failed"] is None and wanted(day["coins"][c])]
+        errors = [pair for found in used if (pair := coin_errors(found, slope)) is not None]
+        if errors:
+            out[day["day"]] = tuple(fmean(side) for side in zip(*errors))
+    return out
+
+
+def summary(errors: dict) -> dict:
+    weeks: dict = {}
+    for day in sorted(errors):
+        flat, made = weeks.get(ch.week_of(day), (0.0, 0.0))
+        weeks[ch.week_of(day)] = (flat + errors[day][0], made + errors[day][1])
+    flat, made = (sum(side) for side in zip(*weeks.values())) if weeks else (0.0, 0.0)
+    if not flat:
+        return {"days": len(errors), "gain": None}
+    draws = drawn_gains(list(weeks.values()), DRAWS)
+    return {"days": len(errors), "weeks": len(weeks), "first": min(errors).isoformat(), "last": max(errors).isoformat(),
+            "gain": 1 - made / flat, "noChangeError": flat / len(errors), "forecastError": made / len(errors),
+            **{name: [lower_end(draws, level), fc.quantile(draws, (1 + level) / 2)]
+               for name, level in (("strict", STRICT), ("usual", USUAL))}}
+
+
+def punctual(found: dict) -> bool:
+    return max(abs(found[end]["minutesOff"]) for end in ("start", "end")) <= CLOSE_BY
+
+
+def verdict(main_part: dict, with_quiet: dict, near: dict) -> dict:
+    legs = {"main": main_part["strict"][0] > 0, "withQuietDays": with_quiet["usual"][0] > 0,
+            "punctual": (near["gain"] or 0) > 0}
+    result = "pass" if all(legs.values()) else "fail: not robust" if legs["main"] else "fail"
+    return {"legs": legs, "result": result, "passes": all(legs.values())}
+
+
+def readings(opened: list[dict]) -> dict:
+    parts = {"afterClosure": lambda d: (d["day"] - d["previous"]).days > 1,
+             "ordinary": lambda d: (d["day"] - d["previous"]).days == 1,
+             "recorded": lambda d: d["day"] < PUBLISHED_FROM, "published": lambda d: d["day"] >= PUBLISHED_FROM}
+    return {**{name: summary(day_errors([d for d in opened if keep(d)])) for name, keep in parts.items()},
+            "byCoin": {c: summary(day_errors(opened, codes=(c,))) for c in fc.COINS},
+            "slopeOne": summary(day_errors(opened, slope=1.0))}
+
+
+def decide(points: dict) -> dict:
+    days = days_of(points)
+    opened = [d for d in days if d["open"]]
+    errors = day_errors(opened)
+    if len(errors) < MIN_DAYS:
+        return {"days": len(errors), "result": "stopped: too few days"}
+    parts = {"main": summary(errors), "withQuietDays": summary(day_errors(days)),
+             "punctual": summary(day_errors(opened, wanted=punctual))}
+    return {**parts, "verdict": verdict(parts["main"], parts["withQuietDays"], parts["punctual"]),
+            "readings": readings(opened)}
+
+
+def rehearse(points: dict) -> dict:
+    rng, level, made = random.Random(DRAW_SEED), 0.0, {}
+    for moment in points[SIGNAL]:
+        level += rng.gauss(0, 0.002)
+        made[moment] = math.exp(level)
+    decide({**points, SIGNAL: made})
+    return {}
+
+
 def fat(rng: random.Random, freedom: int = 4) -> float:
     return rng.gauss(0, 1) / math.sqrt(rng.gammavariate(freedom / 2, 2) / freedom) / math.sqrt(freedom / (freedom - 2))
 
@@ -224,15 +300,19 @@ def count(points: dict) -> dict:
     return {**found, "power": power(days) if days else None}
 
 
-def main(env=None, log=print, read=load) -> int:
+COMMANDS = {"count": count, "rehearse": rehearse, "run": decide}
+
+
+def main(argv=None, env=None, log=print, read=load) -> int:
+    command = (sys.argv[1:] if argv is None else argv)[0]
     env, started, code = os.environ if env is None else env, time.monotonic(), 0
     try:
-        body = count(read(env))
+        body = COMMANDS[command](read(env))
     except (Exception, SystemExit) as e:
         log(f"record: failed ({type(e).__name__})")
         body, code = {"failed": traceback.format_exc()}, 1
-    sealed = ch.seal(body, env, Path(".study-out/count"))
-    log(f"record: counts sealed {sealed} seconds {time.monotonic() - started:.0f}")
+    sealed = ch.seal(body, env, Path(".study-out") / command) if body else 0
+    log(f"record: {command} sealed {sealed} seconds {time.monotonic() - started:.0f}")
     return code
 
 

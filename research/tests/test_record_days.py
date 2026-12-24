@@ -1,3 +1,5 @@
+import math
+import random
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -87,5 +89,112 @@ def test_the_log_shows_only_a_status(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(rd, "power", lambda days: [])
     lines = []
-    assert rd.main({}, lines.append, lambda env: made_up()) == 0
-    assert len(lines) == 1 and lines[0].startswith("record: counts sealed 0 seconds ")
+    for command, days in (("count", made_up()), ("rehearse", season(0.0)), ("run", season(0.0))):
+        assert rd.main([command], {rd.ch.OWNER_KEY: "CQ" + "A" * 41 + "="}, lines.append, lambda env: days) == 0
+    assert [line.rsplit(" ", 1)[0] for line in lines] == [
+        "record: count sealed 1 seconds", "record: rehearse sealed 0 seconds", "record: run sealed 1 seconds"]
+
+
+def season(slope, seed=1, length=240, step=0.003, noise=0.01, own=0.0, jump=None, late=None):
+    rng, level, signal = random.Random(seed), math.log(50_000), {}
+    days = [rd.FIRST_DAY + timedelta(days=n) for n in range(length)]
+    for day in days:
+        for hour in range(24):
+            level += rng.gauss(0, step) + (0.24 if (day, hour) == (jump, 2) else 0)
+            signal[tehran(day, hour, 15)] = math.exp(level)
+    coins, prices, last = {c: {} for c in fc.COINS}, dict.fromkeys(fc.COINS, 1_000_000.0), None
+    for day in days:
+        before = dict(prices)
+        if day.weekday() != fc.FRIDAY:
+            moved = math.log(signal[tehran(day, 8, 15)] / signal[tehran(last, 20, 15)]) if last else 0.0
+            shared = rng.gauss(0, noise)
+            for code in fc.COINS:
+                prices[code] *= math.exp((0.5 if day == jump else slope) * moved + shared + rng.gauss(0, own))
+            last = day
+        for code in fc.COINS:
+            opening = late if late and code == "half" else 11
+            for hour in range(24):
+                coins[code][tehran(day, hour, 15)] = prices[code] if hour >= opening else before[code]
+    return {**coins, "usdt": signal}
+
+
+def test_no_effect_fails():
+    out = rd.decide(season(0.0))
+    assert out["main"]["days"] > 190 and out["verdict"]["passes"] is False
+
+
+def test_a_useful_effect_passes_and_every_part_is_reported():
+    out = rd.decide(season(0.6, own=0.002))
+    assert out["verdict"] == {"legs": {"main": True, "withQuietDays": True, "punctual": True}, "result": "pass",
+                              "passes": True}
+    assert out["main"]["strict"][0] < out["main"]["usual"][0] < out["main"]["gain"]
+    assert set(out["readings"]) == {"afterClosure", "ordinary", "recorded", "published", "byCoin", "slopeOne"}
+    assert out["readings"]["afterClosure"]["days"] + out["readings"]["ordinary"]["days"] == out["main"]["days"]
+
+
+def test_one_huge_day_cannot_carry_a_pass():
+    out = rd.decide(season(0.0, step=0.0005, jump=date(2026, 2, 4)))
+    assert out["main"]["gain"] > 0.02
+    assert out["main"]["strict"][0] <= 0 and out["verdict"]["passes"] is False
+
+
+def test_a_move_above_the_limit_is_left_out_for_both():
+    found = {"start": {"price": 1.0}, "end": {"price": 1.3}, "basis": 1.0, "actual": 1.01}
+    assert rd.coin_errors(found, 0.5) is None
+    assert rd.coin_errors({**found, "end": {"price": 1.01}, "actual": 1.3}, 0.5) is None
+
+
+def test_five_coins_that_move_together_count_as_one():
+    out = rd.decide(season(0.6))
+    alone = out["readings"]["byCoin"]["emami"]
+    assert alone["days"] == out["main"]["days"]
+    for name in ("gain", "strict", "usual"):
+        assert out["main"][name] == pytest.approx(alone[name], abs=1e-6)
+
+
+def test_a_close_recorded_after_the_evening_is_the_basis_of_the_next_day():
+    points = season(0.6, late=21)
+    found = {d["day"]: d for d in rd.days_of(points)}
+    monday, sunday = date(2026, 1, 5), date(2026, 1, 4)
+    row = found[monday]["coins"]["half"]
+    assert row["failed"] is None and row["basis"] == points["half"][tehran(sunday, 23, 15)]
+    assert row["basis"] != points["half"][tehran(sunday, 20, 15)]
+
+
+def test_a_close_recorded_after_midnight_drops_the_coin_and_keeps_the_day():
+    points = season(0.6)
+    monday, sunday = date(2026, 1, 5), date(2026, 1, 4)
+    for hour in range(11, 24):
+        points["half"][tehran(sunday, hour, 15)] = points["half"][tehran(sunday, 0, 15)]
+    found = {d["day"]: d["coins"] for d in rd.days_of(points)}[monday]
+    assert found["half"]["failed"] == "still" and found["emami"]["failed"] is None
+
+
+def test_nothing_after_nine_changes_a_forecast():
+    points, day = season(0.6), date(2026, 1, 5)
+    later = {**points, "usdt": {m: p * (3 if m > tehran(day, 9) else 1) for m, p in points["usdt"].items()}}
+    parts = [next(d for d in rd.days_of(p) if d["day"] == day)["coins"] for p in (points, later)]
+    assert parts[0] == parts[1]
+
+
+def test_too_few_days_give_no_score():
+    assert rd.decide(season(0.6, length=100)) == {"days": rd.decide(season(0.6, length=100))["days"],
+                                                  "result": "stopped: too few days"}
+
+
+def part(strict, usual, gain=0.1):
+    return {"strict": [strict, 1], "usual": [usual, 1], "gain": gain}
+
+
+@pytest.mark.parametrize("parts, result", [
+    ((part(0.1, 0.1),) * 3, "pass"), ((part(0, 0.1), part(0.1, 0.1), part(0.1, 0.1)), "fail"),
+    ((part(0.1, 0.1), part(0.1, 0), part(0.1, 0.1)), "fail: not robust"),
+    ((part(0.1, 0.1), part(0.1, 0.1), part(0.1, 0.1, -0.1)), "fail: not robust"),
+    ((part(0.1, 0.1), part(0.1, 0.1), {"days": 0, "gain": None}), "fail: not robust")])
+def test_a_pass_needs_all_three(parts, result):
+    out = rd.verdict(*parts)
+    assert out["result"] == result and out["passes"] is (result == "pass")
+
+
+def test_the_study_is_off_until_the_rules_are_checked():
+    assert 'STEP: "off"' in (ROOT / ".github/workflows/record-study.yml").read_text()

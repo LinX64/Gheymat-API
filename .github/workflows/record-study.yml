@@ -36,15 +36,15 @@ jobs:
           ruff check --output-format=concise research
           pytest -q -n auto research/tests
 
-      - name: Count the inputs
-        if: env.STEP == 'count'
+      - name: Study
+        if: env.STEP != 'off' && github.run_attempt == 1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
-        run: python research/record_days.py
+        run: python research/record_days.py "$STEP"
 
-      - name: Upload the owner's sealed counts
+      - name: Upload the owner's sealed result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
