@@ -195,6 +195,12 @@ def reusable(previous, last: dict, accepted, today) -> bool:
             and previous.get("basis") == {"date": last["date"], "price": last["price"]})
 
 
+def unfit_reason(code: str, points: list) -> str | None:
+    if code in PEGGED:
+        return "pegged"
+    return "below-display-precision" if points[-1]["price"] < CRYPTO_MIN_PRICE else None
+
+
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
@@ -221,11 +227,8 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             continue
         if not points:
             continue
-        if is_crypto and points[-1]["price"] < CRYPTO_MIN_PRICE:
-            withheld[code] = "below-display-precision"
-            continue
-        if code in PEGGED:
-            withheld[code] = "pegged"
+        if is_crypto and (reason := unfit_reason(code, points)):
+            withheld[code] = reason
             continue
         if not is_crypto:
             changes[code] = last_change(points)
