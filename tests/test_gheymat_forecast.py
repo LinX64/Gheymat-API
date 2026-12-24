@@ -155,9 +155,13 @@ def test_middle_needs_skill_overall_and_recently(weeks, skilled):
     assert fc.beats_no_change(weeks) is skilled
 
 
-def test_middle_without_skill_is_the_basis_price():
-    assert fc.apply_skill(101.0, 100.0, skilled=True) == 101.0
-    assert fc.apply_skill(101.0, 100.0, skilled=False) == 100.0
+@pytest.mark.parametrize(("mape", "skilled", "expected"), [
+    (1.9, True, (101.0, 1.9)),
+    (1.9, False, (100.0, 2.1)),
+    (2.5, False, (100.0, 2.5)),
+])
+def test_middle_and_its_error_follow_the_skill_check(mape, skilled, expected):
+    assert fc.apply_skill(101.0, 100.0, mape, 2.1, skilled) == expected
 
 
 def test_quantile_interpolates():

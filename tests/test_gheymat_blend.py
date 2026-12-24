@@ -257,6 +257,22 @@ def test_a_chosen_variant_replaces_only_its_own_fields(monkeypatch):
                        "signals": [{"key": "x"}]}
 
 
+def test_a_variant_without_recent_skill_keeps_its_range_around_the_basis_price(monkeypatch):
+    price, base, build = picked(monkeypatch, lambda *a: {**variant((-0.02, 0.001, 0.03)), "skilled": False})
+    low, high = (fc.price_digits(price * math.exp(x)) for x in (-0.02, 0.03))
+    doc = build()
+    assert (doc["low"], doc["likely"], doc["high"]) == (low, fc.price_digits(price), high)
+    assert doc["error"] == {"mape": 2.0, "naiveMape": 2.0}
+
+
+def test_a_plain_forecast_without_recent_skill_is_the_basis_price(monkeypatch):
+    price, _, build = picked(monkeypatch, lambda *a: None)
+    monkeypatch.setattr(fc, "beats_no_change", lambda weeks: False)
+    doc = build()
+    assert doc["likely"] == fc.price_digits(price)
+    assert doc["error"]["mape"] >= doc["error"]["naiveMape"]
+
+
 @pytest.mark.parametrize("band", [(-9.0, 0.0, 9.0), (0.02, 0.0, 0.03)])
 def test_a_variant_outside_the_sane_range_is_ignored(monkeypatch, band):
     _, base, build = picked(monkeypatch, lambda *a: variant(band))
