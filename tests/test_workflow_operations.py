@@ -1,0 +1,163 @@
+import re
+from pathlib import Path
+
+import pytest
+
+WORKFLOWS = Path(__file__).resolve().parent.parent / ".github/workflows"
+OPERATIONS = (WORKFLOWS / "report.yml").read_text()
+CHECKS = (WORKFLOWS / "ci.yml").read_text()
+TELEGRAM_CRONS = ["30 6 * * 1,3,6", "0 9 * * *"]
+REPORT_CRONS = re.findall(r"- cron: '([^']+)'", OPERATIONS)
+DEPLOY = {"test", "deploy"}
+MASTER = "refs/heads/master"
+
+
+def jobs(text):
+    parts = re.split(r"^  ([a-z-]+):\n", text.split("\njobs:\n")[1], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def condition(body):
+    match = re.search(r"^    if: (?:>-\n((?:      .*\n)+)|(.+)\n)", body, re.M)
+    return " ".join((match.group(1) or match.group(2)).split()) if match else None
+
+
+def holds(expression, context):
+    python = expression.replace("&&", " and ").replace("||", " or ")
+    python = re.sub(r"\b(?:github|inputs|vars|needs)(?:\.\w+)+", lambda m: f"context.get({m.group(0)!r})", python)
+    return eval(python, {"context": context})
+
+
+def started(event, ref=MASTER, cron=None, inputs=None, enabled=None):
+    context = {"github.event_name": event, "github.ref": ref, "github.event.schedule": cron,
+               "vars.TELEGRAM_CHANNEL_ENABLED": enabled,
+               **{f"inputs.{name}": value for name, value in (inputs or {}).items()}}
+    return {name for name, body in jobs(OPERATIONS).items() if holds(condition(body), context)}
+
+
+def defaults():
+    block = OPERATIONS.split("  workflow_dispatch:\n    inputs:\n")[1].split("\npermissions:")[0]
+    parts = re.split(r"^      (\w+):\n", block, flags=re.M)
+    return {name: re.search(r"^        default: (\S+)$", body, re.M).group(1)
+            for name, body in zip(parts[1::2], parts[2::2])}
+
+
+def test_there_are_at_most_three_workflows():
+    assert sorted(p.name for p in WORKFLOWS.glob("*.y*ml")) == ["ci.yml", "gheymat-latest.yml", "report.yml"]
+
+
+def test_a_dispatch_without_inputs_starts_only_the_report():
+    assert "required: true" not in OPERATIONS
+    assert defaults() == {"job": "report", "force_report": "false", "model": "claude-haiku-5-5", "mode": "check"}
+    for enabled in (None, "true"):
+        assert started("workflow_dispatch", inputs=defaults(), enabled=enabled) == {"report"}
+        assert started("workflow_dispatch", enabled=enabled) == {"report"}
+
+
+@pytest.mark.parametrize("job,enabled,expected", [
+    ("report", "true", {"report"}),
+    ("news-compare", "true", {"compare"}),
+    ("telegram", "true", {"telegram"}),
+    ("telegram", None, set()),
+    ("telegram", "false", set()),
+    ("deploy-api-pro-worker", "true", DEPLOY),
+])
+def test_a_manual_choice_starts_only_its_own_jobs(job, enabled, expected):
+    assert started("workflow_dispatch", inputs={**defaults(), "job": job}, enabled=enabled) == expected
+
+
+def test_each_schedule_starts_only_its_own_job():
+    assert REPORT_CRONS and not set(REPORT_CRONS) & set(TELEGRAM_CRONS)
+    assert re.findall(r'- cron: "([^"]+)"', OPERATIONS) == TELEGRAM_CRONS
+    for cron in REPORT_CRONS:
+        for enabled in (None, "true"):
+            assert started("schedule", cron=cron, enabled=enabled) == {"report"}
+    for cron in TELEGRAM_CRONS:
+        assert started("schedule", cron=cron, enabled="true") == {"telegram"}
+        assert started("schedule", cron=cron) == set()
+
+
+def test_a_master_push_starts_only_the_worker_deploy():
+    assert "  push:\n    branches: [master]\n    paths:\n      - 'api-pro-worker/**'\n" in OPERATIONS
+    assert started("push", enabled="true") == DEPLOY
+
+
+def test_master_only_jobs_stay_off_other_branches():
+    for job in ("report", "news-compare", "deploy-api-pro-worker"):
+        assert started("workflow_dispatch", ref="refs/heads/develop", inputs={**defaults(), "job": job}) == set()
+
+
+def test_each_job_has_its_own_group_permissions_and_secrets():
+    assert "\npermissions: {}\n" in OPERATIONS
+    assert "\nconcurrency:" not in OPERATIONS
+    found = {}
+    for name, body in jobs(OPERATIONS).items():
+        head = body.split("    steps:\n")[0]
+        found[name] = (
+            re.search(r"    concurrency:\n      group: (\S+)\n      cancel-in-progress: false\n", head).group(1),
+            re.findall(r"^      (\w+): (read|write)$", head, re.M),
+            sorted(set(re.findall(r"secrets\.(\w+)", body))),
+        )
+    read = [("contents", "read")]
+    state = ["GHEYMAT_OWNER_PUBKEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY"]
+    assert found == {
+        "report": ("gheymat-report", [*read, ("actions", "read")], sorted([*state, "GITHUB_TOKEN"])),
+        "compare": ("gheymat-news-eval", read, sorted([*state, "ANTHROPIC_API_KEY"])),
+        "telegram": ("telegram-channel", read, ["TELEGRAM_BOT_TOKEN"]),
+        "test": ("deploy-api-pro-worker-test", read, []),
+        "deploy": ("deploy-api-pro-worker", read, ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]),
+    }
+    assert "environment: api-pro-worker\n" in jobs(OPERATIONS)["deploy"]
+    assert "needs: test\n" in jobs(OPERATIONS)["deploy"]
+
+
+def steps(job):
+    parts = re.split(r"^      - name: (.+)\n", jobs(CHECKS)[job], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_a_pull_request_shows_exactly_three_checks_that_always_report():
+    head = CHECKS.split("\njobs:\n")[0]
+    assert "  pull_request:\n    branches: [develop, master]\n" in head
+    assert "paths" not in head and "matrix" not in CHECKS
+    assert list(jobs(CHECKS)) == ["checks", "workers", "mutation"]
+    for name in ("checks", "workers"):
+        assert condition(jobs(CHECKS)[name]) is None
+    assert condition(jobs(CHECKS)["mutation"]) == "github.event_name != 'push'"
+    for name, body in jobs(CHECKS).items():
+        assert not re.search(r"^    needs:", body, re.M) and "\n    timeout-minutes: 5\n" in body
+        assert name not in jobs(OPERATIONS)
+
+
+def test_nothing_checked_before_was_dropped():
+    commands = {
+        "checks": ["ruff check --output-format=concise tools tests", "--cov-fail-under=95", '/actionlint" -color'],
+        "workers": ["node --test scheduler/test/*.test.js", "node --test giveaway/test/*.test.js",
+                    "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test",
+                    "npx --no-install wrangler deploy --dry-run"],
+        "mutation": ["python tests/mutation/mutate.py"],
+    }
+    for job, expected in commands.items():
+        for command in expected:
+            assert command in jobs(CHECKS)[job], command
+
+
+@pytest.mark.parametrize("job,names", [
+    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
+    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Typecheck", "Paid API Worker tests",
+                 "Bundle without install scripts"]),
+])
+def test_every_independent_step_runs_after_an_earlier_failure(job, names):
+    for name in names:
+        assert re.search(r"^        if: \$\{\{ !cancelled\(\)", steps(job)[name], re.M), name
+    assert "continue-on-error" not in jobs(CHECKS)[job]
+
+
+def test_mutation_runs_once_per_head():
+    head = CHECKS.split("\njobs:\n")[0]
+    assert "cancel-in-progress: true" in head and "github.event.pull_request.number" in head
+    assert "    - cron: '17 2 * * 6'\n" in head and "  workflow_dispatch:\n" in head
+    body = jobs(CHECKS)["mutation"]
+    assert "fetch-depth: 2\n" in body
+    assert "github.event_name == 'pull_request' && 'HEAD^1' || ''" in body
+    assert condition(steps("mutation")["Mutation check"].replace("        if:", "    if:")) == "github.base_ref != 'master'"

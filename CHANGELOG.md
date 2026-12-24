@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The Telegram bot can post a picture announcement.
+- Workflows are combined into three files and pull requests show three checks. Scheduled and manual channel jobs now need the repository variable `TELEGRAM_CHANNEL_ENABLED`.
 
 ## 1.16.0 (2026-12-24)
 

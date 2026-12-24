@@ -76,7 +76,7 @@ def test_the_publish_install_includes_the_page_parser():
 
 
 def test_the_worker_deploy_job_runs_no_install_scripts_or_checks():
-    text = (ROOT / ".github/workflows/deploy-api-pro-worker.yml").read_text()
+    text = (ROOT / ".github/workflows/report.yml").read_text()
     test, deploy = text.split("\n  test:\n")[1].split("\n  deploy:\n")
     assert "secrets." not in test and "environment:" not in test
     assert "run: npm test\n" in test and "run: npm run typecheck\n" in test
