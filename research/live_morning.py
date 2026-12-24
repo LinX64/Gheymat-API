@@ -18,7 +18,7 @@ import endpoints
 import headline_log
 from accuracy_report import encrypt_report
 
-ZONE, FIRST = "Asia/Tehran", "2026-12-26"
+ZONE, FIRST, FIRST_NIGHT = "Asia/Tehran", "2026-12-26", "2026-12-24"
 COINS, GOLD, TETHER, WORLD = day_record.fc.COINS, "gram", day_record.TETHER, "world"
 FRIDAY = day_record.fc.FRIDAY
 LOOKS = {"coins": (60, 120, 240), "gold": (24, 72)}
@@ -40,7 +40,7 @@ def nights(records: list[dict]) -> list[dict]:
 
 
 def missing(kept: list[dict]) -> int:
-    return len(pd.date_range(kept[-1]["day"], kept[0]["day"])) - len(kept)
+    return len(pd.date_range(FIRST_NIGHT, kept[0]["day"])) - len(kept)
 
 
 def recorded(kept: list[dict]) -> pd.DataFrame:

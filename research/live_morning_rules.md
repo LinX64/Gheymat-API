@@ -5,18 +5,18 @@ Written and pushed before the first scored day, 26 December 2026. Nothing ships 
 ## Why live
 
 - 18K gold: this forecast passed its test on past data on 24 December 2026 (branch `feat/gold-night-study`). It still has to beat "no change" live.
-- Coins: the forecast needs prices from the evening and the night. Past years hold only one price a day, so only days recorded from now on can test it.
+- Coins: the forecast needs prices from the evening and the night. Hourly prices exist for 20 October 2025 to 4 July 2026, and the forecast was built on them. Earlier years hold only one price a day, so only new days can test it.
 
 ## Prices
 
 - The hourly prices that the nightly sealed record keeps for every code. They come from one source with one clock. The sell price counts, or the buy price where there is no sell price. If two records differ for the same time, the earlier record counts.
 - World gold is measured by a gold-backed token that trades all day and all week, once an hour. Its hours end at half past, Tehran time, so its price at 08:00 is the one from 07:30.
-- The price at a time is the newest one at or before it, at most 3 hours old. A move above 25% between two prices is a wrong price or a wrong unit.
+- The price at a time is the newest one at or before it, at most 3 hours old. A move above 25%, taken as a log, is a wrong price or a wrong unit.
 - A missing price or a wrong one leaves out what needs it for that day. For a coin's own price that is one coin. For 18K gold, tether or world gold it is all five coins.
 
 ## Open days
 
-All times are Tehran time. A day is open when it is not a Friday and the price of at least one coin at 20:45 differs from its price at 08:00. It counts once the record reaches its end. The first possible day is 26 December 2026. A night without a record loses its prices for good; nothing is filled in later, and every run prints how many nights are missing.
+All times are Tehran time. A day is open when it is not a Friday and the price of at least one coin at 20:45 differs from its price at 08:00. It counts once the record reaches its end. The first possible day is 26 December 2026. A night without a record loses its prices for good; nothing is filled in later, and every run prints how many nights are missing since the first one, 24 December 2026.
 
 - Whether a day is open is known only in the evening, so a pass speaks about open days only. On the learning days the gain of the coins over all days was about a third smaller than over open days.
 - A look counts the open days that could be scored, so gold and coins can reach their looks on different dates.
@@ -68,6 +68,6 @@ Chance to pass by each look, from made-up markets built on the learning days:
 ## Running it
 
 - The job prints how many days, looks and missing nights there are, never a score between looks. Results are sealed for the owner. The first result of a look is final, and its sealed file is added to this branch.
-- If a file cannot be read or world gold prices are missing, the job stops instead of scoring fewer days.
+- If a file cannot be read or a page of world gold prices comes back empty, the job stops instead of scoring fewer days.
 - After the tag only the plumbing may be repaired, for example a download or a library that no longer installs. Each repair is its own commit and is named with the outcome.
 - The test ends on 31 March 2028. A look that is not reached by then counts as not passed.

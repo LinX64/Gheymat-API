@@ -81,7 +81,7 @@ def night(day, price, code="half"):
 def test_the_earlier_record_counts_and_lost_nights_are_counted():
     kept = study.nights([night("2026-12-26", 100), night("2026-12-29", 105), {"day": "2026-12-27"},
                          {"day": "2026-12-28", "hourlyAll": {}}])
-    assert study.recorded(kept)["half"].tolist() == [100] and study.missing(kept) == 2
+    assert study.recorded(kept)["half"].tolist() == [100] and study.missing(kept) == 4
 
 
 @pytest.mark.parametrize("sell, price", [(None, 90), (0, 90), (101, 101)])
