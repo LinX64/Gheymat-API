@@ -8,6 +8,7 @@ import pytest
 import requests
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
+import feed_sources
 import usd_ticker as ut
 
 INSTRUMENTS = json.loads((pathlib.Path(__file__).resolve().parents[1] / "tools" / "instruments.json").read_text(encoding="utf-8"))
@@ -226,17 +227,13 @@ def test_annotate_without_the_usdt_row_adds_no_toman_price():
 
 
 def test_new_fiat_codes_compute_through_the_converter_table_with_readable_units():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("snap_ut", pathlib.Path(ut.__file__).parent / "gheymat_snapshot.py")
-    snap = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(snap)
     table = {"EUR": 1.0, "GEL": 2.77, "UZS": 13085.0, "TJS": 9.9, "KZT": 499.0, "PHP": 68.5, "VND": 27900.0,
              "PKR": 295.0, "BDT": 133.5, "RON": 5.35, "BGN": 1.94, "ISK": 136.0, "BRL": 6.2, "ARS": 1740.0}
-    rows = {r["code"]: r for r in snap.compute_cross_rates(table, 297000, 297500, INSTRUMENTS)}
+    rows = {r["code"]: r for r in feed_sources.compute_cross_rates(table, 297000, 297500, INSTRUMENTS)}
     assert set(NEW_FIAT) <= set(rows)
     assert all(rows[c]["computed"] and rows[c]["buy"] >= 100 for c in NEW_FIAT)
     assert rows["uzs"]["unit"] == 100 and rows["uzs"]["sell"] == round(100 * 297500 / 13085.0)
-    assert snap.compute_cross_rates({"EUR": 1.0}, 297000, 297500, INSTRUMENTS) == []
+    assert feed_sources.compute_cross_rates({"EUR": 1.0}, 297000, 297500, INSTRUMENTS) == []
 
 
 def test_one_unknown_pair_drops_only_its_own_row():
