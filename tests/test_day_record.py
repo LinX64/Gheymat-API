@@ -109,8 +109,8 @@ class Hub:
 
 
 def rows(_):
-    return [{"ab": "usdt", "ps": [{"ts": stamp(WEDNESDAY, 3), "sp": 5, "bp": 4}, {"ts": None}]},
-            {"ab": "usd", "ps": [{"ts": stamp(WEDNESDAY, 3), "sp": 9}]}, "odd"]
+    return [{"ab": code, "ps": [{"ts": stamp(WEDNESDAY, 3), "sp": 5, "bp": 4}, {"ts": None}]}
+            for code in (*dr.CODES, "eur")] + ["odd"]
 
 
 def seal_day(now, hub=None, fetch=rows):
@@ -405,9 +405,19 @@ def test_a_normal_night_has_no_problems():
     assert body(WEDNESDAY)["notes"] == ["forecast missing usdt", "forecast missing gram"]
 
 
-@pytest.mark.parametrize("found", [[], [{"ab": "usd", "ps": [{"ts": "2026-12-23T01:00:00Z"}]}]])
-def test_a_missing_hourly_row_is_a_problem(found):
-    seal_day(NIGHT, fetch=lambda _: found)
+def test_the_hourly_points_of_every_code_are_kept():
+    def evening(_):
+        return [{"ab": code, "ps": [{"ts": stamp(THURSDAY, 0), "sp": 7}, {"ts": stamp(WEDNESDAY, 23), "bp": 6}]}
+                for code in dr.CODES]
+
+    seal_day(NIGHT, fetch=evening)
+    assert body(WEDNESDAY)["hourlyAll"] == dict.fromkeys(
+        dr.CODES, [[stamp(WEDNESDAY, 23), None, 6], [stamp(THURSDAY, 0), 7, None]])
+
+
+@pytest.mark.parametrize("missing", [dr.CODES, ("usdt",), ("emami",)])
+def test_a_missing_hourly_row_is_a_problem(missing):
+    seal_day(NIGHT, fetch=lambda _: [r for r in rows(_) if r == "odd" or r["ab"] not in missing])
     assert body(WEDNESDAY)["problems"] == ["hourly missing"]
 
 
