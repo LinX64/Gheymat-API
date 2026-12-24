@@ -72,7 +72,8 @@ def test_the_paid_api_worker_measures_coverage_of_each_file():
 def test_the_javascript_linter_reads_every_file_and_is_pinned():
     config = json.loads((ROOT / "biome.json").read_text())
     assert config["files"]["includes"][0] == "**/*.{js,mjs,cjs,ts}"
-    assert config["linter"] == {"rules": {"preset": "recommended"}}
+    long_functions = {"noExcessiveLinesPerFunction": {"level": "error", "options": {"maxLines": 60}}}
+    assert config["linter"] == {"rules": {"preset": "recommended", "complexity": long_functions}}
     package = (ROOT / "api-pro-worker/package.json").read_text()
     assert re.search(r'"@biomejs/biome": "\d+\.\d+\.\d+"', package)
 
