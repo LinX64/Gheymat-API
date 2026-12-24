@@ -13,6 +13,7 @@ from pathlib import Path
 import requests
 
 import car_photos
+import car_specs
 import endpoints
 from archive_store import write_atomic
 from times import TEHRAN, iso, parsed
@@ -408,9 +409,11 @@ def merged(old: dict | None, fresh: dict, order, check, log) -> list[dict]:
 
 def write_cars(write, old: dict | None, groups: list[dict], stamp: str) -> None:
     groups, photos = car_photos.attached(groups)
+    groups, specs_credit = car_specs.attached(groups)
     old = old or {}
-    if groups and (groups != old.get("groups") or photos != old.get("photos")):
-        write(CARS, {"generatedAt": stamp, "unit": "toman", "credit": CAR_CREDIT, "photos": photos, "groups": groups})
+    if groups and (groups != old.get("groups") or photos != old.get("photos") or specs_credit != old.get("specsCredit", [])):
+        extra = {"specsCredit": specs_credit} if specs_credit else {}
+        write(CARS, {"generatedAt": stamp, "unit": "toman", "credit": CAR_CREDIT, **extra, "photos": photos, "groups": groups})
 
 
 def publish(load, write, state_dir, env=None, session=None, now: float | None = None, log=print) -> None:
