@@ -116,8 +116,13 @@ def test_android_link_only_when_live(monkeypatch):
     assert "play.google.com" in channel.description()
 
 
+def telegram_job():
+    text = (ROOT / ".github/workflows/report.yml").read_text()
+    return text.split("\n  telegram:\n")[1].split("\n  test:\n")[0]
+
+
 def test_workflow_pins_actions_and_keeps_token_in_env():
-    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
+    text = telegram_job()
     for use in re.findall(r"uses:\s*(\S+)", text):
         assert re.search(r"@[0-9a-f]{40}$", use), use
     assert "secrets.TELEGRAM_BOT_TOKEN" in text
@@ -254,8 +259,8 @@ def test_store_release_post_has_both_buttons_and_ios_notes():
 
 
 def test_workflow_runs_release_check_daily():
-    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
-    assert 'cron: "0 9 * * *"' in text
+    text = telegram_job()
+    assert 'cron: "0 9 * * *"' in (ROOT / ".github/workflows/report.yml").read_text()
     assert "github.event.schedule == '0 9 * * *' && 'release'" in text
     assert channel.RELEASE_CHECK_HOUR == 9
 
@@ -321,7 +326,7 @@ def test_announcement_with_a_long_caption_is_refused(tmp_path):
 
 
 def test_workflow_offers_the_announcement_and_checks_out_its_files():
-    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
+    text = telegram_job()
     assert "announce]" in text
     assert "tools/telegram_announcement.png" in text
     assert "tools/telegram_announcement.txt" in text

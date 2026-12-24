@@ -83,6 +83,6 @@ def test_every_named_definition_still_exists(target):
 
 
 def test_the_workflow_runs_every_target():
-    workflow = (mutate.ROOT / ".github/workflows/mutation.yml").read_text(encoding="utf-8")
+    workflow = (mutate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     matrix = re.search(r"        target:\n((?:          - \w+\n)+)", workflow).group(1)
     assert re.findall(r"- (\w+)", matrix) == list(TARGETS)

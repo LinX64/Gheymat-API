@@ -5,9 +5,12 @@ on:
     branches: [develop, master]
   push:
     branches: [develop]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 6'
 
 concurrency:
-  group: checks-${{ github.event.pull_request.number || github.ref }}
+  group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -114,3 +117,66 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npx --no-install wrangler deploy --dry-run
+
+  changes:
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || github.base_ref == 'develop')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ]; then
+            code=0
+            git diff --quiet HEAD^1 HEAD -- tools tests ':(glob)requirements*.txt' .github/actions .github/workflows/ci.yml || code=$?
+            [ "$code" != 0 ] || run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  mutate:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - live_guard
+          - rate_checks
+          - usd_ticker
+          - gheymat_seal
+          - verify_sealed
+          - window
+          - cadence
+          - price_holds
+          - price_compare
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Test tools
+        run: pip install -q --require-hashes -r requirements.txt -r requirements-dev.txt
+
+      - name: Mutation check
+        env:
+          TARGET: ${{ matrix.target }}
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: python tests/mutation/mutate.py "$TARGET" ${BASE:+--base "$BASE"}

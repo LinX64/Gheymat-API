@@ -1,6 +1,6 @@
 # Paid data API Worker
 
-Key-protected JSON API over derived rates, history and forecasts. A push to master that touches this directory deploys it (`deploy-api-pro-worker.yml`); the same workflow can be started by hand on master.
+Key-protected JSON API over derived rates, history and forecasts. A push to master that touches this directory deploys it (the `test` and `deploy` jobs of `report.yml`); they can also be started by hand on master by choosing that job.
 
 Setup
 - `npx wrangler kv namespace create KEYS`, then set the id as the repository variable `API_KV_NAMESPACE_ID`.

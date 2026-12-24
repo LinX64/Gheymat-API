@@ -18,7 +18,7 @@ PUBLISH = (WORKFLOWS / "gheymat-latest.yml").read_text()
 
 
 def job(name):
-    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z]+:\n|\Z)", TEXT, re.S | re.M)
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z-]+:\n|\Z)", TEXT, re.S | re.M)
     assert match
     return match.group(1)
 
@@ -26,7 +26,7 @@ def job(name):
 def test_report_job_conditions():
     body = job("report")
     assert "needs:" not in body
-    assert "if: github.ref == 'refs/heads/master'" in body
+    assert "github.ref == 'refs/heads/master' &&" in body
     assert "continue-on-error: true" in body
     assert "timeout-minutes: 4" in body
     assert "contents: read" in body and "actions: read" in body and "write" not in body.split("steps:")[0]
@@ -70,7 +70,7 @@ def test_every_publish_step_after_the_window_check_needs_an_open_window():
 
 
 def test_report_runs_on_a_schedule_through_the_closed_hours():
-    head = TEXT.split("concurrency:")[0]
+    head = TEXT.split("\njobs:\n")[0]
     crons = re.findall(r"- cron: '(\d+) (\d+) \* \* \*'", head)
     assert len(crons) >= 20
     hours = {int(h) for _, h in crons}
@@ -88,7 +88,7 @@ def test_report_secrets_only_in_build_step():
     assert "GHEYMAT_PAYLOAD_KEY" not in before
     assert "GHEYMAT_SIGNING_KEY" not in TEXT
     assert "GHEYMAT_OWNER_PUBKEY" not in before
-    assert TEXT.count("GHEYMAT_OWNER_PUBKEY") == step.count("GHEYMAT_OWNER_PUBKEY")
+    assert body.count("GHEYMAT_OWNER_PUBKEY") == step.count("GHEYMAT_OWNER_PUBKEY")
 
 
 def test_report_upload_pinned_with_retention():
@@ -99,7 +99,7 @@ def test_report_upload_pinned_with_retention():
 
 
 def test_force_input_declared():
-    head = TEXT.split("concurrency:")[0]
+    head = TEXT.split("\njobs:\n")[0]
     assert "force_report:" in head and "type: boolean" in head
 
 
