@@ -37,14 +37,14 @@ def pytest_runtest_logreport(report):
         _skipped.append(report.nodeid)
 
 
-def thin_files(cov, files, minimum):
-    thin = []
+def file_shares(cov, files):
     for file in files:
         _, lines, _, missing, _ = cov.analysis2(str(file))
-        share = 100 * (len(lines) - len(missing)) / len(lines) if lines else 100
-        if share < minimum:
-            thin.append(f"{file.name} {share:.1f}%")
-    return thin
+        yield 100 * (len(lines) - len(missing)) / len(lines) if lines else 100, file.name
+
+
+def thin_files(cov, files, minimum):
+    return [f"{name} {share:.1f}%" for share, name in file_shares(cov, files) if share < minimum]
 
 
 def measured_coverage(config):
@@ -57,7 +57,10 @@ def measured_coverage(config):
 def pytest_sessionfinish(session, exitstatus):
     cov = measured_coverage(session.config)
     if cov is not None and session.exitstatus == 0:
-        thin = thin_files(cov, sorted(TOOLS.glob("*.py")), MIN_FILE_COVERAGE)
+        files = sorted(TOOLS.glob("*.py"))
+        share, name = min(file_shares(cov, files))
+        print(f"\nLowest line coverage: tools/{name} {share:.1f}%")
+        thin = thin_files(cov, files, MIN_FILE_COVERAGE)
         print(f"\nLine coverage of each file is at least {MIN_FILE_COVERAGE}%" if not thin
               else f"\nFiles under {MIN_FILE_COVERAGE}% line coverage: " + ", ".join(thin))
         if thin:
