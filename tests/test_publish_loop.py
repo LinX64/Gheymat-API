@@ -1591,7 +1591,9 @@ def test_every_program_gets_exactly_the_keys_it_reads():
     env.script["deploy"] = lambda n: int(n > 2)
     loop.run()
     assert pl.SECRETS <= set(loop.environ)
-    assert {kind: set(child) & pl.SECRETS for kind, _, child, *_ in env.calls} == KEYS_OF
+    assert set(env.kinds()) == set(KEYS_OF)
+    for kind, _, child, *_ in env.calls:
+        assert set(child) & pl.SECRETS == KEYS_OF[kind], kind
     assert env.envs("deploy")[0]["WRANGLER_SEND_METRICS"] == "false"
 
 

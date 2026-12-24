@@ -45,6 +45,7 @@ def test_publish_workflow_limits():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
     job = publish[publish.index("\n  publish:"):]
     assert "\n    timeout-minutes: 5\n" in job
+    assert "\n    if: github.ref == 'refs/heads/master'\n" in job
     story = job[job.index("- name: Instagram price story"):]
     assert "timeout-minutes: 1\n" in story
     for path in ("requirements.txt", "tools/**"):
