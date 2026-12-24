@@ -58,12 +58,17 @@ def test_a_week_with_a_different_basis_price_is_left_out():
     assert chosen(logged=logged(5.0)) is None
 
 
-def test_a_missing_log_entry_uses_the_forecast_published_in_that_snapshot():
+@pytest.mark.parametrize("log, source", [
+    ({}, "published"),
+    ({BASIS: {"date": BASIS, "codes": {c: {"target": TARGET, "low": 1.0, "likely": 2.0, "high": 3.0}
+                                       for c in ws.MAIN_CODES}}}, "both"),
+])
+def test_a_log_entry_without_a_basis_uses_the_forecast_published_in_that_snapshot(log, source):
     doc = {"basis": {"date": BASIS, "price": 1119.0}, "target": TARGET, "low": 1.0, "likely": 2.0, "high": 3.0,
            "method": "m"}
     docs = {("b", pw.DAILY): daily(BASIS), **{("b", f"v1/ai/forecast/{c}"): doc for c in ws.MAIN_CODES}}
-    found = chosen(logged={}, docs=docs)
-    assert set(found["sources"].values()) == {"published"} and len(found["requests"]) == 5
+    found = chosen(logged=log, docs=docs)
+    assert set(found["sources"].values()) == {source} and len(found["requests"]) == 5
 
 
 def answer(request: dict, low=1100.0, middle=1120.0, high=1150.0) -> dict:
