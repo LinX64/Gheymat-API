@@ -241,7 +241,7 @@ def test_the_request_stays_under_the_size_limit_by_dropping_the_oldest_headlines
     sent = nr.request_body({"headlines": lines})
     assert len(json.dumps(sent, ensure_ascii=False).encode("utf-8")) <= nr.MAX_BYTES
     assert json.loads(sent["messages"][0]["content"])["headlines"][-1] == lines[-1]
-    assert nr.WORST_USD == pytest.approx(0.88)
+    assert nr.WORST_USD == pytest.approx(0.72)
 
 
 def test_the_scoring_rule_is_fixed():
