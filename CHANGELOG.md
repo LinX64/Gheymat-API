@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added USD Coin to the crypto prices, with history.
+- The publish log says how many energy and metal rows are live.
 - The scheduler starts the nightly day record, with two retries. It takes effect with the next scheduler deploy.
 - The nightly report says which share of publishes in open hours had the price sources in agreement, over up to 30 days.
 - Cars can carry confirmed specs. The car document adds only the values an open source states, with a credit list for the sources.
