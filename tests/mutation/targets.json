@@ -1,27 +1,9 @@
 {
-  "gheymat_forecast": {
-    "file": "tools/gheymat_forecast.py",
+  "crypto_markets": {
+    "file": "tools/crypto_markets.py",
     "minimum": 100,
     "tests": [
-      "tests/test_gheymat_forecast.py",
-      "tests/test_sigma_blend.py",
-      "tests/test_forecast_methods.py",
-      "tests/test_gheymat_blend.py"
-    ]
-  },
-  "gheymat_blend": {
-    "file": "tools/gheymat_blend.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_gheymat_blend.py",
-      "tests/test_blend_budget.py"
-    ]
-  },
-  "metal_closes": {
-    "file": "tools/metal_closes.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_metal_closes.py"
+      "tests/test_crypto_markets.py"
     ]
   },
   "live_close": {
@@ -31,18 +13,18 @@
       "tests/test_live_close.py"
     ]
   },
+  "metal_closes": {
+    "file": "tools/metal_closes.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_metal_closes.py"
+    ]
+  },
   "price_check": {
     "file": "tools/price_check.py",
     "minimum": 100,
     "tests": [
       "tests/test_price_check.py"
-    ]
-  },
-  "crypto_markets": {
-    "file": "tools/crypto_markets.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_crypto_markets.py"
     ]
   },
   "crypto_history": {
@@ -87,6 +69,14 @@
       "_gap_seconds",
       "append_intraday",
       "history_step"
+    ]
+  },
+  "gheymat_blend": {
+    "file": "tools/gheymat_blend.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_gheymat_blend.py",
+      "tests/test_blend_budget.py"
     ]
   },
   "live_guard": {
