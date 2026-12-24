@@ -44,7 +44,7 @@ jobs:
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: ruff check --output-format=concise tools tests
 
-      - name: Tests (line coverage of tools/ and the merge check, Python only)
+      - name: Tests (line coverage of tools/, Python only)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         env:
           COVERAGE_CORE: sysmon
