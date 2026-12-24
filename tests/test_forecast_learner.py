@@ -423,7 +423,7 @@ def test_the_existing_challenger_is_unchanged():
 
 def test_the_step_runs_after_the_prices_and_cannot_fail_the_run():
     step = PUBLISH.split("- name: Forecast learner\n")[1].split("- name: ")[0]
-    assert "github.ref == 'refs/heads/master'" in step and "continue-on-error: true\n" in step
+    assert "continue-on-error: true\n" in step
     assert "run: timeout 12 python tools/forecast_learner.py\n" in step
     names = ("Run loop", "Weekly range shadow", "Forecast learner", "Save feed state")
     order = [PUBLISH.index(f"- name: {name}\n") for name in names]

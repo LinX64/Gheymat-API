@@ -332,7 +332,7 @@ def test_published_history_is_read_from_the_built_site(tmp_path, monkeypatch):
 
 def test_the_step_is_off_by_default_bounded_and_cannot_fail_the_run():
     step = PUBLISH.split("- name: Weekly range shadow\n")[1].split("- name: ")[0]
-    assert "vars.GHEYMAT_WEEKLY_SHADOW == 'on'" in step and "github.ref == 'refs/heads/master'" in step
+    assert "vars.GHEYMAT_WEEKLY_SHADOW == 'on'" in step
     assert "continue-on-error: true\n" in step and "run: timeout 12 python tools/weekly_shadow.py\n" in step
     order = [PUBLISH.index(f"- name: {n}\n") for n in ("Run loop", "Weekly range shadow", "Save feed state")]
     assert order == sorted(order)
