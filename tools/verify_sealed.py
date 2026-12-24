@@ -32,7 +32,7 @@ def load_instrument_codes() -> tuple[set[str], set[str]]:
 
 CORE_DOCS = ("latest", "instruments", "daily.json", "history/{c}", "longhistory/{c}", "intraday/{c}", "crypto/markets",
              "cars", "cars-history", "markets")
-AI_DOCS = ("ai/forecast/{c}", "ai/news", "ai/news-archive", "ai/brief", "ai/clearing", "messages")
+AI_DOCS = ("ai/forecast/{c}", "ai/next-day", "ai/news", "ai/news-archive", "ai/brief", "ai/clearing", "messages")
 
 
 def relative_logicals(groups, codes) -> list[str]:
