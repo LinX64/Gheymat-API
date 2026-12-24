@@ -237,7 +237,7 @@ def build(env, day: date, now: datetime, fetch, records: list[dict], problems: l
         "hourly": hourly_points(fetch, problems),
         "headlines": headlines(env, day, problems),
         "history": {code: changed(known.get(code, {}), history[code]) for code in CODES},
-        "forecasts": {"target": target.date().isoformat(), "late": now >= target, "method": fc.METHOD,
+        "forecasts": {"target": target.date().isoformat(), "late": now >= target, "method": fc.METHODS[fc.DEFAULT_METHOD],
                       "codes": ranges(history)},
         "published": published_forecasts(),
         "outcome": outcome(records, day, history),

@@ -189,7 +189,7 @@ def test_history_without_an_archive_outlives_the_intraday_window():
 
 def test_the_forecasts_name_their_method():
     seal_day(NIGHT)
-    assert body(WEDNESDAY)["forecasts"]["method"] == dr.fc.METHOD
+    assert body(WEDNESDAY)["forecasts"]["method"] == dr.fc.METHODS[dr.fc.DEFAULT_METHOD]
 
 
 def test_a_record_with_a_later_field_still_opens():
