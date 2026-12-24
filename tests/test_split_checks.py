@@ -6,7 +6,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import accuracy_report as ar
-import feed_guard
 import split_checks as sc
 from test_deploy_times import at
 from test_live_first import mod
@@ -16,63 +15,51 @@ PATH = f"{STATE}/{sc.FILE_NAME}"
 OPEN_NOW = at(19, 10)
 LIVE, PRIMARY = mod.LIVE_NAME, mod.PRIMARY_NAME
 CODES = [f"c{n}" for n in range(6)]
-INSTRUMENTS = [{"code": c, "kind": "currency", "unit": 1, "quote": "toman", "bonbast_key": c, "computed": False,
-                "en": c, "fa": c, "flag": "x"} for c in CODES]
 
 
-def side(name, sells):
-    rows = [{"code": c, "kind": "currency", "quote": "toman", "buy": v, "sell": v, "price": None}
-            for c, v in sells.items()]
+def side(name, levels, field="sell"):
+    rows = [{"code": c, "kind": "currency", "quote": "toman", "buy": None, "sell": None, "price": None, field: v}
+            for c, v in levels.items()]
     return {"source": name, "rates": rows}
 
 
-def pair(live, primary=100):
-    return [side(LIVE, dict(zip(CODES, live))), side(PRIMARY, {c: primary for c in CODES[:len(live)]})]
+def pair(live, primary=100, field="sell"):
+    return [side(LIVE, dict(zip(CODES, live)), field),
+            side(PRIMARY, {c: primary for c in CODES[:len(live)]}, field)]
 
 
-def checked(monkeypatch, capsys, results, state=None, last=None, live_first=True, now=OPEN_NOW):
-    monkeypatch.setenv(sc.FLAG, "1")
-    monkeypatch.setattr(feed_guard, "save_guard_state", lambda *args: True)
-    rows = {c: {"sell": v} for c, v in (last or {}).items()}
-    _, conflicts, held = mod.guard_results(results, rows, INSTRUMENTS, (None, state or {}), now, live_first, set())
-    capsys.readouterr()
-    mod.report_splits(results, conflicts, held)
+def checked(capsys, results):
+    mod.report_splits(True, results)
     return sc.found(capsys.readouterr().out)
 
 
-@pytest.mark.parametrize("live_first", [True, False])
-@pytest.mark.parametrize("live,expected", [([101], False), ([105], False), ([106], True), ([400], True)])
-def test_only_a_split_beyond_the_guard_limit_is_open(monkeypatch, capsys, live, expected, live_first):
-    assert checked(monkeypatch, capsys, pair(live), live_first=live_first) == (True, expected)
+@pytest.mark.parametrize("field", ["sell", "price"])
+@pytest.mark.parametrize("live,expected", [(101, False), (105, False), (106, True), (94, True), (400, True)])
+def test_only_a_gap_beyond_the_guard_limit_is_open(capsys, live, expected, field):
+    assert checked(capsys, pair([live], field=field)) == (True, expected)
 
 
-@pytest.mark.parametrize("since", [0, 4000])
-def test_a_split_stays_open_while_held_and_after_the_hold_ends(monkeypatch, capsys, since):
-    state = {"c0": {"confirmed": 106, "split": [OPEN_NOW - since, OPEN_NOW]}}
-    assert checked(monkeypatch, capsys, pair([106]), state=state) == (True, True)
+def test_many_codes_drifting_apart_together_are_open(capsys):
+    assert checked(capsys, pair([103] * 5)) == (True, True)
+    assert checked(capsys, pair([104] * 4)) == (True, False)
 
 
-def test_many_codes_drifting_apart_together_are_open(monkeypatch, capsys):
-    assert checked(monkeypatch, capsys, pair([104] * 5)) == (True, True)
-    assert checked(monkeypatch, capsys, pair([104] * 4)) == (True, False)
+@pytest.mark.parametrize("results", [
+    [side(PRIMARY, {"c0": 1000})], [side(LIVE, {"c0": 1000})], [],
+    [side(LIVE, {"c0": 1000}), side(PRIMARY, {"c1": 100})],
+    [side(LIVE, {"c0": 0}), side(PRIMARY, {"c0": 100})],
+])
+def test_without_a_shared_row_nothing_is_compared_or_open(capsys, results):
+    assert checked(capsys, results) == (False, False)
 
 
-def test_one_source_alone_is_not_compared(monkeypatch, capsys):
-    alone = [side(PRIMARY, {"c0": 100})]
-    assert checked(monkeypatch, capsys, alone, last={"c0": 100}) == (False, False)
-    assert checked(monkeypatch, capsys, [side(PRIMARY, {"c0": 1000})], last={"c0": 100}) == (False, True)
-
-
-def test_nothing_is_printed_unless_the_loop_asks(monkeypatch, capsys):
-    monkeypatch.delenv(sc.FLAG, raising=False)
-    mod.report_splits(pair([101]), {}, set())
+def test_nothing_is_printed_unless_the_loop_asks(capsys):
+    mod.report_splits(False, pair([106]))
     assert capsys.readouterr().out == ""
 
 
-def test_a_broken_check_never_stops_the_build(monkeypatch, capsys):
-    monkeypatch.setenv(sc.FLAG, "1")
-    mod.report_splits(None, {}, set())
-    assert sc.found(capsys.readouterr().out) is None
+def test_a_broken_check_never_stops_the_build(capsys):
+    assert checked(capsys, None) is None
 
 
 @pytest.mark.parametrize("output", ["", "split check: compared=1", "x split check: compared=1 open=0"])
@@ -103,7 +90,7 @@ def test_a_damaged_file_starts_empty(text):
 
 
 @pytest.mark.parametrize("day,counts", [
-    ("x", [1, 1, 0]), ("2026-12-20", [1, 1, 0]), ("2026-12-18", [1, 2, 0]), ("2026-12-18", [1, 1, 2]),
+    ("x", [1, 1, 0]), ("2026-12-20", [1, 1, 0]), ("2026-12-18", [1, 2, 0]), ("2026-12-18", [1, 1, 2]), ("2026-12-18", [1, 0, 1]),
     ("2026-12-18", [0, 0, 0]), ("2026-12-18", [1, 1, -1]), ("2026-12-18", [1, True, 0]), ("2026-12-18", [1, 1]),
     ("2026-12-18", 5),
 ])
@@ -113,11 +100,19 @@ def test_a_bad_entry_is_dropped(day, counts):
 
 def test_the_clean_share_is_rounded_down():
     days = {"a": {"publishes": 1000, "compared": 990, "open": 11}, "b": {"publishes": 1000, "compared": 1000, "open": 10}}
-    assert sc.line(days) == "report: agreement days=2 publishes=2000 compared=1990 clean_percent=98.9"
+    assert sc.line(days) == "report: agreement days=2 publishes=2000 compared=1990 clean_percent=98.4"
     assert sc.line({}) == "report: agreement days=0 publishes=0 compared=0 clean_percent=none"
 
 
 OPEN_LINE = sc.output_line(True, True)
+
+
+def test_a_day_of_pauses_after_a_split_gives_a_low_share():
+    text = sc.added("", OPEN_NOW, True, True)
+    text = sc.added(text, OPEN_NOW, True, False)
+    for _ in range(98):
+        text = sc.added(text, OPEN_NOW, False, False)
+    assert sc.line(sc.summary(text, at(20, 1))) == "report: agreement days=1 publishes=100 compared=2 clean_percent=1.0"
 
 
 def serve(line=OPEN_LINE, start=OPEN_NOW, **script):
@@ -135,7 +130,7 @@ def test_every_publish_in_open_hours_is_counted_once():
     publishes = len(env.times("deploy"))
     assert publishes >= 3
     assert json.loads(env.files[PATH]) == {"2026-12-19": [publishes, publishes, publishes]}
-    assert all(call[2][sc.FLAG] == "1" for call in env.calls if call[0] == "prices")
+    assert all("--split-check" in call[1] for call in env.calls if call[0] == "prices")
 
 
 @pytest.mark.parametrize("change", [
