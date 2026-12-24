@@ -144,6 +144,11 @@ def test_combine_in_bonbast_first_order_keeps_bonbast_values_and_adds_hansha_onl
     assert snap["sourceModified"] == "November 7, 2026 15:40"
 
 
+def test_a_zero_side_is_left_empty_and_the_row_is_kept():
+    (row,) = mod.build_snapshot({"cad1": "0", "cad2": "5000"}, INSTRUMENTS)["rates"]
+    assert (row["code"], row["sell"], row["buy"]) == ("cad", None, 5000)
+
+
 def test_combine_with_nothing_yields_an_empty_snapshot_main_refuses():
     snap, counts, observed = mod.combine_sources([], INSTRUMENTS)
     assert snap["rates"] == [] and counts == {} and observed == {}
@@ -160,6 +165,29 @@ def test_collect_sources_skips_a_failed_source_and_keeps_order():
     def broken(name, session, instruments):
         raise mod.SourceError(f"{name}: challenge page")
     assert mod.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=broken) == []
+
+
+def test_every_source_gets_the_whole_list_and_a_failure_line_hides_names(capsys):
+    given = []
+
+    def fetch(name, session, instruments):
+        given.append((name, instruments))
+        if name == "hansha":
+            raise mod.SourceError("hansha: down")
+        return bonbast_snapshot()
+    mod.collect_sources(None, INSTRUMENTS, ["hansha", "bonbast"], fetch=fetch)
+    assert given == [("hansha", INSTRUMENTS), ("bonbast", INSTRUMENTS)]
+    err = capsys.readouterr().err
+    assert "source 1: skipped" in err and "hansha" not in err
+
+
+def test_only_the_two_known_sources_can_be_fetched(monkeypatch):
+    raw = {"usd1": "265200", "usd2": "265000", "last_modified": "x"}
+    monkeypatch.setattr(mod, "fetch_raw", lambda session: raw)
+    assert mod.fetch_source("bonbast", None, INSTRUMENTS)["rates"] == mod.build_snapshot(raw, INSTRUMENTS)["rates"]
+    for name in ("third", ""):
+        with pytest.raises(mod.SourceError, match="unknown source"):
+            mod.fetch_source(name, None, INSTRUMENTS)
 
 
 class _Resp:

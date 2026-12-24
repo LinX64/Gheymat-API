@@ -52,8 +52,8 @@ jobs:
       - name: Python and dependencies
         uses: ./.github/actions/setup-python-deps
 
-      - name: Source libraries and test tools
-        run: pip install -q --require-hashes -r requirements.txt -r requirements-sources.txt -r requirements-dev.txt
+      - name: Test tools
+        run: pip install -q --require-hashes -r requirements.txt -r requirements-dev.txt
 
       - name: Mutation check
         env:
