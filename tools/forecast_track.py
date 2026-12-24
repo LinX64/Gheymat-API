@@ -6,11 +6,11 @@ from pathlib import Path
 
 import archive_store
 import gheymat_forecast as fc
+from live_close import _number
 
 NAME = "forecast-log"
 FILE_NAME = "forecast-log.bin"
 INFO = b"forecast-log"
-KEY_LEN = 32
 TRACK_LIMIT = 12
 FINAL_AFTER_DAYS = 7
 WEEK_START = 5
@@ -20,12 +20,6 @@ LEARNER_KEY = "learner"
 TRACK_KEYS = ("basisDate", "target", "likely", "low", "high", "actual", "hit")
 
 _warned = False
-
-
-def _derive(master: bytes) -> bytes:
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-    return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=INFO).derive(master)
 
 
 def _encrypt(key, records: list[dict]) -> bytes:
@@ -158,10 +152,6 @@ def open_state(root, log=print, env=None) -> dict | None:
         return None
     return {"root": root, "key": key, "records": {r["date"]: r for r in records}, "loaded": len(records),
             "changed": changed, "dead": False, "drop_plain": drop_plain, "drop_backup": drop_backup}
-
-
-def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _valid_entry(item) -> bool:

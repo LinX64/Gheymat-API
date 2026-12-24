@@ -78,6 +78,10 @@ def in_window(epoch):
     return in_day_window(epoch) or in_night_slot(epoch)
 
 
+def iso(moment):
+    return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def next_day_open(epoch, horizon_hours=24 * 8):
     offset = int(TEHRAN_OFFSET.total_seconds())
     t = epoch - (epoch + offset) % 3600 + 3600
@@ -86,10 +90,6 @@ def next_day_open(epoch, horizon_hours=24 * 8):
             return t
         t += 3600
     return t
-
-
-def next_open(epoch, horizon_hours=24 * 8):
-    return next_day_open(epoch, horizon_hours)
 
 
 def next_night_start(epoch):

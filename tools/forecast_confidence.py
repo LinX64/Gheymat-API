@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import math
 
+from live_close import _price
+
 REASONS = ("unusual", "band-broken", "moved-since-basis")
 MOVE_FRACTION = 0.25
 MAX_LIVE_RATIO = 2.0
-
-
-def usable(value) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value > 0)
 
 
 def prior_reasons(previous) -> set:
@@ -25,7 +22,7 @@ def build_confidence(doc: dict, live, previous=None) -> dict:
     low, high = doc.get("low"), doc.get("high")
     basis = doc.get("basis")
     basis_price = basis.get("price") if isinstance(basis, dict) else None
-    if (usable(live) and usable(low) and usable(high) and high >= low and usable(basis_price)
+    if (_price(live) and _price(low) and _price(high) and high >= low and _price(basis_price)
             and 1 / MAX_LIVE_RATIO <= live / basis_price <= MAX_LIVE_RATIO):
         if live < low or live > high:
             found.add("band-broken")

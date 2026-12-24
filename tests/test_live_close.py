@@ -11,8 +11,8 @@ import live_close as lc
 
 KEY_TEXT = base64.b64encode(bytes(range(32))).decode()
 OTHER_TEXT = base64.b64encode(bytes(range(1, 33))).decode()
-KEY = lc.derive_key({lc.ENV_KEY: KEY_TEXT})
-OTHER = lc.derive_key({lc.ENV_KEY: OTHER_TEXT})
+KEY = lc.derive_key({"GHEYMAT_PAYLOAD_KEY": KEY_TEXT})
+OTHER = lc.derive_key({"GHEYMAT_PAYLOAD_KEY": OTHER_TEXT})
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
 
 
@@ -142,12 +142,12 @@ def test_no_key_is_quiet_noop(tmp_path):
 
 def test_hook_needs_state_dir(tmp_path):
     logs = []
-    assert lc.day_hook({lc.ENV_KEY: KEY_TEXT}, NOW, {"alpha": 1.5}, logs.append) is False
+    assert lc.day_hook({"GHEYMAT_PAYLOAD_KEY": KEY_TEXT}, NOW, {"alpha": 1.5}, logs.append) is False
     assert logs == []
 
 
 def test_hook_records_tehran_day(tmp_path):
-    env = {lc.ENV_STATE: str(tmp_path), lc.ENV_KEY: KEY_TEXT}
+    env = {lc.ENV_STATE: str(tmp_path), "GHEYMAT_PAYLOAD_KEY": KEY_TEXT}
     late = datetime(2026, 11, 9, 21, 0, tzinfo=timezone.utc)
     assert lc.day_hook(env, late, {"alpha": 1.5}, print)
     import gheymat_ai
@@ -155,7 +155,7 @@ def test_hook_records_tehran_day(tmp_path):
 
 
 def test_hook_swallows_every_exception(tmp_path, monkeypatch):
-    env = {lc.ENV_STATE: str(tmp_path), lc.ENV_KEY: KEY_TEXT}
+    env = {lc.ENV_STATE: str(tmp_path), "GHEYMAT_PAYLOAD_KEY": KEY_TEXT}
 
     def boom(*a, **k):
         raise RuntimeError("secret 999")
@@ -172,7 +172,7 @@ def test_hook_swallows_every_exception(tmp_path, monkeypatch):
 
 
 def test_hook_does_not_change_prices(tmp_path):
-    env = {lc.ENV_STATE: str(tmp_path), lc.ENV_KEY: KEY_TEXT}
+    env = {lc.ENV_STATE: str(tmp_path), "GHEYMAT_PAYLOAD_KEY": KEY_TEXT}
     prices = {"alpha": 1.5, "beta": 2.5}
     snapshot = dict(prices)
     lc.day_hook(env, NOW, prices, print)

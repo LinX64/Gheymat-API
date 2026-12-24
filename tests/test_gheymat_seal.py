@@ -72,7 +72,7 @@ def test_header_layout_is_canonical():
 def test_seal_open_roundtrip_and_envelope_shape(sealer):
     obj = {"seq": 1, "rates": [{"code": "usd", "fa": "دلار"}], "flags": None}
     env = sealer.seal("v1/latest", obj, issued=NOW - 30)
-    assert set(env) == set(gs.ENVELOPE_FIELDS) and "path" not in env
+    assert set(env) == {"v", "kid", "issued", "nonce", "ciphertext", "sig"}
     assert env["v"] == 2 and env["kid"] == 1 and env["issued"] == NOW - 30
     assert len(gs.unb64(env["nonce"])) == 12 and len(gs.unb64(env["sig"])) == 64
     assert opened(env) == obj

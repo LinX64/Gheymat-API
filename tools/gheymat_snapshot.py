@@ -33,6 +33,7 @@ import price_check
 import rate_checks
 import rebuild_long_history
 import usd_ticker
+from usd_ticker import positive, rate_row
 
 BASE = endpoints.RATES_PRIMARY
 UA = ("Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -134,12 +135,7 @@ def build_snapshot(raw: dict, instruments: list[dict]) -> dict:
         key = ins.get("bonbast_key")
         if not key:
             continue
-        rate = {
-            "code": ins["code"], "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
-            "buy": None, "sell": None, "price": None,
-            "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"], "computed": False,
-            "buyRaw": None, "sellRaw": None,
-        }
+        rate = rate_row(ins)
         if ins["kind"] == "currency":
             if usd_ticker.invalid(raw.get(f"{key}1")) or usd_ticker.invalid(raw.get(f"{key}2")):
                 continue
@@ -190,14 +186,6 @@ def age_seconds(stamp: str) -> float:
     return (datetime.now(timezone.utc) - dt).total_seconds()
 
 
-def positive(v) -> float | None:
-    try:
-        n = float(v)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return n if math.isfinite(n) and n > 0 else None
-
-
 def fetch_hansha(session: requests.Session) -> list:
     r = session.get(f"{HANSHA}/latest", headers={"user-agent": UA, "accept": "application/json"}, timeout=20)
     r.raise_for_status()
@@ -233,12 +221,7 @@ def build_hansha_snapshot(rows: list, instruments: list[dict]) -> dict:
         stamp = normalize_ts(point.get("ts")) if point else None
         if stamp is None:
             continue
-        rate = {
-            "code": ins["code"], "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
-            "buy": None, "sell": None, "price": None,
-            "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"], "computed": False,
-            "buyRaw": None, "sellRaw": None,
-        }
+        rate = rate_row(ins)
         if ins["kind"] in ("currency", "coin"):
             buy, sell = (positive((positive(point.get(k)) or 0) * ins["unit"]) for k in ("bp", "sp"))
             if buy is None or sell is None:
@@ -372,6 +355,10 @@ def collect_sources(session: requests.Session, instruments: list[dict], order: l
     return results
 
 
+def core_codes(instruments: list[dict]) -> set[str]:
+    return {i["code"] for i in instruments if i.get("bonbast_key") and not i.get("computed")}
+
+
 def combine_sources(results: list[dict], instruments: list[dict],
                     live_first: bool = False) -> tuple[dict, dict[str, int], dict[str, str]]:
     chosen: dict[str, tuple[dict, str, str]] = {}
@@ -391,7 +378,7 @@ def combine_sources(results: list[dict], instruments: list[dict],
     primary = max(used, key=lambda s: counts[s["source"]])
     fetched_at = min(s["fetchedAt"] for s in used)
     if live_first:
-        core = {i["code"] for i in instruments if i.get("bonbast_key") and not i.get("computed")}
+        core = core_codes(instruments)
         core_stamps = [chosen[c][2] for c in order if c in chosen and c in core]
         if core_stamps:
             fetched_at = min(core_stamps)
@@ -577,18 +564,12 @@ def check_divergence(live: dict, primary: dict, skip=frozenset()) -> tuple[dict 
 
 
 def count_apart(live: dict, primary: dict) -> int:
-    mine = {r["code"]: r for r in primary["rates"]}
-    far = 0
-    for r in live["rates"]:
-        other = mine.get(r["code"])
-        if _shared_usable(r) and _shared_usable(other) \
-                and abs(_sell_of(r) - _sell_of(other)) / _sell_of(other) >= DIVERGE_PCT:
-            far += 1
-    return far
+    sells = (map(_sell_of, rows) for rows in shared_sells(live, primary).values())
+    return sum(abs(a - b) / b >= DIVERGE_PCT for a, b in sells)
 
 
 def core_fingerprint(primary: dict, instruments: list[dict]) -> str:
-    core = {i["code"] for i in instruments if i.get("bonbast_key") and not i.get("computed")}
+    core = core_codes(instruments)
     return rates_fingerprint([r for r in primary["rates"] if r["code"] in core])
 
 
@@ -699,12 +680,8 @@ def compute_cross_rates(table: dict, eur_buy, eur_sell, instruments: list[dict])
         sell_raw = ins["unit"] * eur_sell * k
         if not (math.isfinite(buy_raw) and math.isfinite(sell_raw)):
             continue
-        rates.append({
-            "code": ins["code"], "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
-            "buy": round(buy_raw), "sell": round(sell_raw), "price": None,
-            "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"], "computed": True,
-            "buyRaw": buy_raw, "sellRaw": sell_raw,
-        })
+        rates.append(rate_row(ins, buy=round(buy_raw), sell=round(sell_raw), computed=True,
+                              buyRaw=buy_raw, sellRaw=sell_raw))
     return rates
 
 

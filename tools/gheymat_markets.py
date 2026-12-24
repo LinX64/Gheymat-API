@@ -14,6 +14,7 @@ import requests
 
 import endpoints
 from archive_store import write_atomic
+from cadence import iso
 
 CARS, HISTORY, MARKETS = "v1/cars", "v1/cars-history", "v1/markets"
 NAMES_FILE = Path(__file__).resolve().parent / "car_names.json"
@@ -83,10 +84,6 @@ def updated_at(soup) -> str:
     found = gregorian(int(year), MONTHS.index(month) + 1, int(day))
     local = datetime(found.year, found.month, found.day, hour, minute, second, tzinfo=TEHRAN)
     return iso(local)
-
-
-def iso(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parsed(moment: str) -> datetime:

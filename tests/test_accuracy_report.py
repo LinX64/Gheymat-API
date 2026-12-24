@@ -15,6 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import accuracy_report as ar
 import forecast_track
+import headline_log
 import night_export
 
 CLOSED = datetime(2026, 11, 20, 10, 30, tzinfo=timezone.utc).timestamp()
@@ -231,7 +232,7 @@ def write_track(directory, env, records):
     master = base64.b64decode(env["GHEYMAT_PAYLOAD_KEY"])
     Path(directory).mkdir(exist_ok=True)
     (Path(directory) / forecast_track.FILE_NAME).write_bytes(
-        forecast_track._encrypt(forecast_track._derive(master), records))
+        forecast_track._encrypt(headline_log.derive(master, forecast_track.INFO), records))
 
 
 def test_track_stats(tmp_path):
@@ -1008,7 +1009,7 @@ WARNING = "::warning::state copy is behind the last one"
 
 
 def log_bytes(records, key=STATE):
-    return forecast_track._encrypt(forecast_track._derive(base64.b64decode(key)), records)
+    return forecast_track._encrypt(headline_log.derive(base64.b64decode(key), forecast_track.INFO), records)
 
 
 def days(*dates, codes=("usd", "eur")):

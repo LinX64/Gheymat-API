@@ -35,7 +35,6 @@ MAX_AGE = 2 * 60 * 60
 MAX_FUTURE = 5 * 60
 MAX_ENVELOPE_BYTES = 2 * 1024 * 1024
 MAX_STATE_BYTES = 64 * 1024 * 1024
-ENVELOPE_FIELDS = ("v", "kid", "issued", "nonce", "ciphertext", "sig")
 
 
 class EnvelopeError(ValueError):

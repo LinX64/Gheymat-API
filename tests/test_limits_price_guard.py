@@ -188,3 +188,95 @@ def test_an_unsaved_guard_state_says_so(tmp_path):
     assert mod.save_guard_state(None, {}) is False
     (tmp_path / "file").write_text("", encoding="utf-8")
     assert mod.save_guard_state((tmp_path / "file" / "state", (bytes(32),)), {}) is False
+
+
+def coin(code, computed=False):
+    return {"code": code, "kind": "currency", "unit": 1, "quote": "toman", "bonbast_key": code, "computed": computed,
+            "en": code, "fa": code, "flag": "x"}
+
+
+def priced(code, sell=100):
+    return {"code": code, "kind": "currency", "quote": "toman", "buy": sell, "sell": sell, "price": None}
+
+
+@pytest.mark.parametrize("can_end,saved,skipped", [(True, True, {"a", "h"}), (False, True, {"a"}), (True, False, {"a"})])
+def test_a_held_live_row_is_excused_only_when_the_hold_can_end_and_is_saved(monkeypatch, can_end, saved, skipped):
+    seen = []
+    monkeypatch.setattr(mod, "price_conflicts", lambda *args: {"a": {PRIMARY}, "b": {LIVE}})
+    monkeypatch.setattr(mod, "price_holds", lambda *args: {"h"})
+    monkeypatch.setattr(mod, "hold_can_end", lambda now: can_end)
+    monkeypatch.setattr(mod, "save_guard_state", lambda *args: saved)
+    monkeypatch.setattr(mod, "apply_live_first_guards", lambda rows, now, instruments, skip: (seen.append(skip) or rows, 0))
+    rows = results(live=100)
+    assert mod.guard_results(rows, {}, [TOMAN], None, {}, NOW, True, set()) == (
+        rows, {"a": {PRIMARY}, "b": {LIVE}}, skipped - {"a"})
+    assert seen == [skipped]
+
+
+def test_the_gap_line_names_the_real_limit(capsys):
+    rows = [dict(s, rates=[priced("a", value)]) for s, value in zip(results(live=1, primary=1), (100, 110))]
+    mod.guard_results(rows, {}, [coin("a")], None, {}, NOW, False, set())
+    assert "live: 1 codes 3% apart" in capsys.readouterr().err
+
+
+def test_only_the_conflicting_source_loses_its_row():
+    rows = [{"source": LIVE, "rates": [priced("a"), priced("b")]}, {"source": PRIMARY, "rates": [priced("a")]}]
+    assert mod.drop_conflicts(rows, {}) is rows
+    assert mod.drop_conflicts(rows, {"a": {LIVE}}) == [{"source": LIVE, "rates": [priced("b")]}, rows[1]]
+
+
+def test_a_dropped_code_keeps_its_last_row_when_nothing_else_has_it():
+    last = {"a": priced("a", 90), "b": priced("b", 90), "empty": priced("empty", None)}
+    conflicted = dict.fromkeys(("a", "b", "empty", "new"), {LIVE})
+    snapshot = {"source": "one", "rates": [priced("b")]}
+    assert mod.carry_over(snapshot, {"source": "old"}, last, conflicted, [coin("a"), coin("b")]) == [last["a"]]
+    assert snapshot == {"source": "one", "rates": [last["a"], priced("b")]}
+    nothing = {"source": "none", "rates": []}
+    assert mod.carry_over(nothing, {"source": "old"}, last, {"a": {LIVE}}, [coin("a")]) == [last["a"]]
+    assert nothing["source"] == "old"
+    assert mod.carry_over({"source": "none", "rates": []}, None, {}, {}, []) == []
+
+
+@pytest.mark.parametrize("live_row,conflicted,quiet,asked,used", [
+    ("live", {}, False, 1, "live"), (None, {}, False, 1, "eur"), ("live", {"eur": {LIVE}}, False, 0, "eur"),
+    ("live", {}, True, 0, None),
+])
+def test_cross_rates_use_the_live_euro_then_the_published_one(monkeypatch, live_row, conflicted, quiet, asked, used):
+    calls, pivots = [], []
+    monkeypatch.setattr(mod, "cross_rate_pivot", lambda *args: calls.append(1) or (live_row and {"code": live_row}))
+    monkeypatch.setattr(mod, "fetch_computed_rates", lambda session, rows, instruments: pivots.extend(rows) or ["row"])
+    snapshot = {"rates": [{"code": "usd"}, {"code": "eur"}]}
+    got = mod.compute_rates(None, [], snapshot, conflicted, [], quiet)
+    assert (len(calls), [p["code"] for p in pivots]) == (asked, [used] if used else [])
+    assert got == (["row"] if used else [])
+
+
+def test_a_cross_rate_error_leaves_no_computed_rows(monkeypatch):
+    monkeypatch.setattr(mod, "cross_rate_pivot", lambda *args: 1 / 0)
+    assert mod.compute_rates(None, [], {"rates": []}, {}, [], False) == []
+
+
+def test_a_wild_computed_row_is_swapped_for_its_last_value(capsys):
+    codes = [coin(c, computed=True) for c in ("fine", "wild", "fresh")]
+    last = {"wild": priced("wild", 100), "fine": priced("fine", 100)}
+    state = {"kept": {"carried": [mod.STALE_CARRY_SECONDS, NOW - 1]}, "fresh": {"last": 100}}
+    computed = [priced("fine", 101), priced("wild", 1000), priced("fresh", 1000)]
+    carried = [priced("kept")]
+    got = mod.guard_computed(computed, [priced("passed", 5), priced("blank", None)], carried, last, codes, None, state,
+                             NOW, set())
+    assert got == [priced("fine", 101), last["wild"]]
+    assert carried == [priced("kept"), last["wild"]]
+    assert (state["passed"]["last"], state["fine"]["last"]) == (5, 101) and "blank" not in state
+    assert "1 codes carried over 30 minutes" in capsys.readouterr().out
+
+
+def test_ticker_rows_join_the_computed_ones_unless_the_code_is_disputed(monkeypatch):
+    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats: {"btc": 7.0})
+    btc = {**coin("btc"), "kind": "crypto", "quote": "usd"}
+    instruments = [coin("usd"), coin("pln", computed=True), btc]
+    snapshot = {"rates": [priced("usd")]}
+    assert mod.add_tickers(None, snapshot, [priced("pln")], {}, instruments) == ({"btc": 7.0}, ({}, {}))
+    assert [r["code"] for r in snapshot["rates"]] == ["usd", "pln", "btc"]
+    disputed = {"rates": [priced("usd")]}
+    mod.add_tickers(None, disputed, [], {"btc": {LIVE}}, instruments)
+    assert [r["code"] for r in disputed["rates"]] == ["usd"]

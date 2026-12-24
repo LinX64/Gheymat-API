@@ -37,13 +37,13 @@ def test_window_off_switch_is_always_open(tmp_path):
     assert out.read_text() == "open=true\n"
 
 
-def test_next_open_after_thursday_noon_is_saturday_eight():
+def test_next_day_open_after_thursday_noon_is_saturday_eight():
     thursday = int(datetime.datetime(2026, 11, 19, 14, 0, tzinfo=TEHRAN).timestamp())
     saturday = int(datetime.datetime(2026, 11, 21, 8, 0, tzinfo=TEHRAN).timestamp())
-    assert cadence.next_open(thursday) == saturday
+    assert cadence.next_day_open(thursday) == saturday
 
 
-def test_next_open_after_hours_is_next_morning():
+def test_next_day_open_after_hours_is_next_morning():
     evening = int(datetime.datetime(2026, 11, 14, 18, 0, tzinfo=TEHRAN).timestamp())
     morning = int(datetime.datetime(2026, 11, 15, 8, 0, tzinfo=TEHRAN).timestamp())
-    assert cadence.next_open(evening) == morning
+    assert cadence.next_day_open(evening) == morning

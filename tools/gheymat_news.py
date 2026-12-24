@@ -20,6 +20,7 @@ import requests
 import endpoints
 import headline_log
 import news_icons
+from cadence import iso
 
 LOGICAL = "v1/ai/news"
 MODEL = "claude-haiku-5-5"
@@ -150,10 +151,6 @@ class FeedError(Exception):
     def __init__(self, kind: str):
         super().__init__(kind)
         self.kind = kind
-
-
-def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_date(text) -> datetime | None:
@@ -327,10 +324,6 @@ def parse_sources(env) -> tuple[list[dict], int]:
             "state_media": entry.get("state_media") is True,
         })
     return sources, rejected
-
-
-def load_sources(env) -> list[dict]:
-    return parse_sources(env)[0]
 
 
 def lexicon_topics(text: str) -> tuple[list[str], int]:

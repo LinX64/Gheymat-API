@@ -15,6 +15,7 @@ SPEC.loader.exec_module(ai)
 FSPEC = importlib.util.spec_from_file_location("test_gheymat_forecast", pathlib.Path(__file__).resolve().parent / "test_gheymat_forecast.py")
 tf = importlib.util.module_from_spec(FSPEC)
 FSPEC.loader.exec_module(tf)
+import headline_log
 
 NOW = datetime(2026, 11, 9, 2, 30, tzinfo=timezone.utc)
 
@@ -204,7 +205,7 @@ def stub_build(low_factor=0.95, high_factor=1.05, withhold=()):
 
 def archive_records(root):
     ft = ai.forecast_track
-    return ft._decrypt(ft._derive(MASTER), (root / ARCHIVE_FILE).read_bytes())
+    return ft._decrypt(headline_log.derive(MASTER, ft.INFO), (root / ARCHIVE_FILE).read_bytes())
 
 
 def published_entry(day):
