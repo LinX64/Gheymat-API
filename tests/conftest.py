@@ -4,8 +4,11 @@ from pathlib import Path
 
 import pytest
 
-TOOLS = Path(__file__).resolve().parent.parent / "tools"
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = ROOT / "tools"
+MERGE_CHECK = ROOT / "tests" / "mutation" / "mutate.py"
 MIN_FILE_COVERAGE = 90
+MIN_MERGE_CHECK_COVERAGE = 80
 
 _skipped = []
 
@@ -67,7 +70,9 @@ def pytest_sessionfinish(session, exitstatus):
         thin = thin_files(shares, TOOLS, MIN_FILE_COVERAGE)
         print(f"\nLine coverage of each file is at least {MIN_FILE_COVERAGE}%" if not thin
               else f"\nFiles under {MIN_FILE_COVERAGE}% line coverage: " + ", ".join(thin))
-        if thin:
+        share, file = next(file_shares(cov, [MERGE_CHECK]))
+        print(f"\nLine coverage of {file.relative_to(ROOT).as_posix()}: {share:.1f}%, minimum {MIN_MERGE_CHECK_COVERAGE}%")
+        if thin or thin_files([(share, file)], ROOT, MIN_MERGE_CHECK_COVERAGE):
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if _skipped and session.exitstatus == 0:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED

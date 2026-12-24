@@ -15,11 +15,14 @@
       "includes": ["**/test/**"],
       "linter": {
         "rules": {
-          "complexity": { "noExcessiveLinesPerFunction": "off" },
           "style": { "noNonNullAssertion": "off" },
           "suspicious": { "noExplicitAny": "off" }
         }
       }
+    },
+    {
+      "includes": ["**/*.test.{js,ts}"],
+      "linter": { "rules": { "complexity": { "noExcessiveLinesPerFunction": "off" } } }
     }
   ]
 }

@@ -15,7 +15,7 @@ def test_pytest_step_prints_python_coverage_with_an_exact_pin():
     match = re.search(r"- name: Tests \(.*Python only\)\n(.*?)(?=\n      - name:)", TEXT, re.DOTALL)
     assert match
     step = match.group(1)
-    assert "pytest -q -n auto --durations=15 --cov=tools --cov-report=term-missing --cov-fail-under=95\n" in step + "\n"
+    assert "pytest -q -n auto --durations=15 --cov=tools --cov=tests/mutation --cov-report=term-missing --cov-fail-under=95\n" in step + "\n"
     assert "COVERAGE_CORE: sysmon\n" in step
     assert "pytest" not in (ROOT / "requirements.txt").read_text()
     assert re.search(r"^pytest-cov==\d+\.\d+\.\d+", (ROOT / "requirements-dev.txt").read_text(), re.MULTILINE)
@@ -74,6 +74,9 @@ def test_the_javascript_linter_reads_every_file_and_is_pinned():
     assert config["files"]["includes"][0] == "**/*.{js,mjs,cjs,ts}"
     long_functions = {"noExcessiveLinesPerFunction": {"level": "error", "options": {"maxLines": 60}}}
     assert config["linter"] == {"rules": {"preset": "recommended", "complexity": long_functions}}
+    exempt = [entry["includes"] for entry in config["overrides"]
+              if "noExcessiveLinesPerFunction" in entry["linter"]["rules"].get("complexity", {})]
+    assert exempt == [["**/*.test.{js,ts}"]]
     package = (ROOT / "api-pro-worker/package.json").read_text()
     assert re.search(r'"@biomejs/biome": "\d+\.\d+\.\d+"', package)
 
