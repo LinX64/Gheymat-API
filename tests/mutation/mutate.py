@@ -142,21 +142,26 @@ def session(copy: str, tests: list[str]) -> None:
     os.dup2(quiet, 1)
     os.dup2(quiet, 2)
     import pytest
-    sys.exit(pytest.main(["-x", "-q", "-p", "no:cacheprovider", f"--basetemp={Path(copy) / '.basetemp'}", *tests]))
+    code = pytest.main(["-x", "-q", "-p", "no:cacheprovider", f"--basetemp={Path(copy) / '.basetemp'}", *tests])
+    Path(copy, ".exit").write_text(str(int(code)))
 
 
 def run_tests(copy: Path, tests: list[str], timeout: float) -> int | None:
+    result = copy / ".exit"
+    result.unlink(missing_ok=True)
     process = FORK.Process(target=session, args=(str(copy), tests))
     process.start()
     process.join(timeout)
-    if process.exitcode is not None:
-        return process.exitcode
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        process.kill()
-    process.join()
-    return None
+    timed_out = process.exitcode is None
+    if timed_out:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            process.kill()
+        process.join()
+    if result.exists():
+        return int(result.read_text())
+    return None if timed_out else process.exitcode
 
 
 def drop_compiled(path: Path) -> None:
