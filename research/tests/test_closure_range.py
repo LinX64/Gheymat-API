@@ -1,6 +1,7 @@
 import json
 import math
 import random
+import shutil
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -152,6 +153,7 @@ def test_the_job_scores_once_on_the_counted_input_and_logs_only_a_status(tmp_pat
     assert go("run") == 1 and "study: failed (Unscored)" in lines
     monkeypatch.setattr(cr, "INPUT_HASH", cr.hash_of(codes))
     assert go("run") == 1 and go("rehearse") == 1 and lines.count("study: failed (Unscored)") == 3
+    shutil.rmtree(tmp_path / ".study-out")
     rows = list(cr.walk(wide, DAYS, False)[0].values())
     monkeypatch.setattr(cr, "DECIDING_FRIDAYS", tuple(
         len({r["day"] for r in part if cr.friday_only(r)}) for part in cr.periods(rows)))
