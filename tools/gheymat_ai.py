@@ -326,6 +326,11 @@ def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=
                          now or datetime.now(UTC), log, env=env)
     except Exception as e:
         log(f"ai: news archive skipped: {type(e).__name__}")
+    try:
+        import next_day
+        next_day.publish(daily, write_doc, load_doc, now or datetime.now(UTC), log)
+    except Exception as e:
+        log(f"ai: next-day ranges skipped: {type(e).__name__}")
     signal_ctx = signal_context(signals_http, archive_root, now, log) if SIGNALS_ENABLED and signals_http is not None else None
     try:
         summary = publish(daily, write_doc, load_doc, now, news_ids=news_ids, signal_ctx=signal_ctx,

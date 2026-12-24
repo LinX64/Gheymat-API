@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a price range for the next trading day, for currencies and coins. It covers about 4 days in 5 on past data and gives no middle price. No range is made over a Friday or from a closed day.
 - Added USD Coin to the crypto prices, with history. It gets no forecast, because its price is tied to the dollar.
 - The publish log says how many energy and metal rows are published.
 - Publish runs install the deploy tool from the saved downloads first, so a slow package registry delays them less.
