@@ -1,6 +1,6 @@
 # A next-day range that knows how long the market was closed: rules
 
-Written before any score exists. The counts, the power estimate and the outcome are in the pull request.
+Written before any score exists. The counts, the power estimate and the outcome are in the pull request. This study computed no gain or coverage of the new rule on real prices before any of the three changes to these rules; real prices had given only counts of days, and the power estimate and the rehearsal used made-up prices on the real calendar.
 
 **What this is, said plainly.** The range of #217 held the price about as often as it should on average, but too rarely on Saturdays. That gap was **seen on these same days**. So this is a **calibration fix, not new independent proof**. A pass says the fix repairs the known gap without proven harm on the days it was found on. The live record decides whether it holds.
 
@@ -25,7 +25,9 @@ Written before any score exists. The counts, the power estimate and the outcome 
 4. On days after a closure, the 99% interval of the gain is above zero before the last 52 weeks.
 5. Coverage on ordinary days between 75% and 85% in the last 52 weeks.
 
-**One run.** No tuning. The same command is rerun only if no score was produced. The job refuses to score when a kept result of an earlier run exists, when it cannot tell, or when the input or the number of deciding Saturdays (493 before the last 52 weeks, 42 in them) is not the one that was counted.
+**How much one mark says.** With 42 Saturdays in the last 52 weeks, a right rule at exactly 80% misses 75% to 85% about 30% to 42% of the time (standard error 0.05 to 0.06). A failure of that mark alone still fails the study, but it is weak evidence against the rule.
+
+**One run.** No tuning. The same command is rerun only if no score was produced. The job refuses to score when a kept result of an earlier run exists, when it cannot tell, when there is no valid key to seal the owner's copy with, or when the input or the number of deciding Saturdays (493 before the last 52 weeks, 42 in them) is not the one that was counted.
 
 **Readings that decide nothing.** All Saturdays; closures other than one normal Friday; closures of two days or more; coins; currencies; the learned c.
 
