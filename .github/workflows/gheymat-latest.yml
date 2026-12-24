@@ -130,6 +130,18 @@ jobs:
           PUBLISH_LOOP_MINUTES: "3"
           PUBLISH_HARD_SECONDS: "239"
 
+      - name: Weekly range shadow
+        if: steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master' && vars.GHEYMAT_WEEKLY_SHADOW == 'on'
+        continue-on-error: true
+        run: timeout 12 python tools/weekly_shadow.py
+        env:
+          GHEYMAT_WEEKLY_SHADOW: ${{ vars.GHEYMAT_WEEKLY_SHADOW }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_SIGNING_KEY: ${{ secrets.GHEYMAT_SIGNING_KEY }}
+          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
+          GHEYMAT_STATE_DIR: .feed-state
+
       - name: Tidy feed state
         if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
         run: rm -rf dist/.git
