@@ -28,6 +28,8 @@ def has_close(doc: dict, code: str, day: date) -> bool:
 def coin_moved(daily: dict, doc: dict, code: str, day: date) -> bool:
     closes = dict(fc.clean_series(gheymat_ai.points_from_series(daily["codes"].get(code, {}))))
     if day not in closes:
+        if not has_close(doc, code, day - DAY):
+            return False
         closes = {d: price for d, (price, _) in day_record.own_closes(doc, code, day).items()}
     earlier = [d for d in closes if d < day]
     return day in closes and bool(earlier) and closes[day] != closes[max(earlier)]

@@ -126,6 +126,16 @@ def test_a_closed_day_is_seen_in_our_own_prices_whatever_the_archive_says(daily,
     assert made(daily, store, at(WEDNESDAY, 23, 30))["ranges"] == {}
 
 
+def test_a_missed_evening_does_not_make_a_closed_day_look_open(daily):
+    store = Store()
+    store.trade(TUESDAY, price=100300, times=((10, 0), (16, 59)))
+    store.trade(WEDNESDAY, price=100400)
+    assert made(daily, store, at(WEDNESDAY, 23, 30))["ranges"] == {}
+    for series in daily["codes"].values():
+        series["2026-12-23"] = [None, 100700]
+    assert set(made(daily, store, at(THURSDAY, 9))["ranges"]) == set(CODES)
+
+
 def test_one_moving_coin_opens_the_day(daily, store):
     store.trade(WEDNESDAY, price=100400, codes=("usd", "azadi"))
     store.trade(WEDNESDAY, price=100401, codes=("emami",))
