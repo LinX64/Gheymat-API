@@ -1,4 +1,5 @@
 import base64
+import calendar
 import pathlib
 import sys
 import time
@@ -17,6 +18,7 @@ from test_live_first import both, mod, quiet_state_file, run_main
 
 KEY = base64.b64encode(bytes(range(32))).decode()
 NOON = 1798016400
+WORLD_GOLD_OPEN = pc.world_gold_open
 BOOK = {"bids": [["99", "1"]], "asks": [["101", "1"]]}
 WORKFLOW = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows" / "gheymat-latest.yml"
 
@@ -114,6 +116,74 @@ def test_a_sample_holds_the_ratio_to_our_price_and_is_unreadable_outside(env):
 def test_a_bad_answer_is_named(env, reply, status):
     row = run(env, Http(reply))["usd"][0]
     assert row[1] == status and row[4] == 100.0
+
+
+OUNCE = {"symbol": "XAU", "currency": "USD", "price": 4147.13024}
+
+
+class Pair(Http):
+    def __init__(self, usd=None, **ounce):
+        super().__init__(usd)
+        self.ounce = Resp({**OUNCE, "updatedAt": stamp(time.time()), **ounce})
+
+    def get(self, url, timeout, allow_redirects):
+        reply = super().get(url, timeout, allow_redirects)
+        return reply if url == endpoints.CHECK_USD else self.ounce
+
+
+@pytest.fixture(autouse=True)
+def gold_always_open(monkeypatch):
+    monkeypatch.setattr(pc, "world_gold_open", lambda at: True)
+
+
+def gram_row(env, http):
+    env[pc.FLAG] = "gram"
+    check = pc.start(env, http)
+    pc.finish(check, [{"code": "gram", "sell": 8000}], {"gram": stamp(time.time())}, env)
+    return saved(env)["gram"][0]
+
+
+def test_gold_is_compared_with_the_world_price_in_our_money(env):
+    http = Pair()
+    assert gram_row(env, http)[1:] == ["ok", pytest.approx(1.25), pytest.approx(10000), 8000.0]
+    assert [call[0] for call in http.calls] == [endpoints.CHECK_USD, endpoints.METAL_PRICE.format("XAU")]
+
+
+@pytest.mark.parametrize("ounce", [{"price": 0}, {"price": None}, {"symbol": "XAG"}, {"currency": "EUR"},
+                                   {"updatedAt": "2026-01-01T00:00:00Z"}, {"updatedAt": None}])
+def test_a_wrong_or_old_world_price_is_not_used(env, ounce):
+    assert gram_row(env, Pair(**ounce))[1:3] == ["bad", None]
+
+
+@pytest.mark.parametrize("moment, is_open", [
+    ("2026-12-25T20:59:00Z", True), ("2026-12-25T21:00:00Z", False), ("2026-12-26T10:00:00Z", False),
+    ("2026-12-27T22:59:00Z", False), ("2026-12-27T23:00:00Z", True), ("2026-12-28T10:00:00Z", True)])
+def test_world_gold_is_closed_at_the_weekend(moment, is_open):
+    at = calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ"))
+    assert WORLD_GOLD_OPEN(at) is is_open
+
+
+def test_gold_is_not_asked_for_while_its_market_is_closed(env, monkeypatch):
+    monkeypatch.setattr(pc, "world_gold_open", lambda at: False)
+    env[pc.FLAG] = "usd,gram"
+    http = Pair()
+    assert set(run(env, http)) == {"usd"} and len(http.calls) == 1
+
+
+def test_gold_is_not_compared_when_its_first_part_is_missing(env):
+    http = Pair(Resp(BOOK, 503))
+    assert gram_row(env, http)[1:3] == ["failed", None] and len(http.calls) == 1
+
+
+def test_the_summary_counts_the_share_close_to_the_usual_ratio():
+    assert pc.summary(rows([1.0] * 7 + [1.019, 0.981, 1.021]))["closeShare"] == pytest.approx(0.9)
+    assert pc.summary([])["closeShare"] is None
+
+
+def test_a_price_far_off_counts_as_a_miss_and_a_failed_answer_does_not():
+    data = rows([1.0] * 3) + rows([3.0], NOON + 600, "scale") + rows([1.0], NOON + 660, "failed")
+    assert pc.summary(data)["closeShare"] == pytest.approx(0.75)
+    assert pc.summary(rows([3.0], NOON, "scale"))["closeShare"] == 0
 
 
 @pytest.mark.parametrize("ours", [[], rates(usd=0), rates(usd=None), rates(usd=float("inf"))])
