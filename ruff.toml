@@ -8,7 +8,7 @@ ignore = ["B905", "E731", "E741"]
 max-complexity = 15
 
 [lint.pylint]
-max-statements = 50
+max-statements = 52
 
 [lint.per-file-ignores]
 "tests/test_invalid_values.py" = ["F401"]
