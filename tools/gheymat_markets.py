@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import statistics
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -27,12 +28,14 @@ SEEN_DAYS = 180
 ENERGY_MAX_AGE = timedelta(days=30)
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 CAR_GROUPS = {"domestic": ("45", "factory", 80), "imported": ("46", "dealer", 100)}
+CAR_RANGES = {"domestic": (2 * 10 ** 9, 3 * 10 ** 10), "imported": (3 * 10 ** 9, 10 ** 11)}
 CAR_CREDIT = {"en": "Iran Jib", "fa": "ایران جیب", "url": "https://www.iranjib.ir/"}
 CREDITS = {"metals": {"en": "Gold-API.com", "fa": "Gold-API.com", "url": "https://gold-api.com/"},
            "energy": {"en": "U.S. Energy Information Administration", "fa": "اداره اطلاعات انرژی آمریکا",
                       "url": "https://www.eia.gov/"}}
 METALS = {"silver": ("XAG", "Silver", "نقره", "ounce"), "platinum": ("XPT", "Platinum", "پلاتین", "ounce"),
           "palladium": ("XPD", "Palladium", "پالادیوم", "ounce"), "copper": ("HG", "Copper", "مس", "pound")}
+METAL_RANGES = {"silver": (8, 250), "platinum": (250, 8000), "palladium": (180, 6000), "copper": (1, 30)}
 ENERGY = {"brent": ("PET.RBRTE.D", "Brent oil", "نفت برنت", "barrel"),
           "wti": ("PET.RWTC.D", "WTI oil", "نفت WTI", "barrel"),
           "natgas": ("NG.RNGWHHD.D", "Natural gas", "گاز طبیعی", "mmbtu")}
@@ -175,11 +178,19 @@ def last_known(points: list, column: int) -> int | None:
     return next((p[column] for p in reversed(points) if p[column]), None)
 
 
+def implausible_cars(fresh: dict) -> bool:
+    low, high = CAR_RANGES[fresh["id"]]
+    columns = ([r[key] for r in fresh["rows"] if r[key]] for key in ("market", fresh["second"]))
+    return any(prices and not low <= statistics.median(prices) <= high for prices in columns)
+
+
 def checked_cars(fresh: dict, old: dict | None, history: dict, pending: dict, now: datetime) -> dict:
     stamp = parsed(fresh["updatedAt"])
     if stamp - now > timedelta(days=1):
         raise ValueError("future page")
     if old is None:
+        if implausible_cars(fresh):
+            raise ValueError("implausible prices")
         return fresh
     if stamp < parsed(old["updatedAt"]):
         raise ValueError("older page")
@@ -224,16 +235,21 @@ def checked_energy(fresh: dict, old: dict | None, now: datetime) -> dict:
     return with_missing_rows(fresh, rows, before, ENERGY)
 
 
-def checked_metals(fresh: dict, old: dict | None) -> dict:
+def checked_metals(fresh: dict, old: dict | None, log=print) -> dict:
     before = {r["code"]: r for r in (old or {}).get("rows", [])}
     rows = []
     for row in fresh["rows"]:
         last = before.get(row["code"])
         if last is None:
-            rows.append(row)
+            low, high = METAL_RANGES[row["code"]]
+            if low <= row["price"] <= high:
+                rows.append(row)
+            else:
+                log(f"markets: {row['code']} implausible")
             continue
         if parsed(row["asOf"]) - parsed(last["asOf"]) < timedelta(days=1) and far(row["price"], last["price"], 1.3):
-            raise ValueError("metal jump")
+            log(f"markets: {row['code']} kept (jump)")
+            continue
         previous = last["price"] if last["asOf"][:10] < row["asOf"][:10] else last.get("previous")
         rows.append({**row, **({"previous": previous} if previous else {})})
     return with_missing_rows(fresh, rows, before, METALS)
@@ -388,7 +404,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     fresh = fetch_due(session, state, save, now, env.get("ENERGY_DATA_KEY") or "", log)
     stamp = iso(moment)
     markets = load(MARKETS)
-    checks = {"energy": lambda new, old: checked_energy(new, old, moment), "metals": checked_metals}
+    checks = {"energy": lambda new, old: checked_energy(new, old, moment), "metals": lambda new, old: checked_metals(new, old, log)}
     groups = merged(markets, fresh, ("energy", "metals"), checks, log)
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
