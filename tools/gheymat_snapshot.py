@@ -20,9 +20,10 @@ import live_guard
 import news_icons
 import news_summary
 import price_check
+import split_checks
 from feed_guard import (
-    carry_over, drop_conflicts, guard_computed, guard_results, open_guard, rates_fingerprint, report_live,
-    report_rows,
+    DIVERGE_CODES, DIVERGE_PCT, REPLACE_PCT, carry_over, drop_conflicts, guard_computed, guard_results, open_guard,
+    rates_fingerprint, report_live, report_rows,
 )
 from feed_history import (
     append_intraday, archive_shrank, crypto_prices_for, history_step, known_dates, live_prices_for,
@@ -30,7 +31,7 @@ from feed_history import (
 )
 from feed_publish import _open_output, _reader, _writer, load_previous, write, write_pages
 from feed_sources import (
-    LIVE_NAME, PRIMARY_NAME, add_tickers, age_seconds, collect_planned, combine_sources, compute_rates,
+    LIVE_NAME, PRIMARY_NAME, _level, add_tickers, age_seconds, collect_planned, combine_sources, compute_rates,
     fetch_hansha, hansha_mark, live_first_active, load_instruments, refresh_pound_rate, utc_now_iso,
 )
 from gheymat_seal import Sealer, finite, load_published
@@ -117,6 +118,7 @@ def main() -> int:
     ap.add_argument("--defer-news", action="store_true", help="re-seal the published news without refreshing it")
     ap.add_argument("--news-only", action="store_true", help="refresh only the news document in --out and exit")
     ap.add_argument("--notify", action="store_true", help="send the messages for the documents already in --out and exit")
+    ap.add_argument("--split-check", action="store_true", help="print whether the price sources agreed")
     args = ap.parse_args()
     if args.notify:
         return notify(Path(args.out))
@@ -209,6 +211,20 @@ def refusal(snapshot: dict, out: Path, daily: dict) -> int | None:
     return None
 
 
+def report_splits(wanted: bool, results: list[dict]) -> None:
+    if not wanted:
+        return
+    try:
+        levels = {s["source"]: {r["code"]: _level(r) for r in s["rates"]} for s in results}
+        live, primary = levels.get(LIVE_NAME, {}), levels.get(PRIMARY_NAME, {})
+        gaps = [abs(live[c] - primary[c]) / primary[c] for c in live.keys() & primary.keys() if live[c] and primary[c]]
+        apart = any(g > REPLACE_PCT for g in gaps) or sum(g >= DIVERGE_PCT for g in gaps) >= DIVERGE_CODES
+        print(split_checks.output_line(bool(gaps), apart))
+    except Exception as e:
+        print(f"split check: failed: {type(e).__name__}")
+        print(split_checks.output_line(False, False))
+
+
 def _publish(args) -> int:
     out = Path(args.out)
     _open_output(out)
@@ -216,15 +232,16 @@ def _publish(args) -> int:
     session = requests.Session()
     now = time.time()
     quiet = live_first_active(now) and live_guard.is_quiet(feed_sources._LIVE_STATE, now)
-    results, live_first = collect_planned(session, instruments, now, quiet)
+    collected, live_first = collect_planned(session, instruments, now, quiet)
     previous, last_rows = load_previous(out)
     guard = open_guard(last_rows)
     accepted: set[str] = set()
-    results, conflicts, held_live = guard_results(results, last_rows, instruments, guard, now, live_first, accepted)
+    results, conflicts, held_live = guard_results(collected, last_rows, instruments, guard, now, live_first, accepted)
     live_snap = next((s for s in results if s["source"] == LIVE_NAME), None)
     if live_snap is not None:
         conflicts.update({c: {PRIMARY_NAME} for c in held_live})
     report_live(live_snap, quiet)
+    report_splits(args.split_check, collected)
     results = drop_conflicts(results, conflicts)
     snapshot, counts, observed = combine_sources(results, instruments, live_first=live_first)
     passed = list(snapshot["rates"])

@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
 import deploy_times
+import split_checks
 from archive_store import write_atomic
 from times import iso
 from values import is_number, is_positive, is_price
@@ -600,6 +601,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     deploys = deploy_times.report(feed_dir, now, log)
+    agreement = split_checks.report(feed_dir, now, log)
     try:
         with tempfile.TemporaryDirectory() as work:
             daily = fetch_daily(env, work)
@@ -618,7 +620,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     body, summary = build(env, daily, now, log, clock, started, feed_dir, crypto)
-    body["deploys"] = deploys
+    body.update(deploys=deploys, agreement=agreement)
     exported = False
     if pub:
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
