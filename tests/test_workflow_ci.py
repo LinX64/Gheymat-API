@@ -17,7 +17,7 @@ def test_pytest_step_prints_python_coverage_with_an_exact_pin():
     assert re.search(r"^pytest-cov==\d+\.\d+\.\d+", (ROOT / "requirements-dev.txt").read_text(), re.M)
 
 
-@pytest.mark.parametrize("name", ["requirements", "requirements-sources", "requirements-dev"])
+@pytest.mark.parametrize("name", ["requirements", "requirements-dev"])
 def test_every_python_dependency_is_pinned_and_hashed(name):
     lock = (ROOT / f"{name}.txt").read_text()
     entries = re.split(r"\n(?=[A-Za-z0-9])", "\n" + lock)[1:]
@@ -32,7 +32,7 @@ def test_every_python_dependency_is_pinned_and_hashed(name):
 def test_installs_require_hashes():
     action = (ROOT / ".github/actions/setup-python-deps/action.yml").read_text()
     assert "pip install -q --require-hashes --only-binary :all: -r requirements.txt\n" in action + "\n"
-    assert "pip install -q --require-hashes -r requirements.txt -r requirements-sources.txt -r requirements-dev.txt\n" in TEXT
+    assert "pip install -q --require-hashes -r requirements.txt -r requirements-dev.txt\n" in TEXT
 
 
 def test_pull_requests_install_and_start_the_deploy_tool():
