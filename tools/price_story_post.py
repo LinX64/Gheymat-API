@@ -2,7 +2,7 @@ import os
 import signal
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import requests
 
@@ -101,7 +101,7 @@ def main():
     signal.signal(signal.SIGALRM, out_of_time)
     signal.alarm(DEADLINE_SECONDS)
     try:
-        print("price story: " + run(token, datetime.now(timezone.utc), requests.Session()))
+        print("price story: " + run(token, datetime.now(UTC), requests.Session()))
     except (Deadline, StoryError, requests.RequestException) as e:
         print(f"::error::price story: {type(e).__name__ if isinstance(e, requests.RequestException) else e}")
         return 1

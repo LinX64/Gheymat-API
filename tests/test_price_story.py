@@ -1,6 +1,6 @@
 import pathlib
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from PIL import Image
@@ -8,7 +8,7 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 import price_story
 
-NOW = datetime(2026, 12, 22, 16, 10, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 22, 16, 10, tzinfo=UTC)
 
 
 def latest(age=5, **prices):

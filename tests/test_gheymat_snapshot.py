@@ -1,6 +1,6 @@
 import importlib.util
 import pathlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 import requests
@@ -156,7 +156,7 @@ class _PoundReply:
         return self.body
 
 
-POUND_NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp()
+POUND_NOW = datetime(2026, 12, 23, 12, tzinfo=UTC).timestamp()
 
 
 def test_pound_rate_is_refreshed_once_in_six_hours_and_survives_a_failure(tmp_path):
@@ -288,7 +288,7 @@ def test_intraday_skips_computed_rows(tmp_path):
 
 def test_intraday_appends_and_trims(tmp_path):
     snap = feed_sources.build_snapshot(RAW, mod.load_instruments())
-    now = mod.datetime.now(mod.timezone.utc)
+    now = mod.datetime.now(mod.UTC)
     stamp = lambda d: (now - d).strftime("%Y-%m-%dT%H:%M:%SZ")
     recent = stamp(feed_history.timedelta(hours=1))
     old = {"code": "usd", "days": 7, "points": [

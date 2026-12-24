@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import format_datetime
-from typing import Callable
+from collections.abc import Callable
 
 import car_photos
 
@@ -68,11 +68,11 @@ def registry_document(now_iso: str, registry: list[dict] | None = None) -> dict:
 
 
 def _epoch(date: str) -> int:
-    return int(datetime.fromisoformat(date).replace(tzinfo=timezone.utc).timestamp())
+    return int(datetime.fromisoformat(date).replace(tzinfo=UTC).timestamp())
 
 
 def _http_date(date: str) -> str:
-    return format_datetime(datetime.fromisoformat(date).replace(tzinfo=timezone.utc), usegmt=True)
+    return format_datetime(datetime.fromisoformat(date).replace(tzinfo=UTC), usegmt=True)
 
 
 def _block(path: str, lines: list[str]) -> str:

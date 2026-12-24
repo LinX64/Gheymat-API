@@ -3,7 +3,7 @@ import json
 import math
 import pathlib
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -19,9 +19,9 @@ KEY = base64.b64encode(bytes(range(32))).decode()
 PUBLISH = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
 FIRST = fl.SINCE
 BASIS = FIRST.isoformat()
-TUESDAY_NIGHT = datetime(2026, 12, 29, 17, 5, tzinfo=timezone.utc)
+TUESDAY_NIGHT = datetime(2026, 12, 29, 17, 5, tzinfo=UTC)
 CODES = ("usd", "eur", "sek")
-EQUAL = {part: {name: 0.25 for name in fl.EXPERTS} for part in fl.PARTS}
+EQUAL = {part: dict.fromkeys(fl.EXPERTS, 0.25) for part in fl.PARTS}
 SHADOW = {"low": 80.0, "likely": 99.0, "high": 120.0}
 UNUSED = "learner: the weekly forecast was not used this week"
 GOOD, WIDE = [95.0, 100.0, 105.0], [50.0, 90.0, 150.0]

@@ -7,7 +7,7 @@ import math
 import os
 import re
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -272,7 +272,7 @@ def published_daily():
 
 def main(env=None, now=None, http=None, load_daily=published_daily, log=print) -> int:
     try:
-        step(os.environ if env is None else env, now or datetime.now(timezone.utc), http or requests, load_daily, log)
+        step(os.environ if env is None else env, now or datetime.now(UTC), http or requests, load_daily, log)
     except Stop as e:
         log(f"weekly: stopped ({e})")
     except (Exception, SystemExit) as e:

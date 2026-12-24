@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -127,11 +128,9 @@ def _writer(out: Path):
 
 def load_previous(out: Path) -> tuple[dict | None, dict]:
     previous, last_rows = None, {}
-    try:
+    with contextlib.suppress(Exception):
         previous = load_published(out, "v1/latest", SEALER)
         last_rows = {r["code"]: r for r in previous["rates"]}
-    except Exception:
-        pass
     return previous, last_rows
 
 

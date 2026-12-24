@@ -232,7 +232,7 @@ def changed_rows_line(previous, rates: list[dict], instruments: list[dict]) -> s
         return "Changed rows: n/a (first run)"
     before = {r.get("code"): _row_hash(r) for r in prev if isinstance(r, dict)}
     kinds = {i["code"]: i["kind"] for i in instruments}
-    counts = {k: 0 for k in dict.fromkeys(kinds.values())}
+    counts = dict.fromkeys(dict.fromkeys(kinds.values()), 0)
     for r in rates:
         if before.get(r["code"]) != _row_hash(r):
             k = kinds.get(r["code"], "other")

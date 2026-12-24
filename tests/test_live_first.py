@@ -3,7 +3,7 @@ import json
 import pathlib
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
@@ -67,8 +67,8 @@ def test_live_first_mode_and_primary_only(monkeypatch):
 
 def test_live_first_from_date(monkeypatch):
     state = live_guard.new_state()
-    past = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    future = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    past = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    future = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     monkeypatch.setenv("GHEYMAT_LIVE_FIRST_FROM", past)
     assert feed_sources.effective_mode(NOW) == "live-first"
     assert feed_sources.plan_sources(NOW, state) == ["bonbast", "hansha"]
@@ -308,7 +308,7 @@ def scaled(factor_by_code):
 
 def test_divergence_five_codes_drops_live():
     primary = snap("hansha", BASE_SELLS)
-    live = snap("bonbast", scaled({c: 1.04 for c in list(BASE_SELLS)[:5]}))
+    live = snap("bonbast", scaled(dict.fromkeys(list(BASE_SELLS)[:5], 1.04)))
     kept, replaced = feed_guard.check_divergence(live, primary)
     assert kept is None and replaced == 0
     results, _ = feed_guard.apply_live_first_guards([live, primary], NOW)
@@ -329,7 +329,7 @@ def test_divergence_one_big_code_takes_primary_row(capsys):
 
 def test_small_differences_keep_live_untouched():
     primary = snap("hansha", BASE_SELLS)
-    live = snap("bonbast", scaled({c: 1.02 for c in BASE_SELLS}))
+    live = snap("bonbast", scaled(dict.fromkeys(BASE_SELLS, 1.02)))
     results, replaced = feed_guard.apply_live_first_guards([live, primary], NOW)
     assert replaced == 0 and results[0] is live
 
@@ -347,7 +347,7 @@ def test_frozen_desk_drops_live():
 def test_primary_only_codes_ticking_do_not_freeze_the_desk():
     live = snap("bonbast", BASE_SELLS)
     for step in range(4):
-        primary = snap("hansha", {**BASE_SELLS, **{c: 500 + step for c in HANSHA_ONLY}}, f"stamp-{step}")
+        primary = snap("hansha", {**BASE_SELLS, **dict.fromkeys(HANSHA_ONLY, 500 + step)}, f"stamp-{step}")
         results, _ = feed_guard.apply_live_first_guards([live, primary], NOW + step * 420, INSTRUMENTS)
         assert [s["source"] for s in results] == ["bonbast", "hansha"]
     assert feed_sources._LIVE_RUN["kind"] is None
@@ -431,7 +431,7 @@ def _intraday_snap(ts):
 
 def test_intraday_density_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(feed_publish, "SEALER", None)
-    t0 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=30)
+    t0 = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=30)
 
     def stamp(seconds):
         return (t0 + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -446,7 +446,7 @@ def test_intraday_density_guard(tmp_path, monkeypatch):
 
 
 def test_default_mode_keeps_a_point_per_build_for_a_live_filled_row(monkeypatch, tmp_path):
-    t0 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
+    t0 = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=10)
     stamps = iter([t0, t0 + timedelta(seconds=45)])
     current = {}
 

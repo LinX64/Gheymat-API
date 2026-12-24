@@ -286,7 +286,7 @@ def test_throttle_seeds_from_gh_pages_commit_time():
     env.gh_commit_time = T0 - 50
     loop.serve()
     assert env.times("push")[0] - 0 >= T0 + 350
-    assert any("#1 github push skipped (throttle)" == line for line in env.lines)
+    assert any(line == "#1 github push skipped (throttle)" for line in env.lines)
     assert loop.last_gh >= T0 + 350
 
 
@@ -509,7 +509,7 @@ def test_news_failure_warns():
     loop, env = make(2)
     env.script["news"] = 124
     loop.serve()
-    assert any("::warning::#1 news step exit 124" == line for line in env.lines)
+    assert any(line == "::warning::#1 news step exit 124" for line in env.lines)
 
 
 def ready_to_flush(last_gh):
@@ -1287,7 +1287,7 @@ def test_slow_lane_starts_only_when_its_work_fits_before_the_kill(left, runs):
 
 def tehran(day, hour):
     local = datetime.datetime(2024, 1, day, hour, 0, 0)
-    return int((local - datetime.timedelta(hours=3, minutes=30)).replace(tzinfo=datetime.timezone.utc).timestamp())
+    return int((local - datetime.timedelta(hours=3, minutes=30)).replace(tzinfo=datetime.UTC).timestamp())
 
 
 PEAK_AT, MID_AT, NIGHT_AT = tehran(6, 12), tehran(6, 20), tehran(6, 2)
@@ -1600,7 +1600,7 @@ def test_every_program_gets_exactly_the_keys_it_reads():
 def test_the_loop_knows_every_key_the_workflow_gives_it():
     workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/gheymat-latest.yml").read_text()
     step = workflow[workflow.index("- name: Run loop"):workflow.index("- name: Weekly range shadow")]
-    assert set(re.findall(r"^ +(\w+): .*secrets\.", step, re.M)) == pl.SECRETS
+    assert set(re.findall(r"^ +(\w+): .*secrets\.", step, re.MULTILINE)) == pl.SECRETS
 
 
 def test_messages_go_out_only_after_the_deploy():

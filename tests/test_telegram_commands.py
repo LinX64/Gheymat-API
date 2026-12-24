@@ -202,7 +202,7 @@ def test_an_unknown_mode_is_refused_before_the_network(monkeypatch):
 
 def stores(monkeypatch, version):
     released = datetime.datetime.combine(
-        datetime.datetime.now(datetime.timezone.utc).date(), datetime.time(8), datetime.timezone.utc
+        datetime.datetime.now(datetime.UTC).date(), datetime.time(8), datetime.UTC
     )
     found = {"version": version, "released": released, "notes": ["نکته"]}
     monkeypatch.setattr(channel, "store_releases", lambda: (found, dict(found)))

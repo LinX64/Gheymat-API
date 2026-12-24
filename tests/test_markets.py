@@ -146,7 +146,7 @@ def test_one_wild_price_is_held_and_a_page_of_them_is_refused(tmp_path):
     run(tmp_path, docs, Session())
     run(tmp_path, docs, Session(page({0: "۳۲,۹۰۰,۰۰۰,۰۰۰"})), NOW + 4000)
     assert docs[mk.CARS]["groups"][0]["rows"][0]["market"] == 3290000000
-    wild = page({n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)})
+    wild = page(dict.fromkeys(range(110), "۳۲,۹۰۰,۰۰۰,۰۰۰"))
     assert run(tmp_path, docs, Session(wild), NOW + 8000) == {}
 
 
@@ -259,7 +259,7 @@ def test_a_real_large_move_is_accepted_on_a_later_page(tmp_path):
 
 
 def test_a_page_of_jumps_is_never_accepted_with_time(tmp_path):
-    docs, wild = {}, {n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)}
+    docs, wild = {}, dict.fromkeys(range(110), "۳۲,۹۰۰,۰۰۰,۰۰۰")
     run(tmp_path, docs, Session())
     run(tmp_path, docs, Session(page(wild, stamp=NEXT_DAY)), NOW + 4000)
     run(tmp_path, docs, Session(page(wild, stamp=STAMP.replace("۳۰ آذر", "۳۰ دی"))), NOW + 30 * 86400)
@@ -345,7 +345,7 @@ def test_a_first_page_at_current_levels_is_accepted(group, market, second):
 
 def test_a_correct_page_is_accepted_after_a_refused_first_page(tmp_path):
     docs = {}
-    run(tmp_path, docs, Session(page({n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)})))
+    run(tmp_path, docs, Session(page(dict.fromkeys(range(110), "۳۲,۹۰۰,۰۰۰,۰۰۰"))))
     assert [g["id"] for g in docs[mk.CARS]["groups"]] == ["imported"]
     run(tmp_path, docs, Session(page({}, stamp=NEXT_DAY)), NOW + 4000)
     assert first_row(docs)["market"] == 3290000000

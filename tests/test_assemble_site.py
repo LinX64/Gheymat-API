@@ -20,7 +20,7 @@ PUBLIC = {gs.DEFAULT_KID: SIGNING.public_key()}
 KEY_ENV = {"GHEYMAT_PAYLOAD_KEY": base64.b64encode(MASTER).decode(),
            "GHEYMAT_SIGNING_KEY": base64.b64encode(bytes(range(60, 92))).decode()}
 SEALER = gs.Sealer(MASTER, SIGNING)
-CODE = sorted(vs.all_codes())[0]
+CODE = min(vs.all_codes())
 OTHER_CODE = sorted(vs.all_codes())[1]
 
 
@@ -310,7 +310,7 @@ def test_bad_payload_key_does_not_leak(src, tmp_path, monkeypatch, capsys, bad):
 
 
 def test_main_draws_the_price_story(src, tmp_path, monkeypatch):
-    now = asm.datetime.now(asm.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = asm.datetime.now(asm.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     put(src, "v1/latest", {"fetchedAt": now, "rates": [{"code": c, "sell": 1000} for c in ("usd", "eur", "gbp", "try")]})
     for name, value in KEY_ENV.items():
         monkeypatch.setenv(name, value)
