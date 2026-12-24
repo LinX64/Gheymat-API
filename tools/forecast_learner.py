@@ -24,7 +24,8 @@ MEMORY_WEEKS = 52
 RATE = math.sqrt(8 * math.log(len(EXPERTS)) / MEMORY_WEEKS)
 SHARE = 1 / MEMORY_WEEKS
 EQUAL = {part: {name: 1 / len(EXPERTS) for name in EXPERTS} for part in PARTS}
-START = EQUAL
+START = {"range": {"default": 0.09, "challenger": 0.14, "noChange": 0.53, "shadow": 0.24},
+         "middle": {"default": 0.29, "challenger": 0.16, "noChange": 0.31, "shadow": 0.24}}
 RECORD_FROM_DAY = 3
 PROMOTION_WEEKS = fc.MIN_BACKTEST_WEEKS
 PROMOTION_NOTE = "The forecast learner met its promotion rule. Nothing was switched."
