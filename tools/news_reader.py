@@ -250,7 +250,7 @@ def described(body: dict, found: dict) -> str:
 
 
 def record(env, log, now: datetime, hub: dr.GitHub, http, mode: str) -> int:
-    live, asks = mode == "live", mode != "dry"
+    live, asks = mode == "live", mode in ("live", "trial")
     keys = headline_log.state_keys({headline_log.STATE_ENV: env.get(headline_log.STATE_ENV)}, INFO)
     key = (env.get("ANTHROPIC_API_KEY") or "").strip()
     if not keys or (asks and not key):
@@ -284,7 +284,7 @@ def record(env, log, now: datetime, hub: dr.GitHub, http, mode: str) -> int:
 def main(env=None, log=print) -> int:
     env = os.environ if env is None else env
     try:
-        return record(env, log, datetime.now(timezone.utc), dr.GitHub(env), requests, env["NEWS_MODE"])
+        return record(env, log, datetime.now(timezone.utc), dr.GitHub(env), requests, env.get("NEWS_MODE", "dry"))
     except dr.NotReady as e:
         log(f"::error::news read: not sealed, {e}")
     except Exception as e:
