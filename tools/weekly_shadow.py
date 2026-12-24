@@ -35,9 +35,13 @@ TIMEOUT = (3, 4)
 MAIN_CODES = {"usd": "US dollar", "eur": "Euro", "gbp": "British pound", "aed": "UAE dirham", "try": "Turkish lira"}
 DAILY_CLOSES = 90
 WEEKLY_CLOSES = 104
+WEEKLY_STEP = 6
 NEWS_DAYS = 7
 NEWS_LINES = 40
+PARTIAL_FROM_DAY = 3
+LAST_SEND_DAY = 4
 BATCH_ID = re.compile(r"msgbatch_[A-Za-z0-9]+")
+CUSTOM_ID = re.compile(r"([a-z]+)_(\d{4}-\d{2}-\d{2})_([0-9a-f]{12})")
 SYSTEM = (
     "You forecast the open-market price of one currency in Iranian toman, seven days after the last close. The user "
     "message holds JSON: the instrument, the last close, recent daily closes, older weekly closes and short news "
@@ -55,7 +59,6 @@ SCHEMA = {
     "required": ["low", "middle", "high"],
     "additionalProperties": False,
 }
-PROMPT_ID = hashlib.sha256(json.dumps([MODEL, EFFORT, MAX_TOKENS, SYSTEM, SCHEMA]).encode("utf-8")).hexdigest()[:12]
 
 
 class Stop(Exception):
@@ -97,16 +100,34 @@ def news_lines(rows: list[dict], basis: date) -> list[list[str]]:
     return found[-NEWS_LINES:]
 
 
-def request_for(code: str, points: list[dict], news: list) -> dict:
+def params_for(code: str, points: list[dict], news: list) -> dict:
     basis = points[-1]["date"]
     closes = [[p["date"], p["price"]] for p in points]
     data = {"instrument": MAIN_CODES[code], "last_close": closes[-1],
             "target_date": (date.fromisoformat(basis) + timedelta(days=fc.HORIZON_DAYS)).isoformat(),
-            "daily_closes": closes[-DAILY_CLOSES:], "weekly_closes": closes[-1::-6][:WEEKLY_CLOSES][::-1], "news": news}
-    return {"custom_id": f"{code}_{basis}", "params": {
+            "daily_closes": closes[-DAILY_CLOSES:],
+            "weekly_closes": closes[-1::-WEEKLY_STEP][:WEEKLY_CLOSES][::-1], "news": news}
+    return {
         "model": MODEL, "max_tokens": MAX_TOKENS, "system": SYSTEM,
         "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
-        "messages": [{"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]}}
+        "messages": [{"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]}
+
+
+def fingerprint() -> str:
+    end = date(2026, 1, 31)
+    days = [(end - timedelta(days=i)).isoformat() for i in range(700)][::-1]
+    points = [{"date": day, "price": 1000.0 + i} for i, day in enumerate(days)]
+    news = news_lines([{"first_seen": f"{day}T12:00:00Z", "summary_en": day} for day in days], end)
+    shape = [DAILY_CLOSES, WEEKLY_CLOSES, WEEKLY_STEP, NEWS_DAYS, NEWS_LINES]
+    text = json.dumps([shape, [params_for(code, points, news) for code in MAIN_CODES]])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+PROMPT_ID = fingerprint()
+
+
+def request_for(code: str, points: list[dict], news: list) -> dict:
+    return {"custom_id": f"{code}_{points[-1]['date']}_{PROMPT_ID}", "params": params_for(code, points, news)}
 
 
 def build_requests(state: dict, daily: dict, news: list[dict], week) -> list[dict]:
@@ -125,7 +146,7 @@ def build_requests(state: dict, daily: dict, news: list[dict], week) -> list[dic
 
 
 def entry_of(line: dict, record: dict, batch: dict, now: datetime) -> tuple[str, dict] | None:
-    code, _, basis = line["custom_id"].partition("_")
+    code, _, prompt = CUSTOM_ID.fullmatch(line["custom_id"]).groups()
     default = (record.get("codes") or {}).get(code)
     message = line["result"].get("message")
     reply = gheymat_news.reply_object(message)
@@ -138,7 +159,7 @@ def entry_of(line: dict, record: dict, batch: dict, now: datetime) -> tuple[str,
     if not price / 2 <= low <= middle <= high <= price * 2 or gheymat_ai.tehran_today(now).isoformat() >= default["target"]:
         return None
     return code, {"target": default["target"], "low": low, "likely": middle, "high": high, "basis": price,
-                  "method": message["model"], "prompt": PROMPT_ID, "submittedAt": gheymat_ai.iso(batch["at"]),
+                  "method": message["model"], "prompt": prompt, "submittedAt": gheymat_ai.iso(batch["at"]),
                   "recordedAt": gheymat_ai.iso(now), "actual": None, "actualDate": None, "hit": None}
 
 
@@ -147,7 +168,7 @@ def collect(http, key: str, state: dict, batch: dict, week, now: datetime, log) 
         raise Stop("id")
     lines = [json.loads(line) for line in
              call(http, "GET", f"{endpoints.AI_BATCHES}/{batch['id']}/results", key).splitlines() if line.strip()]
-    days = {line["custom_id"].partition("_")[2] for line in lines}
+    days = {found[2] if found else None for found in (CUSTOM_ID.fullmatch(line["custom_id"]) for line in lines)}
     basis = days.pop() if len(days) == 1 else None
     if basis not in state["records"] or forecast_track._week_of(basis) != week:
         raise Stop("unknown batch")
@@ -167,7 +188,8 @@ def step(env, now: datetime, http, load_daily, log) -> None:
     state = forecast_track.open_state(folder, log, env)
     if state is None:
         raise Stop("no log")
-    week = forecast_track._week_of(gheymat_ai.tehran_today(now).isoformat())
+    today = gheymat_ai.tehran_today(now)
+    week = forecast_track._week_of(today.isoformat())
     if any(KEY in r and forecast_track._week_of(d) == week for d, r in state["records"].items()):
         return
     batches, more = recent_batches(http, key)
@@ -176,18 +198,22 @@ def step(env, now: datetime, http, load_daily, log) -> None:
         if current[0]["processing_status"] == "ended":
             collect(http, key, state, current[0], week, now, log)
         return
+    day = (today - week).days
+    if day > LAST_SEND_DAY:
+        log("weekly: too late to ask this week")
+        return
     daily = load_daily()
     if daily is None:
         raise Stop("no history")
     wanted = build_requests(state, daily,
                             headline_log.read_rows(folder, headline_log.state_keys(env)), week)
-    if not wanted:
-        log(f"weekly: nothing to ask, 0 of {len(MAIN_CODES)} ready")
+    if len(wanted) < (1 if day >= PARTIAL_FROM_DAY else len(MAIN_CODES)):
+        log(f"weekly: not asked yet, {len(wanted)} of {len(MAIN_CODES)} ready")
         return
     if spent_ceiling(batches, more, now) + len(wanted) * WORST_REQUEST_USD > MONTHLY_CAP_USD:
         raise Stop("monthly cap")
     call(http, "POST", endpoints.AI_BATCHES, key, {"requests": wanted})
-    log(f"weekly: asked for {len(wanted)}")
+    log(f"weekly: asked for {len(wanted)} of {len(MAIN_CODES)}")
 
 
 def totals(rows: list[dict], name: str) -> dict:
@@ -197,23 +223,29 @@ def totals(rows: list[dict], name: str) -> dict:
             "error": sum(abs(r[name]["likely"] / r["actual"] - 1) for r in rows) / len(rows)}
 
 
+def scores(rows: list[dict]) -> dict:
+    return {"scored": len(rows), "weeks": len({r["basisDate"] for r in rows}),
+            "shadow": totals(rows, "shadow"), "default": totals(rows, "default"),
+            "noChangeError": sum(abs(r["price"] / r["actual"] - 1) for r in rows) / len(rows)}
+
+
 def compare(records: list[dict], daily: dict) -> dict:
     state = {"records": {r["date"]: r for r in records}, "changed": False}
     for code in MAIN_CODES:
         points = gheymat_ai.points_from_series(daily["codes"].get(code, {}))
         forecast_track.resolve_pending(state, code, fc.Series(fc.clean_series(points)), KEY)
-    recorded, rows = 0, []
+    recorded, rows, missing = 0, [], {}
     for basis, record in sorted(state["records"].items()):
+        if KEY in record:
+            missing[basis] = [code for code in MAIN_CODES if code not in record[KEY]]
         for code, entry in (record.get(KEY) or {}).items():
             recorded += 1
             if entry["actual"] is not None:
                 rows.append({"basisDate": basis, "code": code, "actual": entry["actual"], "shadow": entry,
                              "default": record["codes"][code], "price": entry["basis"]})
-    out = {"recorded": recorded, "scored": len(rows), "weeks": len({r["basisDate"] for r in rows}), "rows": rows}
-    if rows:
-        out["shadow"], out["default"] = totals(rows, "shadow"), totals(rows, "default")
-        out["noChangeError"] = sum(abs(r["price"] / r["actual"] - 1) for r in rows) / len(rows)
-    return out
+    prompts = sorted({r["shadow"]["prompt"] for r in rows})
+    return {"recorded": recorded, "scored": len(rows), "missing": missing, "rows": rows,
+            "prompts": {p: scores([r for r in rows if r["shadow"]["prompt"] == p]) for p in prompts}}
 
 
 def report(feed_dir, env, daily: dict, log) -> dict | None:

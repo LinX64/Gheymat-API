@@ -17,11 +17,12 @@ import headline_log
 import weekly_shadow as ws
 
 KEY = base64.b64encode(bytes(range(32))).decode()
-NOW = datetime(2026, 12, 20, 8, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+SUNDAY = NOW - timedelta(days=2)
 BASIS = "2026-12-19"
 TARGET = "2026-12-26"
 BATCH = "msgbatch_01abc"
-NOTHING = "weekly: nothing to ask, 0 of 5 ready"
+NOTHING = "weekly: not asked yet, 0 of 5 ready"
 PUBLISH = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
 
 
@@ -60,9 +61,9 @@ def batch(created="2026-12-20T05:00:00Z", status="ended", count=2, name=BATCH):
             "request_counts": {"processing": 0, "succeeded": count, "errored": 0, "canceled": 0, "expired": 0}}
 
 
-def result(code="usd", low=95, middle=101, high=108, stop="end_turn", basis=BASIS):
+def result(code="usd", low=95, middle=101, high=108, stop="end_turn", basis=BASIS, prompt=ws.PROMPT_ID):
     text = json.dumps({"low": low, "middle": middle, "high": high})
-    return {"custom_id": f"{code}_{basis}", "result": {"type": "succeeded", "message": {
+    return {"custom_id": f"{code}_{basis}_{prompt}", "result": {"type": "succeeded", "message": {
         "model": ws.MODEL, "stop_reason": stop, "content": [{"type": "text", "text": text}]}}}
 
 
@@ -112,10 +113,10 @@ def test_a_missing_key_makes_no_call_and_ends_well(env):
 
 def test_one_request_per_main_code_with_the_frozen_prompt(env):
     http = Http()
-    assert run(env, http) == ["weekly: asked for 2"]
+    assert run(env, http) == ["weekly: asked for 2 of 5"]
     assert [c[0] for c in http.calls] == ["GET", "POST"] and http.calls[1][1] == endpoints.AI_BATCHES
     (body,) = http.posted()
-    assert [r["custom_id"] for r in body["requests"]] == [f"usd_{BASIS}", f"eur_{BASIS}"]
+    assert [r["custom_id"] for r in body["requests"]] == [f"usd_{BASIS}_{ws.PROMPT_ID}", f"eur_{BASIS}_{ws.PROMPT_ID}"]
     params = body["requests"][0]["params"]
     assert params["model"] == "claude-opus-5-6" and params["system"] == ws.SYSTEM
     assert not {"temperature", "thinking", "fallbacks", "stream"} & set(params)
@@ -126,7 +127,47 @@ def test_one_request_per_main_code_with_the_frozen_prompt(env):
 
 
 def test_the_prompt_is_frozen():
-    assert ws.PROMPT_ID == "547b65a01985"
+    assert ws.PROMPT_ID == ws.fingerprint() == "91ae203635ea"
+
+
+@pytest.mark.parametrize("name,value", [
+    ("MODEL", "other"), ("EFFORT", "low"), ("MAX_TOKENS", 1), ("SYSTEM", "other"), ("SCHEMA", {}),
+    ("MAIN_CODES", {"usd": "Dollar"}), ("DAILY_CLOSES", 91), ("WEEKLY_CLOSES", 105), ("WEEKLY_STEP", 5),
+    ("NEWS_DAYS", 14), ("NEWS_LINES", 41)])
+def test_anything_that_shapes_the_question_changes_the_fingerprint(monkeypatch, name, value):
+    monkeypatch.setattr(ws, name, value)
+    assert ws.fingerprint() != ws.PROMPT_ID
+
+
+def test_a_new_message_layout_changes_the_fingerprint(monkeypatch):
+    monkeypatch.setattr(ws, "news_lines", lambda rows, basis: [])
+    assert ws.fingerprint() != ws.PROMPT_ID
+
+
+def test_an_answer_keeps_the_fingerprint_it_was_asked_with(env):
+    assert run(env, Http([batch()], [result(prompt="0123456789ab")])) == ["weekly: recorded 1 of 1"]
+    assert saved(env)[0]["weekly"]["usd"]["prompt"] == "0123456789ab"
+
+
+def test_the_first_days_wait_for_every_main_code(env):
+    http = Http()
+    for now in (SUNDAY, SUNDAY + timedelta(days=1)):
+        assert run(env, http, now=now) == ["weekly: not asked yet, 2 of 5 ready"]
+    assert http.posted() == []
+    entry = saved(env)[0]["codes"]["usd"]
+    save(env, [{"date": BASIS, "codes": {code: entry for code in ws.MAIN_CODES}}])
+    daily = {"codes": {code: prices() for code in ws.MAIN_CODES}}
+    assert run(env, http, now=SUNDAY, daily=daily) == ["weekly: asked for 5 of 5"]
+
+
+def test_nothing_is_asked_too_late_to_be_read_the_same_week(env):
+    http = Http()
+    assert run(env, http, now=NOW + timedelta(days=1)) == ["weekly: asked for 2 of 5"]
+    for days in (2, 3):
+        assert run(env, http, now=NOW + timedelta(days=days)) == ["weekly: too late to ask this week"]
+    assert len(http.posted()) == 1
+    assert run(env, Http([batch("2026-12-23T13:00:00Z")], [result()]),
+               now=NOW + timedelta(days=2)) == ["weekly: recorded 1 of 1"]
 
 
 def test_news_stops_at_the_end_of_the_basis_day():
@@ -141,7 +182,7 @@ def test_prices_after_the_basis_or_different_from_the_record_are_not_used(env):
     http = Http()
     run(env, http, daily={"codes": {"usd": later, "eur": prices(last=101.0)}})
     (request,) = http.posted()[0]["requests"]
-    assert request["custom_id"] == f"usd_{BASIS}" and "500" not in request["params"]["messages"][0]["content"]
+    assert request["custom_id"] == f"usd_{BASIS}_{ws.PROMPT_ID}" and "500" not in request["params"]["messages"][0]["content"]
 
 
 def test_a_request_over_the_size_limit_is_not_sent(env, monkeypatch):
@@ -176,7 +217,7 @@ def test_the_monthly_cap_stops_new_requests(env, batches, more):
 
 def test_the_cap_counts_only_this_month_and_stays_far_below_the_plan(env):
     http = Http([batch("2026-11-30T05:00:00Z", count=500)])
-    assert run(env, http) == ["weekly: asked for 2"]
+    assert run(env, http) == ["weekly: asked for 2 of 5"]
     assert ws.MONTHLY_CAP_USD <= 20 and ws.WORST_REQUEST_USD * len(ws.MAIN_CODES) * 5 < ws.MONTHLY_CAP_USD
 
 
@@ -188,7 +229,7 @@ def test_results_are_recorded_beside_the_default_with_time_and_model(env):
     assert record["codes"] == before
     assert record["weekly"] == {"usd": {
         "target": TARGET, "low": 95, "likely": 101, "high": 108, "basis": 100.0, "method": ws.MODEL,
-        "prompt": ws.PROMPT_ID, "submittedAt": "2026-12-20T05:00:00Z", "recordedAt": "2026-12-20T08:00:00Z",
+        "prompt": ws.PROMPT_ID, "submittedAt": "2026-12-20T05:00:00Z", "recordedAt": "2026-12-22T08:00:00Z",
         "actual": None, "actualDate": None, "hit": None}}
     again = Http([batch()], [result()])
     assert run(env, again) == [] and again.calls == []
@@ -197,7 +238,7 @@ def test_results_are_recorded_beside_the_default_with_time_and_model(env):
 @pytest.mark.parametrize("line", [
     result(stop="refusal"), result(stop="max_tokens"), result(stop="schema_enforcement_failed"), result(low=0),
     result(low=True), result(high=201), result(low=49), result("sek"), result("gbp"),
-    {"custom_id": f"usd_{BASIS}", "result": {"type": "errored", "error": {}}}])
+    {"custom_id": f"usd_{BASIS}_{ws.PROMPT_ID}", "result": {"type": "errored", "error": {}}}])
 def test_an_unusable_answer_closes_the_week_without_a_forecast(env, line):
     http = Http([batch()], [line])
     assert run(env, http) == ["weekly: recorded 0 of 1"] and saved(env)[0]["weekly"] == {}
@@ -244,13 +285,25 @@ def test_the_report_scores_both_on_the_same_outcome(env):
     lines = []
     closes = {**prices(), "2026-12-26": [None, 109.0]}
     out = ws.report(env["GHEYMAT_STATE_DIR"], env, {"codes": {"usd": closes, "eur": prices()}}, lines.append)
-    assert (out["recorded"], out["scored"], out["weeks"]) == (2, 1, 1)
-    assert out["shadow"]["inside"] == 0 and out["default"]["inside"] == 1
-    assert out["shadow"]["score"] == pytest.approx((13 + 10 * 1) / 109)
-    assert out["default"]["score"] == pytest.approx(20 / 109)
-    assert out["shadow"]["error"] == pytest.approx(1 - 101 / 109)
-    assert out["noChangeError"] == out["default"]["error"] == pytest.approx(1 - 100 / 109)
+    assert (out["recorded"], out["scored"]) == (2, 1) and out["missing"] == {BASIS: ["gbp", "aed", "try"]}
+    assert list(out["prompts"]) == [ws.PROMPT_ID]
+    found = out["prompts"][ws.PROMPT_ID]
+    assert (found["scored"], found["weeks"]) == (1, 1)
+    assert found["shadow"]["inside"] == 0 and found["default"]["inside"] == 1
+    assert found["shadow"]["score"] == pytest.approx((13 + 10 * 1) / 109)
+    assert found["default"]["score"] == pytest.approx(20 / 109)
+    assert found["shadow"]["error"] == pytest.approx(1 - 101 / 109)
+    assert found["noChangeError"] == found["default"]["error"] == pytest.approx(1 - 100 / 109)
     assert lines == ["report: weekly recorded=2 scored=1"]
+
+
+def test_the_report_never_pools_two_prompts(env):
+    run(env, Http([batch()], [result(), result("eur", high=120, prompt="0123456789ab")]))
+    closes = {**prices(), "2026-12-26": [None, 109.0]}
+    out = ws.report(env["GHEYMAT_STATE_DIR"], env, {"codes": {"usd": closes, "eur": closes}}, print)
+    assert out["scored"] == 2 and {p: s["scored"] for p, s in out["prompts"].items()} == {
+        ws.PROMPT_ID: 1, "0123456789ab": 1}
+    assert out["prompts"]["0123456789ab"]["shadow"]["inside"] == 1
 
 
 def test_the_report_survives_a_missing_or_broken_log(tmp_path, env):
