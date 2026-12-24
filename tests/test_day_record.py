@@ -43,7 +43,8 @@ def headline(day, hour, ident):
 
 
 def intraday(code, days, level):
-    points = [point(d, hour, level + d.day * 10 + hour, 0) for d in days for hour in (10, 17, 23)]
+    evening = 20 if code in dr.METALS else 17
+    points = [point(d, hour, level + d.day * 10 + hour, 0) for d in days for hour in (10, evening, 23)]
     write(f"v1/intraday/{code}", {"code": code, "points": points})
 
 
@@ -135,7 +136,7 @@ def test_one_sealed_file_holds_the_finished_day():
     found = body(WEDNESDAY)
     assert {code: len(points) for code, points in found["points"].items()} == dict.fromkeys(dr.CODES, 3)
     assert found["closes"]["usd"]["ts"] == stamp(WEDNESDAY, 23) and found["closes"]["emami"]["ts"] == stamp(
-        WEDNESDAY, 17)
+        WEDNESDAY, 20)
     assert found["hourly"] == [[stamp(WEDNESDAY, 3), 5, 4]]
     assert found["headlines"] == [{"id": "today", "first_seen": stamp(WEDNESDAY, 12), "category": "c",
                                    "model_effect": "up", "model_confidence": 0.9}]
@@ -363,7 +364,7 @@ def test_a_next_morning_point_does_not_hide_a_failed_evening():
 
 def test_a_code_that_stops_early_is_a_problem():
     doc = dr.saved("v1/intraday/emami")
-    write("v1/intraday/emami", {"points": [p for p in doc["points"] if dr.local(p["ts"]).hour != 23]})
+    write("v1/intraday/emami", {"points": [p for p in doc["points"] if dr.local(p["ts"]).hour < 20]})
     seal_day(NIGHT)
     assert body(WEDNESDAY)["problems"] == ["points stop early emami", "close before the evening emami"]
 
@@ -411,9 +412,7 @@ def test_the_copy_made_first_wins_over_a_later_second_seal():
 
 
 def test_an_evening_point_after_the_close_does_not_hide_an_afternoon_close():
-    points = dr.saved("v1/intraday/emami")["points"]
-    afternoon = [p for p in points if dr.local(p["ts"]).hour != 23]
-    write("v1/intraday/emami", {"points": [*afternoon, point(WEDNESDAY, 23, 5)]})
+    write("v1/intraday/emami", {"points": [point(WEDNESDAY, hour, 5) for hour in (10, 17, 23)]})
     seal_day(NIGHT)
     assert body(WEDNESDAY)["problems"] == ["close before the evening emami"]
 
