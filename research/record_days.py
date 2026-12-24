@@ -255,6 +255,39 @@ def decide(series: dict) -> dict:
             "readings": readings(opened, [d for d in days_of(series, stamp_only=True) if d["open"]])}
 
 
+def fat(rng: random.Random, freedom: int = 4) -> float:
+    return rng.gauss(0, 1) / math.sqrt(rng.gammavariate(freedom / 2, 2) / freedom) / math.sqrt(freedom / (freedom - 2))
+
+
+def sample(job: tuple) -> tuple[float, bool, bool]:
+    share, slope, per_week, seed = job
+    rng, mood, weeks = random.Random(seed), 0.0, []
+    spread = math.sqrt(share) / slope if slope else NULL_SPREAD
+    for size in per_week:
+        flat = made = 0.0
+        for _ in range(size):
+            mood = 0.9 * mood + rng.gauss(0, 0.2)
+            moved = spread * math.exp(mood) * fat(rng)
+            local = slope * moved + math.sqrt(1 - share) * math.exp(mood) * fat(rng)
+            flat += abs(local)
+            made += abs(local - lp.SLOPE * moved)
+        weeks.append((flat, made))
+    draws = drawn_gains(weeks, SAMPLE_DRAWS, seed)
+    gain = 1 - sum(m for _, m in weeks) / sum(f for f, _ in weeks)
+    return gain, lower_end(draws, STRICT) > 0, lower_end(draws, USUAL) > 0
+
+
+def power(days: list[date]) -> list[dict]:
+    per_week, out = list(Counter(ch.week_of(d) for d in days).values()), []
+    with Pool(WORKERS) as pool:
+        for share, slope in SHARES:
+            found = pool.map(sample, [(share, slope, per_week, seed) for seed in range(SAMPLES)], chunksize=10)
+            gains, strict, usual = zip(*found)
+            out.append({"explained": share, "trueSlope": slope, "meanGain": fmean(gains), "passes": fmean(strict),
+                        "above95": fmean(usual)})
+    return out
+
+
 def pushes(hub) -> list[tuple[datetime, str]]:
     out, url, params = [], "/activity", {"ref": "refs/heads/gh-pages", "time_period": "quarter", "per_page": 100}
     while url:
