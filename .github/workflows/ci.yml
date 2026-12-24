@@ -109,3 +109,8 @@ jobs:
 
       - name: Paid API Worker tests
         run: npm test
+
+      - name: Bundle without install scripts
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install wrangler deploy --dry-run

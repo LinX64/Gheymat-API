@@ -72,3 +72,13 @@ def test_the_publish_install_includes_the_page_parser():
     lock = (ROOT / "requirements.txt").read_text()
     for name in ("beautifulsoup4", "soupsieve", "typing-extensions"):
         assert re.search(rf"^{name}==\d", lock, re.M), name
+
+
+def test_the_worker_deploy_job_runs_no_install_scripts_or_checks():
+    text = (ROOT / ".github/workflows/deploy-api-pro-worker.yml").read_text()
+    test, deploy = text.split("\n  test:\n")[1].split("\n  deploy:\n")
+    assert "secrets." not in test and "environment:" not in test
+    assert "run: npm test\n" in test and "run: npm run typecheck\n" in test
+    assert "needs: test\n" in deploy and "environment: api-pro-worker\n" in deploy
+    assert "run: npm ci --ignore-scripts\n" in deploy and "run: npm ci\n" not in deploy
+    assert "npm test" not in deploy and "typecheck" not in deploy
