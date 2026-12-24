@@ -17,6 +17,7 @@ import cadence
 import deploy_times
 from archive_store import write_atomic
 from live_close import _number, _price
+from times import iso
 
 OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
@@ -536,7 +537,7 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
     codes = sorted(daily["codes"])
     latest = _latest_date(daily)
     today = _today(now, latest)
-    generated_at = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    generated_at = iso(datetime.fromtimestamp(now, timezone.utc))
     results: dict = {}
     partial = False
     for code in codes:

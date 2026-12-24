@@ -16,6 +16,7 @@ import gheymat_news
 import live_guard
 import usd_ticker
 from archive_store import write_atomic
+from times import STAMP, iso, parsed
 from usd_ticker import positive, rate_row
 
 BASE = endpoints.RATES_PRIMARY
@@ -54,7 +55,7 @@ def _classify(r) -> None:
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(datetime.now(timezone.utc))
 
 
 def headers(xhr: bool = False) -> dict:
@@ -144,7 +145,7 @@ def normalize_ts(value) -> str | None:
     if not isinstance(value, str) or not value:
         return None
     try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        dt = parsed(value)
     except ValueError:
         return None
     if dt.tzinfo is None:
@@ -152,11 +153,11 @@ def normalize_ts(value) -> str | None:
     now = datetime.now(timezone.utc)
     if dt > now + timedelta(seconds=FUTURE_SLACK_SECONDS):
         return None
-    return min(dt.astimezone(timezone.utc), now).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(min(dt, now))
 
 
 def age_seconds(stamp: str) -> float:
-    dt = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    dt = datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
     return (datetime.now(timezone.utc) - dt).total_seconds()
 
 
@@ -249,7 +250,7 @@ def effective_mode(now: float) -> str:
         raw = os.environ.get(LIVE_FIRST_FROM_ENV, "").strip()
         if raw:
             try:
-                start = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                start = parsed(raw)
                 if start.tzinfo is None:
                     start = start.replace(tzinfo=timezone.utc)
                 if now >= start.timestamp():

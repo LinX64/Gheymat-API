@@ -14,7 +14,7 @@ import requests
 
 import endpoints
 from archive_store import write_atomic
-from cadence import iso
+from times import TEHRAN, iso, parsed
 
 CARS, HISTORY, MARKETS = "v1/cars", "v1/cars-history", "v1/markets"
 NAMES_FILE = Path(__file__).resolve().parent / "car_names.json"
@@ -27,7 +27,6 @@ STEP_SECONDS = 15
 FETCH_SECONDS = 9
 SEEN_DAYS = 180
 ENERGY_MAX_AGE = timedelta(days=30)
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 CAR_GROUPS = {"domestic": ("45", "factory", 80), "imported": ("46", "dealer", 100)}
 CAR_RANGES = {"domestic": (2 * 10 ** 9, 3 * 10 ** 10), "imported": (3 * 10 ** 9, 10 ** 11)}
 CAR_CREDIT = {"en": "Iran Jib", "fa": "ایران جیب", "url": "https://www.iranjib.ir/"}
@@ -84,10 +83,6 @@ def updated_at(soup) -> str:
     found = gregorian(int(year), MONTHS.index(month) + 1, int(day))
     local = datetime(found.year, found.month, found.day, hour, minute, second, tzinfo=TEHRAN)
     return iso(local)
-
-
-def parsed(moment: str) -> datetime:
-    return datetime.fromisoformat(moment.replace("Z", "+00:00"))
 
 
 def make_of(section: str) -> dict:

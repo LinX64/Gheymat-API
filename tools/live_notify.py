@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import endpoints
 from archive_store import read_object, write_atomic
+from times import TEHRAN, iso, parsed
 
 STATE_FILE = "live-notify.json"
 DEFAULT_URL = endpoints.LIVE_NOTIFY
 MAX_CODES = 20
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 ALERTS_URL = DEFAULT_URL.replace("/v1/live/notify", "/v1/live/alerts/notify")
 
 
@@ -24,7 +24,7 @@ def _sell(rate) -> float | None:
 
 def _tehran_day(ts) -> str | None:
     try:
-        moment = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        moment = parsed(str(ts))
     except ValueError:
         return None
     return moment.astimezone(TEHRAN).date().isoformat() if moment.tzinfo else None
@@ -122,7 +122,7 @@ def run_alerts(env, dist, read_at, log=print, post=None, load_latest=None) -> bo
                 rows.append({"code": r["code"], "sell": sell})
         payload = {
             "asOf": snapshot["fetchedAt"],
-            "readAt": datetime.fromtimestamp(read_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "readAt": iso(datetime.fromtimestamp(read_at, timezone.utc)),
             "rates": rows,
         }
         if post is None:

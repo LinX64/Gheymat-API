@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import archive_store
 import forecast_confidence
@@ -16,10 +16,9 @@ import news_archive
 import news_icons
 import news_summary
 import signal_shadow
-from cadence import iso
 from live_close import _price
+from times import TEHRAN, iso
 
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 BUDGET_SECONDS = 120.0
 CRYPTO_BUDGET_SECONDS = 60.0
 CRYPTO_MIN_PRICE = 0.01

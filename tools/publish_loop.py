@@ -14,6 +14,7 @@ import cadence
 import deploy_times
 import fcm_hint
 import live_notify
+from times import STAMP
 
 HINT_MIN_SECONDS = 20
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -500,7 +501,7 @@ class Loop:
                 self.date_warned = True
             return 0
         try:
-            moment = datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+            moment = datetime.datetime.strptime(text, STAMP)
         except ValueError:
             return 0
         return int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())

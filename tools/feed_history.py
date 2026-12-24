@@ -16,6 +16,7 @@ from feed_publish import _reader, _writer, write
 from feed_sources import HERE, _level, fetch_archive
 from gheymat_seal import load_published
 from live_close import _price
+from times import STAMP, iso, parsed
 
 ARCHIVE_START = "2012-10-09"
 BLOCK_RUN = 4
@@ -208,10 +209,10 @@ INTRADAY_REPAIRS = HERE / "intraday_repairs.json"
 def _utc_stamp(value) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{value!r} is not an ISO timestamp")
-    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    dt = parsed(value)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(dt)
 
 
 def load_repairs(path: Path | None = None) -> list[dict]:
@@ -256,8 +257,8 @@ INTRADAY_MIN_GAP = 150
 
 def _gap_seconds(newer: str, older) -> float | None:
     try:
-        a = datetime.strptime(newer, "%Y-%m-%dT%H:%M:%SZ")
-        b = datetime.strptime(str(older), "%Y-%m-%dT%H:%M:%SZ")
+        a = datetime.strptime(newer, STAMP)
+        b = datetime.strptime(str(older), STAMP)
     except ValueError:
         return None
     return (a - b).total_seconds()
@@ -265,7 +266,7 @@ def _gap_seconds(newer: str, older) -> float | None:
 
 def append_intraday(out: Path, snapshot: dict, observed: dict[str, str] | None = None,
                     live_stamp: str | None = None) -> int:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=INTRADAY_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = iso(datetime.now(timezone.utc) - timedelta(days=INTRADAY_DAYS))
     repairs = [e for e in load_repairs() if e["to"] > cutoff]
     observed = observed or {}
     written = 0

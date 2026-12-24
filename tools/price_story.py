@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 
+from times import TEHRAN, parsed
+
 ASSETS = Path(__file__).resolve().parent / "story"
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 CODES = ("usd", "eur", "gbp", "try")
 MAX_AGE = timedelta(minutes=30)
 PERSIAN = str.maketrans("0123456789,", "۰۱۲۳۴۵۶۷۸۹٬")
@@ -21,7 +22,7 @@ def values(rates):
 
 
 def write(out, latest, now):
-    fetched = datetime.fromisoformat(latest["fetchedAt"].replace("Z", "+00:00"))
+    fetched = parsed(latest["fetchedAt"])
     prices = values(latest["rates"])
     if prices is None or not timedelta(0) <= now - fetched <= MAX_AGE:
         return None

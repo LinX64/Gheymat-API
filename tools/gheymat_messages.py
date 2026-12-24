@@ -4,6 +4,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from times import STAMP
+
 LOGICAL = "v1/messages"
 SOURCE = Path(__file__).resolve().parent / "messages.json"
 KINDS = ("offer", "new", "notice")
@@ -19,7 +21,7 @@ def _text(value) -> str:
 
 
 def _date(value) -> str:
-    datetime.strptime(_text(value), "%Y-%m-%dT%H:%M:%SZ")
+    datetime.strptime(_text(value), STAMP)
     return value
 
 
