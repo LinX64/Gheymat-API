@@ -246,11 +246,14 @@ def confirmed(row: dict, pending: dict) -> bool:
     return len(days) >= 3
 
 
-def checked_metals(fresh: dict, old: dict | None, pending: dict, log=print) -> dict:
+def checked_metals(fresh: dict, old: dict | None, pending: dict, now: datetime, log=print) -> dict:
     before = {r["code"]: r for r in (old or {}).get("rows", [])}
     rows = []
     for row in fresh["rows"]:
         code = row["code"]
+        if parsed(row["asOf"]) - now > timedelta(days=1):
+            log(f"markets: {code} future dated")
+            continue
         low, high = METAL_RANGES[code]
         if not low <= row["price"] <= high:
             log(f"markets: {code} implausible")
@@ -419,7 +422,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     markets = load(MARKETS)
     jumps = state.setdefault("pending", {}).setdefault("metals", {})
     checks = {"energy": lambda new, old: checked_energy(new, old, moment),
-              "metals": lambda new, old: checked_metals(new, old, jumps, log)}
+              "metals": lambda new, old: checked_metals(new, old, jumps, moment, log)}
     groups = merged(markets, fresh, ("energy", "metals"), checks, log)
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})

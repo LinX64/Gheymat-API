@@ -382,9 +382,19 @@ def quote(price, day, hour=10):
             "asOf": f"2026-12-{day}T{hour:02d}:00:00Z"}
 
 
-def checked(kept, pending, price, day, hour=10):
+def checked(kept, pending, price, day, hour=10, today=None):
     fresh = {"id": "metals", "rows": [quote(price, day, hour)]}
-    return mk.checked_metals(fresh, {"rows": [kept]}, pending, lambda line: None)["rows"][0]
+    now = mk.parsed(quote(price, today or day, hour)["asOf"])
+    return mk.checked_metals(fresh, {"rows": [kept]}, pending, now, lambda line: None)["rows"][0]
+
+
+def test_a_future_dated_quote_is_dropped_and_does_not_block_a_waiting_jump():
+    kept, pending = quote(42.0, 10), {}
+    checked(kept, pending, 60.0, 11)
+    for price in (60.0, 42.5):
+        assert checked(kept, pending, price, 25, today=11) == kept
+    assert checked(kept, pending, 60.0, 12) == kept
+    assert checked(kept, pending, 60.0, 13)["price"] == 60.0
 
 
 def test_a_lasting_jump_is_accepted_on_the_third_day_and_not_before():
