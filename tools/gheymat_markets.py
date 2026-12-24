@@ -12,6 +12,8 @@ from pathlib import Path
 
 import requests
 
+import car_photos
+import car_specs
 import endpoints
 from archive_store import write_atomic
 from times import TEHRAN, iso, parsed
@@ -405,6 +407,15 @@ def merged(old: dict | None, fresh: dict, order, check, log) -> list[dict]:
     return groups
 
 
+def write_cars(write, old: dict | None, groups: list[dict], stamp: str) -> None:
+    groups, photos = car_photos.attached(groups)
+    groups, specs_credit = car_specs.attached(groups)
+    old = old or {}
+    if groups and (groups != old.get("groups") or photos != old.get("photos") or specs_credit != old.get("specsCredit", [])):
+        extra = {"specsCredit": specs_credit} if specs_credit else {}
+        write(CARS, {"generatedAt": stamp, "unit": "toman", "credit": CAR_CREDIT, **extra, "photos": photos, "groups": groups})
+
+
 def publish(load, write, state_dir, env=None, session=None, now: float | None = None, log=print) -> None:
     deadline = time.monotonic() + STEP_SECONDS
     env = os.environ if env is None else env
@@ -428,8 +439,10 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     groups = merged(markets, fresh, ("energy", "metals"), checks, log)
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
+    cars = load(CARS)
+    groups = (cars or {}).get("groups", [])
     if fresh.keys() & CAR_GROUPS.keys():
-        cars, history = load(CARS), (load(HISTORY) or {}).get("rows", {})
+        history = (load(HISTORY) or {}).get("rows", {})
         raw = {g: {**fresh[g], "rows": [{**r, "name": {"fa": r["name"]}} for r in fresh[g]["rows"]]}
                for g in CAR_GROUPS if g in fresh}
         pending = state.setdefault("pending", {})
@@ -445,9 +458,8 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
         groups = [{**g, "rows": [{**r, "name": {"en": names.get(r["name"]["fa"], r["name"]["fa"]), "fa": r["name"]["fa"]},
                                   "previous": previous_market(extended.get(r["id"], []), r["market"])} for r in g["rows"]]}
                   for g in groups]
-        if groups and groups != (cars or {}).get("groups"):
-            write(CARS, {"generatedAt": stamp, "unit": "toman", "credit": CAR_CREDIT, "groups": groups})
         if extended != history:
             write(HISTORY, {"rows": extended})
         log(f"markets: {sum(len(g['rows']) for g in groups)} cars")
+    write_cars(write, cars, groups, stamp)
     save()

@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from email.utils import format_datetime
 from typing import Callable
 
+import car_photos
+
 SCHEMA = 1
 STATUSES = ("current", "stable", "deprecated", "sunset")
 ID_RE = re.compile(r"^v[1-9][0-9]{0,2}$")
@@ -83,7 +85,9 @@ def headers_text(registry: list[dict] | None = None) -> str:
     doc_headers = ["Content-Type: application/json", "X-Robots-Tag: noindex, nofollow", "Access-Control-Allow-Origin: *"]
     blocks = [_block("/*", ["X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer",
                              "Strict-Transport-Security: max-age=31536000; includeSubDomains"]),
-              _block("/d/*", doc_headers)]
+              _block("/d/*", doc_headers),
+              _block(f"/{car_photos.PUBLIC}/*", ["Cache-Control: public, max-age=31536000, immutable",
+                                                "Content-Type: image/jpeg"])]
     for v in registry:
         blocks.append(_block(f"/{v['id']}/d/*", doc_headers))
         notices = []
