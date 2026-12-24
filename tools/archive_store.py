@@ -29,6 +29,14 @@ def load(root, name: str, log=print) -> list[dict]:
     return [r for r in data if isinstance(r, dict) and isinstance(r.get("date"), str)]
 
 
+def read_object(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def write_atomic(path: Path, data: bytes, fsync: bool = False) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:

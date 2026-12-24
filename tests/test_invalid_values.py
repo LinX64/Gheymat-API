@@ -1,8 +1,4 @@
-import base64
 import json
-import math
-import pathlib
-import sys
 
 import pytest
 

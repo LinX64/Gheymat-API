@@ -1,11 +1,9 @@
-import importlib.util
 import math
 import pathlib
 import random
 import sys
 from datetime import date, timedelta
 
-import pytest
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))

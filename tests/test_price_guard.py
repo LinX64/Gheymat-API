@@ -661,3 +661,28 @@ def test_disputed_optional_coin_is_left_out_then_returns(monkeypatch, tmp_path, 
         assert rates.get("sol", {}).get("price") == expected
         assert set(CODES) <= set(rates)
         assert all(p["price"] == 100.0 for p in json.loads(points.read_text(encoding="utf-8"))["points"])
+
+
+def test_a_backup_build_never_shrinks_a_document(monkeypatch, tmp_path):
+    import backup_publish
+    import publish_loop
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "elsewhere"))
+    environ = backup_publish.make_loop(publish_loop.Env()).environ
+    monkeypatch.delenv("GHEYMAT_STATE_DIR")
+    assert "GHEYMAT_STATE_DIR" not in environ
+    monkeypatch.setenv("GHEYMAT_LIVE_STATE", environ["GHEYMAT_LIVE_STATE"])
+    out = tmp_path / "out" / "v1"
+    codes = [*CODES, "emami", "gram"]
+    for folder, key in (("history", "date"), ("longhistory", "date"), ("intraday", "ts")):
+        (out / folder).mkdir(parents=True)
+        for code in codes:
+            points = [{key: iso(minutes), "price": 5.0, "buy": 4, "sell": 5, "backfill": True} for minutes in (90, 60, 30)]
+            (out / folder / code).write_text(json.dumps({"code": code, "days": 3, "points": points}))
+    (out / "daily.json").write_text(json.dumps({"start": "2012-10-09", "codes": {"usd": {"2026-11-01": [4, 5]}}}))
+    before = {p: json.loads(p.read_text()) for p in out.rglob("*") if p.is_file()}
+    publish(monkeypatch, tmp_path, {}, {}, codes=codes, previous=codes)
+    for path, doc in before.items():
+        now = json.loads(path.read_text())
+        assert len(now.get("points", [])) >= len(doc.get("points", [])), path.name
+        assert path.name != "daily.json" or now == doc

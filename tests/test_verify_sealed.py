@@ -4,7 +4,6 @@ import pathlib
 import sys
 import time
 
-import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"

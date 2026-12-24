@@ -11,7 +11,6 @@ import requests
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import gheymat_ai as ai
-import gheymat_news as news
 import news_summary as summary
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
