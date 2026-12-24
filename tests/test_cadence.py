@@ -206,3 +206,8 @@ def test_next_night_start_includes_friday_noon():
 
 def test_saturday_evening_slot_is_mid_tier():
     assert c.tier(epoch("saturday", "20:30")) == c.MID
+
+
+def test_iso_writes_any_time_zone_as_utc_seconds():
+    local = datetime.datetime(2026, 11, 14, 2, 15, 9, 987654, tzinfo=datetime.timezone(datetime.timedelta(hours=3.5)))
+    assert c.iso(local) == "2026-11-13T22:45:09Z"

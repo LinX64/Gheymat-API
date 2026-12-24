@@ -6,6 +6,7 @@ from pathlib import Path
 
 import archive_store
 import gheymat_forecast as fc
+from live_close import _number
 
 NAME = "forecast-log"
 FILE_NAME = "forecast-log.bin"
@@ -151,10 +152,6 @@ def open_state(root, log=print, env=None) -> dict | None:
         return None
     return {"root": root, "key": key, "records": {r["date"]: r for r in records}, "loaded": len(records),
             "changed": changed, "dead": False, "drop_plain": drop_plain, "drop_backup": drop_backup}
-
-
-def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _valid_entry(item) -> bool:

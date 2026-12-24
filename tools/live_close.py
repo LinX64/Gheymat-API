@@ -24,8 +24,12 @@ def derive_key(env) -> tuple[bytes, ...] | None:
     return headline_log.state_keys(env or {}, INFO) or None
 
 
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _price(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
+    return _number(x) and math.isfinite(x) and x > 0
 
 
 def _encrypt(key, data: dict) -> bytes:

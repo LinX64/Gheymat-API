@@ -3,16 +3,16 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from pathlib import Path
 from statistics import median
 
 from live_close import _price
+from news_archive import tehran_date
 
 NAME = "metal_closes"
 CODES = ("gram", "mithqal", "ounce", "emami", "azadi", "half", "quarter", "gerami")
 KINDS = ("gold", "coin")
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 HISTORY_BACKFILL_ENABLED = False
 BACKFILL_NAME = "metal_backfill"
 BACKFILL_MARK = "backfill"
@@ -24,10 +24,6 @@ SPIKE_MOVE = 0.10
 SPIKE_RUN = 3
 JOIN_MIN_OVERLAP = 14
 JOIN_SEAM_DAYS = 7
-
-
-def tehran_day(now: datetime) -> str:
-    return now.astimezone(TEHRAN).date().isoformat()
 
 
 def live_values(rates) -> dict[str, dict]:
@@ -59,7 +55,7 @@ def record_today(store, state_dir, rates, now: datetime, log=print) -> None:
     values = live_values(rates)
     if not values:
         return
-    day = tehran_day(now)
+    day = tehran_date(now)
     existing = {r["date"]: r for r in store.load(state_dir, NAME, log)}
     codes = dict((existing.get(day) or {}).get("codes") or {})
     codes.update(values)
@@ -199,7 +195,7 @@ def run(state_dir, rates, now: datetime, load_doc, write_doc, log=print, store=N
             import archive_store as store
         import crypto_history
         record_today(store, state_dir, rates, now, log)
-        today = tehran_day(now)
+        today = tehran_date(now)
         written = 0
         older = closed_points(store.load(state_dir, BACKFILL_NAME, log), today) if HISTORY_BACKFILL_ENABLED else {}
         for code, points in closed_points(store.load(state_dir, NAME, log), today).items():
