@@ -1,6 +1,5 @@
 import ast
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -39,6 +38,12 @@ def test_strong_test_kills_every_mutant(tmp_path):
 def test_broken_baseline_aborts(tmp_path):
     with pytest.raises(SystemExit):
         project(tmp_path, HEAD + "def test_wrong():\n    assert is_big(1)\n")
+
+
+def test_a_run_that_dies_without_a_result_is_an_error_not_a_kill(tmp_path):
+    path = tmp_path / "test_dies.py"
+    path.write_text("import os\n\n\ndef test_dies():\n    os._exit(1)\n", encoding="utf-8")
+    assert mutate.outcome(mutate.run_tests(tmp_path, ["test_dies.py"], 60)) == "error"
 
 
 def test_targets_select_named_definitions_only():
@@ -82,7 +87,50 @@ def test_every_named_definition_still_exists(target):
     assert mutate.mutants(source, target.get("names"))
 
 
-def test_the_workflow_runs_every_target():
-    workflow = (mutate.ROOT / ".github/workflows/mutation.yml").read_text(encoding="utf-8")
-    matrix = re.search(r"        target:\n((?:          - \w+\n)+)", workflow).group(1)
-    assert re.findall(r"- (\w+)", matrix) == list(TARGETS)
+def fake_run(monkeypatch, changed, outcome="killed"):
+    seen = []
+
+    def run(root, file, tests, chosen, names, workers):
+        seen.append(file)
+        return [dict(chosen[0], outcome=outcome)]
+
+    monkeypatch.setattr(mutate, "run", run)
+    monkeypatch.setattr(mutate, "git", lambda *args: "\n".join(changed) if "--name-only" in args else "@@ -1 +1,9999 @@")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    return seen
+
+
+def test_a_run_without_a_base_covers_every_target(monkeypatch, capsys):
+    seen = fake_run(monkeypatch, [])
+    assert mutate.main([]) == 0
+    assert seen == [target["file"] for target in TARGETS.values()]
+    out = capsys.readouterr().out
+    assert all(f"PASS {name} " in out for name in TARGETS)
+
+
+def test_a_pull_request_runs_only_targets_it_touched(monkeypatch, capsys):
+    seen = fake_run(monkeypatch, ["tools/window.py"])
+    assert mutate.main(["--base", "HEAD^1"]) == 0
+    assert seen == ["tools/window.py"]
+    assert "mutation: 1 targets run, 0 failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("changed", [["README.md"], ["tools/endpoints.py"], [".github/workflows/report.yml"]])
+def test_an_unrelated_pull_request_is_skipped(monkeypatch, capsys, changed):
+    seen = fake_run(monkeypatch, changed)
+    assert mutate.main(["--base", "HEAD^1"]) == 0
+    assert not seen
+    assert "mutation: skipped, nothing relevant changed" in capsys.readouterr().out
+
+
+def test_a_changed_mutation_setup_runs_every_target(monkeypatch):
+    seen = fake_run(monkeypatch, [".github/workflows/ci.yml"])
+    assert mutate.main(["--base", "HEAD^1"]) == 0
+    assert len(seen) == len(TARGETS)
+
+
+def test_a_failing_target_fails_the_run_after_every_target(monkeypatch, capsys):
+    seen = fake_run(monkeypatch, [], outcome="error")
+    assert mutate.main([]) == 1
+    assert len(seen) == len(TARGETS)
+    assert f"mutation: {len(TARGETS)} targets run, {len(TARGETS)} failed" in capsys.readouterr().out
