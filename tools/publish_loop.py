@@ -779,7 +779,7 @@ class Loop:
             return
         code, output = self.env.run(
             self.snapshot_argv("--notify"),
-            env=self.child_env(*SEAL_SECRETS, *MESSAGE_SECRETS),
+            env=self.child_env("GHEYMAT_PAYLOAD_KEY", *MESSAGE_SECRETS),
             timeout=self.bounded(NOTIFY_CAP),
         )
         if code != 0:

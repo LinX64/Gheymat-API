@@ -11,6 +11,7 @@ const NIGHT_SLOT_MINUTES = 5;
 const REPORT_HOURS = [1, 2];
 const RECORD_SLOTS = [[1, 30], [3, 30], [5, 30]];
 const ACTIVE_WITHIN = 600;
+const FIRST_FAILURE_SECONDS = 120;
 const BACKOFF_SECONDS = 600;
 const QUIET_CONCLUSIONS = new Set(["success", "cancelled", "skipped"]);
 const API = "https://api.github.com";
@@ -59,11 +60,12 @@ export function hasActiveRun(runs, nowSeconds) {
   );
 }
 
+const failed = (run) => run?.status === "completed" && !QUIET_CONCLUSIONS.has(run.conclusion);
+
 export function shouldBackOff(runs, nowSeconds) {
-  const newest = (runs || [])[0];
-  if (newest?.status !== "completed") return false;
-  if (QUIET_CONCLUSIONS.has(newest.conclusion)) return false;
-  return nowSeconds - seconds(newest.updated_at) < BACKOFF_SECONDS;
+  const [newest, before] = runs || [];
+  if (!failed(newest)) return false;
+  return nowSeconds - seconds(newest.updated_at) < (failed(before) ? BACKOFF_SECONDS : FIRST_FAILURE_SECONDS);
 }
 
 export function canQueueNext(runs) {

@@ -17,6 +17,7 @@ import feed_publish
 import feed_sources
 import gheymat_ai
 import gheymat_news
+import gheymat_reader
 import live_guard
 import news_icons
 import news_summary
@@ -88,7 +89,7 @@ def news_only(out: Path) -> int:
 
 
 def notify(out: Path) -> int:
-    feed_publish.SEALER = Sealer.from_env()
+    feed_publish.SEALER = gheymat_reader.Reader.from_env()
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
     snapshot = load_published(out, "v1/latest", feed_publish.SEALER)
     with contextlib.suppress(Exception):
