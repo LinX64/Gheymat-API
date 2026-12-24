@@ -92,9 +92,11 @@ def test_the_power_estimate_rises_with_the_effect(monkeypatch):
 def test_the_log_shows_only_a_status(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(rd, "power", lambda days: [])
-    lines = []
+    lines, (opened, quiet) = [], usable_counts(ready(season(0.0)))
+    monkeypatch.setattr(rd, "USABLE_OPEN", opened)
+    monkeypatch.setattr(rd, "USABLE_QUIET", quiet)
     for command, days in (("count", ready(made_up())), ("rehearse", ready(season(0.0))), ("run", ready(season(0.0)))):
-        assert rd.main([command], {rd.ch.OWNER_KEY: "CQ" + "A" * 41 + "="}, lines.append, lambda _, d=days: d) == 0
+        assert rd.main([command], {rd.ch.OWNER_KEY: "CQ" + "A" * 41 + "="}, lines.append, lambda _, d=days: d, lambda _: Hub(0)) == 0
     assert [line.rsplit(" ", 1)[0] for line in lines] == [
         "record: count sealed 1 seconds", "record: rehearse sealed 0 seconds", "record: run sealed 1 seconds"]
 
@@ -133,7 +135,7 @@ def test_a_useful_effect_passes_and_every_part_is_reported():
                               "passes": True}
     assert out["main"]["strict"][0] < out["main"]["usual"][0] < out["main"]["gain"]
     assert set(out["readings"]) == {"afterClosure", "ordinary", "recorded", "published", "byCoin", "slopeOne",
-                                    "stampOnly", "coinsStoodStill", "coinsMoved"}
+                                    "stampOnly", "coinsStoodStill", "coinsMoved", "withoutDips"}
     assert out["readings"]["afterClosure"]["days"] + out["readings"]["ordinary"]["days"] == out["main"]["days"]
 
 
@@ -183,8 +185,60 @@ def test_nothing_after_nine_changes_a_forecast():
 
 
 def test_too_few_days_give_no_score():
-    assert rd.decide(ready(season(0.6, length=100))) == {"days": rd.decide(ready(season(0.6, length=100)))["days"],
-                                                  "result": "stopped: too few days"}
+    with pytest.raises(rd.Unscored):
+        rd.decide(ready(season(0.6, length=100)))
+
+
+class Hub:
+    def __init__(self, count):
+        self.count = count
+
+    def get(self, path, **params):
+        assert params["name"] == "record-study-run"
+        if self.count is None:
+            raise OSError
+        return self
+
+    def json(self):
+        return {"total_count": self.count}
+
+
+def usable_counts(series):
+    found = rd.counts(series)
+    return found["usableDays"], found["usableQuietDays"]
+
+
+@pytest.mark.parametrize("earlier", [1, None])
+def test_an_earlier_result_or_a_failed_look_stops_before_any_reading(earlier, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def never(env):
+        raise AssertionError
+    lines = []
+    assert rd.main(["run"], {}, lines.append, never, lambda env: Hub(earlier)) == 1
+    assert "AssertionError" not in lines[0]
+
+
+def test_a_day_lost_or_gained_since_the_recount_stops_unscored(monkeypatch):
+    series = ready(season(0.6))
+    opened, quiet = usable_counts(series)
+    monkeypatch.setattr(rd, "decide", lambda found: {"scored": True})
+    for expected, scored in (((opened, quiet), True), ((opened + 1, quiet), False), ((opened, quiet + 1), False)):
+        monkeypatch.setattr(rd, "USABLE_OPEN", expected[0])
+        monkeypatch.setattr(rd, "USABLE_QUIET", expected[1])
+        if scored:
+            assert rd.run(series) == {"scored": True}
+        else:
+            with pytest.raises(rd.Unscored):
+                rd.run(series)
+
+
+def test_a_dip_and_its_recovery_leave_the_side_reading():
+    def one(number, signal, coin):
+        found = {"failed": None, "start": {"price": 1.0}, "end": {"price": signal}, "basis": 1.0, "actual": coin}
+        return {"day": number, "coins": {"emami": found}}
+    days = [one(1, 1.1, 1.1), one(2, 0.9, 0.9), one(3, 1.1, 1.1), one(4, 0.9, 1.1), one(5, 1.1, 1.1)]
+    assert [d["day"] for d in rd.without_dips(days)] == [1, 4, 5]
 
 
 def part(strict, usual, gain=0.1):
@@ -258,3 +312,10 @@ def test_saved_points_carry_the_time_of_their_first_commit():
     for saved in (100, 200):
         rd.saved_record.add(found, raw, saved)
     assert list(found["saved"]["usdt"].values()) == [100]
+
+
+def test_only_a_scored_run_leaves_the_mark_that_stops_the_next_one():
+    text = (ROOT / ".github/workflows/record-study.yml").read_text()
+    kept = text.split("- name: Keep the scored result")[1].split("- name:")[0]
+    assert "if: ${{ success() && env.STEP == 'run' }}" in kept and f"name: {rd.RUN_ARTIFACT}\n" in kept
+    assert "if-no-files-found: error" in kept and "actions: read\n" in text and "write" not in text

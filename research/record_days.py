@@ -35,12 +35,18 @@ BLOCK_WEEKS = 2
 DRAWS, DRAW_SEED = 10_000, 20261225
 STRICT, USUAL = 0.993, 0.95
 CLOSE_BY = 45
+USABLE_OPEN, USABLE_QUIET = 141, 23
+RUN_ARTIFACT = "record-study-run"
 PUBLISHED_FROM = date(2026, 11, 1)
 STEPS = ("previousClose", "start", "end", "alive", "still")
 SHARES = ((0.0, 0.0), (0.05, 0.5), (0.10, 0.5), (0.15, 0.5), (0.20, 0.5), (0.30, 0.5), (0.15, 0.25), (0.15, 1.0))
 SAMPLES, SAMPLE_DRAWS = 300, 2_000
 NULL_SPREAD = 0.5
 WORKERS = 4
+
+
+class Unscored(Exception):
+    pass
 
 
 class Series:
@@ -222,6 +228,22 @@ def summary(errors: dict) -> dict:
                for name, level in (("strict", STRICT), ("usual", USUAL))}}
 
 
+def day_moves(day: dict) -> tuple[float, float]:
+    used = [f for f in day["coins"].values() if f["failed"] is None]
+    return (fmean(math.log(f["end"]["price"] / f["start"]["price"]) for f in used),
+            fmean(math.log(f["actual"] / f["basis"]) for f in used))
+
+
+def without_dips(opened: list[dict]) -> list[dict]:
+    usable = set(usable_days(opened))
+    days = [d for d in opened if d["day"] in usable]
+    moves, dips = [day_moves(d) for d in days], set()
+    for i in range(len(days) - 1):
+        if max(moves[i]) < 0 < min(moves[i + 1]):
+            dips |= {i, i + 1}
+    return [d for i, d in enumerate(days) if i not in dips]
+
+
 def punctual(found: dict) -> bool:
     return max(abs(found[end]["minutesOff"]) for end in ("start", "end")) <= CLOSE_BY
 
@@ -240,7 +262,8 @@ def readings(opened: list[dict], stamp_only: list[dict]) -> dict:
              "coinsStoodStill": lambda d: d["stoodStill"], "coinsMoved": lambda d: not d["stoodStill"]}
     return {**{name: summary(day_errors([d for d in opened if keep(d)])) for name, keep in parts.items()},
             "byCoin": {c: summary(day_errors(opened, codes=(c,))) for c in fc.COINS},
-            "slopeOne": summary(day_errors(opened, slope=1.0)), "stampOnly": summary(day_errors(stamp_only))}
+            "slopeOne": summary(day_errors(opened, slope=1.0)), "stampOnly": summary(day_errors(stamp_only)),
+            "withoutDips": summary(day_errors(without_dips(opened)))}
 
 
 def decide(series: dict) -> dict:
@@ -248,7 +271,7 @@ def decide(series: dict) -> dict:
     opened = [d for d in days if d["open"]]
     errors = day_errors(opened)
     if len(errors) < MIN_DAYS:
-        return {"days": len(errors), "result": "stopped: too few days"}
+        raise Unscored("too few days")
     parts = {"main": summary(errors), "withQuietDays": summary(day_errors(days)),
              "punctual": summary(day_errors(opened, wanted=punctual))}
     return {**parts, "verdict": verdict(parts["main"], parts["withQuietDays"], parts["punctual"]),
@@ -344,7 +367,25 @@ def count(series: dict) -> dict:
             "power": power(days) if days else None}
 
 
+def expect_recount(series: dict) -> None:
+    days = days_of(series)
+    found = tuple(len(usable_days([d for d in days if d["open"] is kind])) for kind in (True, False))
+    if found != (USABLE_OPEN, USABLE_QUIET):
+        raise Unscored(f"usable days {found}")
+
+
+def expect_first_run(hub) -> None:
+    if hub.get("/actions/artifacts", name=RUN_ARTIFACT, per_page=1).json()["total_count"] != 0:
+        raise Unscored("an earlier result exists")
+
+
+def run(series: dict) -> dict:
+    expect_recount(series)
+    return decide(series)
+
+
 def rehearse(series: dict) -> dict:
+    expect_recount(series)
     rng, level, made = random.Random(DRAW_SEED), 0.0, []
     for _ in series[SIGNAL].moments:
         level += rng.gauss(0, 0.002)
@@ -354,13 +395,15 @@ def rehearse(series: dict) -> dict:
     return {}
 
 
-COMMANDS = {"count": count, "rehearse": rehearse, "run": decide}
+COMMANDS = {"count": count, "rehearse": rehearse, "run": run}
 
 
-def main(argv=None, env=None, log=print, read=load) -> int:
+def main(argv=None, env=None, log=print, read=load, hub=lr.GitHub) -> int:
     command = (sys.argv[1:] if argv is None else argv)[0]
     env, started, code = os.environ if env is None else env, time.monotonic(), 0
     try:
+        if command != "count":
+            expect_first_run(hub(env))
         body = COMMANDS[command](read(env))
     except (Exception, SystemExit) as e:
         log(f"record: failed ({type(e).__name__})")
