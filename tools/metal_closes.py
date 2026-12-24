@@ -113,10 +113,7 @@ def _spike_run(code: str, days: list, first: int, last: int, series: dict) -> bo
     return not (together * move_in > 0 and abs(together) >= abs(move_in) / 2)
 
 
-def clean(raw: dict) -> tuple[list[dict], list[tuple[str, str, str]]]:
-    by_day = {_iso_day(k): _quotes(v) for k, v in (raw or {}).items()}
-    by_day.pop(None, None)
-    dropped: list[tuple[str, str, str]] = []
+def _screen(by_day: dict, dropped: list) -> tuple[dict[str, dict[str, float]], dict[tuple[str, str], float]]:
     series: dict[str, dict[str, float]] = {c: {} for c in SOURCE_KEYS}
     buys: dict[tuple[str, str], float] = {}
     previous = None
@@ -137,12 +134,19 @@ def clean(raw: dict) -> tuple[list[dict], list[tuple[str, str, str]]]:
                 series[code][day] = sell
                 if _price(buy) and buy <= sell:
                     buys[(day, code)] = buy
+    return series, buys
+
+
+def _drop_outliers(series: dict[str, dict[str, float]], dropped: list) -> None:
     for code, own in series.items():
         days = sorted(own)
         prices = [own[d] for d in days]
         for day in [d for i, d in enumerate(days) if _off_level(prices, i)]:
             del own[day]
             dropped.append((day, code, "outlier"))
+
+
+def _drop_spikes(series: dict[str, dict[str, float]], dropped: list) -> None:
     spikes = set()
     for code, own in series.items():
         days = sorted(own)
@@ -153,6 +157,9 @@ def clean(raw: dict) -> tuple[list[dict], list[tuple[str, str, str]]]:
     for day, code in spikes:
         del series[code][day]
         dropped.append((day, code, "spike"))
+
+
+def _day_records(series: dict[str, dict[str, float]], buys: dict[tuple[str, str], float]) -> list[dict]:
     records = []
     for day in sorted({d for own in series.values() for d in own}):
         codes = {}
@@ -161,7 +168,17 @@ def clean(raw: dict) -> tuple[list[dict], list[tuple[str, str, str]]]:
                 buy = buys.get((day, code))
                 codes[code] = {"buy": int(round(buy)) if buy else None, "sell": int(round(own[day]))}
         records.append({"date": day, "codes": codes})
-    return records, sorted(dropped)
+    return records
+
+
+def clean(raw: dict) -> tuple[list[dict], list[tuple[str, str, str]]]:
+    by_day = {_iso_day(k): _quotes(v) for k, v in (raw or {}).items()}
+    by_day.pop(None, None)
+    dropped: list[tuple[str, str, str]] = []
+    series, buys = _screen(by_day, dropped)
+    _drop_outliers(series, dropped)
+    _drop_spikes(series, dropped)
+    return _day_records(series, buys), sorted(dropped)
 
 
 def join(recorded: list[dict], older: list[dict]) -> list[dict]:
