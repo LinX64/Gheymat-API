@@ -178,5 +178,17 @@
     "line": "var = sum(r * r for r in seed) / len(seed) if seed else MIN_SIGMA ** 2",
     "change": "2 -> 3",
     "reason": "the lower limit on sigma replaces the smaller start value"
+  },
+  {
+    "file": "tools/forecast_track.py",
+    "line": "return weekly([merged[d] for d in sorted(merged, reverse=True)])",
+    "change": "True -> False",
+    "reason": "the rows are sorted again by the weekly step"
+  },
+  {
+    "file": "tools/forecast_track.py",
+    "line": "if week is None or sealed_at[:10] >= doc[\"target\"]:",
+    "change": "10 -> 11",
+    "reason": "one extra character never changes the order against a ten character day"
   }
 ]
