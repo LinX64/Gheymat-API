@@ -5,7 +5,7 @@ import pathlib
 import sys
 import threading
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 import requests
@@ -19,7 +19,7 @@ import news_eval
 import night_export
 
 KEY = base64.b64encode(bytes(range(32))).decode()
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 
 
 def row(i, **over):

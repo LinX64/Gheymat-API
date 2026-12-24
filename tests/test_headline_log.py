@@ -2,7 +2,7 @@ import base64
 import json
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -15,7 +15,7 @@ import news_eval
 
 KEY = base64.b64encode(bytes(range(32))).decode()
 OTHER = base64.b64encode(bytes(range(1, 33))).decode()
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 
 
 def row(i, title=None, effect="usd_up", conf="high"):
@@ -138,7 +138,7 @@ def test_wrong_key_file_is_set_aside_and_collection_restarts(tmp_path):
 
 
 def test_non_ascii_log_file_is_a_clean_error(tmp_path):
-    (tmp_path / hl.FILE_NAME).write_bytes("é\n".encode("utf-8"))
+    (tmp_path / hl.FILE_NAME).write_bytes("é\n".encode())
     with pytest.raises(hl.LogError):
         hl.read_rows(tmp_path, hl.derive(hl.master_key(env_for(tmp_path))))
 

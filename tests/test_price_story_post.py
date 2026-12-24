@@ -1,15 +1,15 @@
 import pathlib
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 import price_story_post as post
 
-NOON = datetime(2026, 12, 25, 8, 33, tzinfo=timezone.utc)
-EVENING = datetime(2026, 12, 25, 17, 3, tzinfo=timezone.utc)
+NOON = datetime(2026, 12, 25, 8, 33, tzinfo=UTC)
+EVENING = datetime(2026, 12, 25, 17, 3, tzinfo=UTC)
 
 
 class Reply:

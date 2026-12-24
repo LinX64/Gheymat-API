@@ -1,5 +1,5 @@
 import base64
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import requests
@@ -62,7 +62,7 @@ def test_a_challenge_page_is_not_read_as_an_empty_archive():
 
 
 def test_missing_days_are_the_recent_ones_without_a_close():
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     day = lambda n: (today - timedelta(days=n)).isoformat()
     assert feed_history.recent_missing_dates({"codes": {"usd": {day(2): [1, 2]}}}, 3) == [day(1), day(3)]
 
@@ -125,7 +125,7 @@ def test_a_single_coin_spike_is_dropped_without_other_coins_to_compare():
 
 def test_a_failed_icon_download_is_remembered_and_keeps_the_old_icon(tmp_path, monkeypatch):
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", base64.b64encode(bytes(range(32))).decode())
-    now = datetime(2026, 11, 9, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 9, tzinfo=UTC)
     url = "https://a.example/x"
     calls = []
 

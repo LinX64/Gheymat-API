@@ -98,9 +98,9 @@ def mutations(node):
             yield f"{SYMBOLS[type(node.op)]} -> {SYMBOLS[new]}", setter(node, "op", new())
     elif isinstance(node, ast.Constant):
         yield from constant_mutations(node)
-    elif isinstance(node, ast.Return) and node.value is not None:
-        if not (isinstance(node.value, ast.Constant) and node.value.value is None):
-            yield "return value -> None", setter(node, "value", ast.Constant(None))
+    elif (isinstance(node, ast.Return) and node.value is not None
+          and not (isinstance(node.value, ast.Constant) and node.value.value is None)):
+        yield "return value -> None", setter(node, "value", ast.Constant(None))
 
 
 def removable_nots(node):
@@ -226,7 +226,7 @@ def run(root: Path, file: str, tests: list[str], chosen: list[dict], names, work
 
 def changed_lines(diff: str) -> set[int]:
     lines = set()
-    for start, count in re.findall(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
+    for start, count in re.findall(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
         first, size = int(start), int(count or 1)
         lines.update(range(first, first + size) if size else (first, first + 1))
     return lines
@@ -240,7 +240,7 @@ def with_helpers(tests: list[str]) -> list[str]:
     found = ["tests/conftest.py", *tests]
     for test in found:
         text = (ROOT / test).read_text(encoding="utf-8")
-        helpers = [f"tests/{name}.py" for name in re.findall(r"^(?:from|import) (\w+)", text, re.M)]
+        helpers = [f"tests/{name}.py" for name in re.findall(r"^(?:from|import) (\w+)", text, re.MULTILINE)]
         found += [path for path in helpers if path not in found and (ROOT / path).exists()]
     return found
 

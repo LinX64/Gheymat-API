@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from times import TEHRAN, iso, parsed
 
@@ -21,7 +21,7 @@ def _parse(text) -> datetime | None:
         dt = parsed(text.strip())
     except ValueError:
         return None
-    return dt.astimezone(timezone.utc) if dt.tzinfo else None
+    return dt.astimezone(UTC) if dt.tzinfo else None
 
 
 def tehran_date(published: datetime) -> str:

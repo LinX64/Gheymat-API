@@ -11,8 +11,8 @@ def attached(groups: list[dict]) -> tuple[list[dict], list[dict]]:
     sources, out = set(), []
     for group in groups:
         rows = []
-        for row in group["rows"]:
-            row = {key: value for key, value in row.items() if key != "specs"}
+        for source in group["rows"]:
+            row = {key: value for key, value in source.items() if key != "specs"}
             entry = known["names"].get(row["name"]["fa"])
             if entry:
                 sources.add(entry["source"])

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import random
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -48,13 +49,11 @@ def live_prices_for(rates: list[dict], daily: dict) -> dict:
     except Exception:
         return {}
     for r in rows:
-        try:
+        with contextlib.suppress(Exception):
             if r.get("code") in codes and r.get("kind") in ("currency", "coin"):
                 price = r.get("sell") if r.get("sell") is not None else r.get("buy")
                 if is_positive(price):
                     prices[r["code"]] = float(price)
-        except Exception:
-            continue
     return prices
 
 
@@ -121,7 +120,7 @@ def fill_days(session: requests.Session, daily: dict, dates: list[str], pace: fl
 
 def recent_missing_dates(daily: dict, days: int) -> list[str]:
     have = known_dates(daily)
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     out = []
     for i in range(1, days + 1):
         d = (today - timedelta(days=i)).isoformat()
@@ -132,7 +131,7 @@ def recent_missing_dates(daily: dict, days: int) -> list[str]:
 
 def backfill_dates(daily: dict, count: int) -> list[str]:
     have = known_dates(daily)
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     earliest = min(have) if have else today.isoformat()
     cursor = datetime.strptime(earliest, "%Y-%m-%d").date() - timedelta(days=1)
     floor = datetime.strptime(daily.get("start", ARCHIVE_START), "%Y-%m-%d").date()
@@ -211,7 +210,7 @@ def _utc_stamp(value) -> str:
         raise ValueError(f"{value!r} is not an ISO timestamp")
     dt = parsed(value)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return iso(dt)
 
 
@@ -265,7 +264,7 @@ def _gap_seconds(newer: str, older) -> float | None:
 
 def append_intraday(out: Path, snapshot: dict, observed: dict[str, str] | None = None,
                     live_stamp: str | None = None) -> int:
-    cutoff = iso(datetime.now(timezone.utc) - timedelta(days=INTRADAY_DAYS))
+    cutoff = iso(datetime.now(UTC) - timedelta(days=INTRADAY_DAYS))
     repairs = [e for e in load_repairs() if e["to"] > cutoff]
     observed = observed or {}
     written = 0
