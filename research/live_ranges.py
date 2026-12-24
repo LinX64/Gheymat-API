@@ -12,6 +12,7 @@ import traceback
 import zipfile
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from time import sleep as pause
 from zoneinfo import ZoneInfo
 
 import requests
@@ -29,6 +30,8 @@ TEHRAN = ZoneInfo("Asia/Tehran")
 API = "https://api.github.com/repos/"
 INFO = b"next-day-ranges"
 ARTIFACT = "next-day-ranges"
+RECORD_START = date(2026, 12, 24)
+TRIES = 3
 SETTLED = time(23, 25)
 OPENING = time(8, 0)
 DAY = timedelta(days=1)
@@ -127,7 +130,21 @@ def first_of_each_day(sealed: list[dict]) -> list[dict]:
     return list(out.values())
 
 
-def score(sealed: list[dict], codes: dict) -> dict:
+def misses(rows: list[dict]) -> dict:
+    out = {}
+    for name in nd.NAMES:
+        by_day: dict = {}
+        for row in rows:
+            low, high = row["bands"][name]
+            by_day.setdefault(row["day"], []).append((row["moved"] > high, row["moved"] < low))
+        shares = [[nd.fmean(side) for side in zip(*found)] for found in by_day.values()]
+        out[name] = {side: {"codeDays": sum(found[k] for day in by_day.values() for found in day),
+                            "share": nd.fmean(day[k] for day in shares) if shares else None}
+                     for k, side in enumerate(("above", "below"))}
+    return out
+
+
+def score(sealed: list[dict], codes: dict, problems: list[dict]) -> dict:
     closes = closes_until(codes, date.max)
     days, rows, used, late, gaps = nd.open_days(closes), [], [], [], []
     for doc in first_of_each_day(sealed):
@@ -135,7 +152,7 @@ def score(sealed: list[dict], codes: dict) -> dict:
         target = next((d for d in days if d > basis), None)
         if target is None:
             continue
-        if datetime.fromisoformat(doc["stored"].replace("Z", "+00:00")) >= datetime.combine(target, OPENING, TEHRAN):
+        if stored_at(doc) >= datetime.combine(target, OPENING, TEHRAN):
             late.append(doc["basis"])
             continue
         used.append({"basis": doc["basis"], "target": target.isoformat(), "stored": doc["stored"],
@@ -147,22 +164,62 @@ def score(sealed: list[dict], codes: dict) -> dict:
             if target in prices and abs(moved := math.log(prices[target] / made["basis"])) <= nd.WRONG_UNIT:
                 rows.append({"code": code, "day": target, "moved": moved, "state": made["state"],
                              "still": made["still"], "bands": made["bands"]})
-    return {"files": used, "late": late, "basisGap": nd.fmean(gaps) if gaps else None, "all": nd.measure(rows),
-            "coins": nd.measure([r for r in rows if r["code"] in fc.COINS]),
-            "currencies": nd.measure([r for r in rows if r["code"] not in fc.COINS])}
+    expected = [d.isoformat() for d in days if d > RECORD_START]
+    without = sorted(set(expected) - {u["target"] for u in used})
+    groups = {"all": rows, "coins": [r for r in rows if r["code"] in fc.COINS],
+              "currencies": [r for r in rows if r["code"] not in fc.COINS]}
+    return {"files": used, "late": late, "problems": problems, "basisGap": nd.fmean(gaps) if gaps else None,
+            "openDaysWithoutForecast": without,
+            **{name: {**nd.measure(found), "openDays": len(expected), "openDaysWithoutForecast": len(without),
+                      "misses": misses(found)} for name, found in groups.items()}}
 
 
-def earlier_files(hub: GitHub, key) -> list[dict]:
-    out = []
+def stored_at(doc: dict) -> datetime:
+    return datetime.fromisoformat(doc["stored"].replace("Z", "+00:00"))
+
+
+def packed(made: dict, record: list[dict], problems: list[dict], key) -> bytes:
+    body = {"forecast": made, "earlier": first_of_each_day(record), "problems": problems}
+    return headline_log.seal(key, json.dumps(body).encode("utf-8"))
+
+
+def unpacked(raw: bytes, stored: str, key) -> tuple[list[dict], list[dict]]:
+    body = json.loads(headline_log.unseal(key, raw))
+    own = {**body["forecast"], "stored": stored, "sha256": hashlib.sha256(raw).hexdigest()}
+    if any(not {"basis", "codes", "stored", "sha256"} <= set(doc) for doc in (own, *body["earlier"])):
+        raise ValueError("record shape")
+    return [*body["earlier"], own], body["problems"]
+
+
+def downloaded(hub: GitHub, url: str) -> bytes:
+    for attempt in range(TRIES):
+        try:
+            with zipfile.ZipFile(io.BytesIO(hub.get(url).content)) as archive:
+                return archive.read(archive.namelist()[0])
+        except (requests.RequestException, zipfile.BadZipFile):
+            if attempt == TRIES - 1:
+                raise
+            pause(5)
+    raise RuntimeError("unreachable")
+
+
+def earlier_record(hub: GitHub, key, now: datetime) -> tuple[list[dict], list[dict], bool]:
+    record, problems, new = {}, {}, []
     for item in hub.get("/actions/artifacts", name=ARTIFACT, per_page=100).json()["artifacts"]:
         run = item["workflow_run"]
         if item["expired"] or run["head_repository_id"] != run["repository_id"]:
             continue
-        with zipfile.ZipFile(io.BytesIO(hub.get(item["archive_download_url"]).content)) as packed:
-            raw = packed.read(packed.namelist()[0])
-        out.append({**json.loads(headline_log.unseal(key, raw)), "stored": item["created_at"],
-                    "sha256": hashlib.sha256(raw).hexdigest()})
-    return out
+        try:
+            docs, known = unpacked(downloaded(hub, item["archive_download_url"]), item["created_at"], key)
+        except Exception as e:
+            new.append({"what": "broken", "file": item["id"], "stored": item["created_at"], "why": type(e).__name__})
+            continue
+        record |= {doc["sha256"]: doc for doc in docs}
+        problems |= {(p["what"], p["file"]): p for p in known}
+    if not record and now >= next_opening(RECORD_START):
+        new.append({"what": "missing", "file": None, "stored": now.isoformat(), "why": "no earlier file"})
+    fresh = [p for p in new if (p["what"], p["file"]) not in problems]
+    return list(record.values()), [*problems.values(), *fresh], bool(fresh)
 
 
 def live(env, log, now: datetime, checked: bool) -> int:
@@ -172,20 +229,23 @@ def live(env, log, now: datetime, checked: bool) -> int:
     archived = date.fromisoformat(max(max(series) for series in codes.values() if series))
     evenings = {code: evening_prices(read(f"v1/intraday/{code}"), archived) for code in codes}
     made = forecast(codes, evenings, now, checked)
+    record, problems, broken = earlier_record(hub, key, now)
+    log(f"ranges: earlier record {'has a new problem' if broken else 'has an old problem' if problems else 'ok'}")
     if not checked:
-        score([], codes)
-        log("ranges: rehearsal done" if made and made["codes"] else "ranges: rehearsal empty")
+        docs, _ = unpacked(packed(made, record, problems, key), now.isoformat(), key)
+        score(docs, codes, problems)
+        log("ranges: rehearsal done" if made["codes"] else "ranges: rehearsal empty")
         return 0
     if made is None:
         log("ranges: nothing to seal now")
     else:
-        raw = headline_log.seal(key, json.dumps(made).encode("utf-8"))
+        raw = packed(made, record, problems, key)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "ranges.bin").write_bytes(raw)
         log(f"ranges: sealed sha256 {hashlib.sha256(raw).hexdigest()}")
-    nd.seal(score(earlier_files(hub, key), codes), env, folder / "score")
+    nd.seal(score(record, codes, problems), env, folder / "score")
     log("ranges: score sealed")
-    return 0
+    return 1 if broken else 0
 
 
 def main(argv=None, env=None, log=print) -> int:

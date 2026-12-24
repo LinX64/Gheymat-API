@@ -1,6 +1,5 @@
 import hashlib
 import io
-import json
 import sys
 import zipfile
 from datetime import date, datetime, timedelta
@@ -73,44 +72,116 @@ def sealed_doc(full, stored, basis_shift=1.0):
 
 def test_only_the_first_file_of_a_day_counts_and_late_files_do_not(full):
     first, second = sealed_doc(full, "2026-12-17T20:10:00Z"), sealed_doc(full, "2026-12-17T20:20:00Z", 3.0)
-    out = lr.score([second, first], full)
+    out = lr.score([second, first], full, [])
     assert out["all"]["days"] == 1 and out["all"]["codeDays"] == 4
     assert out["files"][0]["stored"] == first["stored"] and out["files"][0]["target"] == "2026-12-19"
     assert out["basisGap"] == pytest.approx(0)
-    late = lr.score([sealed_doc(full, "2026-12-19T04:30:00Z")], full)
+    late = lr.score([sealed_doc(full, "2026-12-19T04:30:00Z")], full, [])
     assert late["late"] == ["2026-12-17"] and late["all"]["days"] == 0
 
 
 def test_a_day_without_a_close_waits(full):
-    assert lr.score([sealed_doc(full, "2026-12-17T20:10:00Z")], until(full, THURSDAY))["files"] == []
+    assert lr.score([sealed_doc(full, "2026-12-17T20:10:00Z")], until(full, THURSDAY), [])["files"] == []
+
+
+KEY = (b"k" * 32,)
+SOON, LATER = tehran(date(2026, 12, 25), 0, 14), tehran(date(2026, 12, 28), 0, 14)
+
+
+def zipped(raw):
+    found = io.BytesIO()
+    with zipfile.ZipFile(found, "w") as z:
+        z.writestr("ranges.bin", raw)
+    return found.getvalue()
 
 
 class Hub:
-    def __init__(self, raw):
-        self.raw = raw
+    def __init__(self, *files, owner=1):
+        self.files, self.owner = files, owner
 
     def get(self, path, **_):
         class Reply:
-            content = b""
+            content = zipped(self.files[int(path[-1])]) if path.startswith("https://") else b""
+            items = [{"id": i, "expired": raw is None, "created_at": f"2026-12-{17 + i}T20:10:00Z",
+                      "archive_download_url": f"https://x/{i}",
+                      "workflow_run": {"head_repository_id": self.owner, "repository_id": 1}}
+                     for i, raw in enumerate(self.files)]
 
             def json(self):
-                runs = {"head_repository_id": 1, "repository_id": 1}, {"head_repository_id": 2, "repository_id": 1}
-                return {"artifacts": [{"expired": False, "workflow_run": run, "archive_download_url": "https://x",
-                                       "created_at": "2026-12-17T20:10:00Z"} for run in runs]}
+                return {"artifacts": self.items}
 
-        reply = Reply()
-        if path == "https://x":
-            packed = io.BytesIO()
-            with zipfile.ZipFile(packed, "w") as z:
-                z.writestr("ranges.bin", self.raw)
-            reply.content = packed.getvalue()
-        return reply
+        return Reply()
+
+
+def small(basis):
+    return {"basis": basis, "made": "x", "codes": {}}
+
+
+def test_each_file_carries_the_earlier_forecasts_and_their_hashes():
+    first = lr.packed(small("2026-12-17"), [], [], KEY)
+    record, problems, broken = lr.earlier_record(Hub(first), KEY, SOON)
+    second = lr.packed(small("2026-12-19"), record, problems, KEY)
+    record, problems, broken = lr.earlier_record(Hub(None, second), KEY, LATER)
+    assert [d["basis"] for d in lr.first_of_each_day(record)] == ["2026-12-17", "2026-12-19"]
+    assert {d["sha256"] for d in record} == {hashlib.sha256(raw).hexdigest() for raw in (first, second)}
+    assert record[0]["stored"] == "2026-12-17T20:10:00Z" and not problems and not broken
 
 
 def test_files_from_other_repositories_are_ignored():
-    raw = lr.headline_log.seal((b"k" * 32,), json.dumps({"basis": "2026-12-17"}).encode())
-    found, = lr.earlier_files(Hub(raw), (b"k" * 32,))
-    assert found["basis"] == "2026-12-17" and found["sha256"] == hashlib.sha256(raw).hexdigest()
+    raw = lr.packed(small("2026-12-17"), [], [], KEY)
+    assert lr.earlier_record(Hub(raw, owner=2), KEY, SOON) == ([], [], False)
+
+
+def test_a_missing_record_is_a_problem_once_the_first_day_has_opened():
+    assert lr.earlier_record(Hub(), KEY, SOON) == ([], [], False)
+    for hub in (Hub(), Hub(None)):
+        record, problems, broken = lr.earlier_record(hub, KEY, LATER)
+        assert not record and broken and [p["what"] for p in problems] == ["missing"]
+
+
+def test_a_broken_file_is_reported_once_as_new_and_then_kept(monkeypatch):
+    monkeypatch.setattr(lr, "pause", lambda _: None)
+    good = lr.packed(small("2026-12-18"), [], [], KEY)
+    record, problems, broken = lr.earlier_record(Hub(b"damaged", good), KEY, LATER)
+    assert len(record) == 1 and broken and problems[0]["what"] == "broken"
+    after = lr.packed(small("2026-12-19"), record, problems, KEY)
+    record, problems, broken = lr.earlier_record(Hub(b"damaged", good, after), KEY, LATER)
+    assert len(record) == 2 and not broken and len(problems) == 1
+    assert lr.earlier_record(Hub(None, None, after), KEY, LATER)[1] == problems
+
+
+def test_an_open_day_without_a_forecast_is_counted_in_every_score(full, monkeypatch):
+    monkeypatch.setattr(lr, "RECORD_START", WEDNESDAY)
+    out = lr.score([sealed_doc(full, "2026-12-17T20:10:00Z")], full, [{"what": "missing", "file": None}])
+    assert out["openDaysWithoutForecast"] == ["2026-12-17", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23"]
+    for name in ("all", "coins", "currencies"):
+        assert (out[name]["days"], out[name]["openDays"], out[name]["openDaysWithoutForecast"]) == (1, 6, 5)
+    assert out["problems"]
+    empty = lr.score([], full, [])
+    assert empty["all"]["openDaysWithoutForecast"] == 6 and empty["all"]["days"] == 0
+
+
+def test_misses_above_and_below_are_apart():
+    bands = {name: (-0.1, 0.1) for name in nd.NAMES}
+    rows = [{"day": day, "moved": moved, "bands": bands} for day, moved in
+            ((WEDNESDAY, 0.2), (WEDNESDAY, 0.0), (THURSDAY, -0.2), (THURSDAY, -0.3))]
+    assert lr.misses(rows)["follows"] == {"above": {"codeDays": 1, "share": 0.25},
+                                          "below": {"codeDays": 2, "share": 0.5}}
+
+
+@pytest.mark.parametrize("files, now, code, status", [
+    ((), SOON, 0, "ok"), ((), LATER, 1, "has a new problem")])
+def test_a_forecast_is_still_sealed_when_the_record_has_a_problem(tmp_path, monkeypatch, files, now, code, status):
+    monkeypatch.chdir(tmp_path)
+    made, lines = {**small("2026-12-24"), "codes": {}}, []
+    monkeypatch.setattr(lr, "GitHub", lambda env: Hub(*files))
+    monkeypatch.setattr(lr, "published", lambda hub: lambda logical: {"codes": {"usd": {"2026-12-23": [None, 1]}}})
+    monkeypatch.setattr(lr, "evening_prices", lambda doc, after: {})
+    monkeypatch.setattr(lr, "forecast", lambda *_: made)
+    monkeypatch.setattr(lr.headline_log, "state_keys", lambda env, info: KEY)
+    assert lr.live({}, lines.append, now, True) == code
+    assert lines[0] == f"ranges: earlier record {status}" and lines[1].startswith("ranges: sealed sha256 ")
+    assert (tmp_path / ".live-out/ranges.bin").is_file()
 
 
 def test_the_next_opening_skips_friday():
