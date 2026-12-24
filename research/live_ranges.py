@@ -195,12 +195,28 @@ def earlier_record(hub: GitHub, key, now: datetime) -> tuple[list[dict], list[di
     return list(record.values()), [*problems.values(), *fresh], bool(fresh)
 
 
+def report(daily: dict, docs: dict, now: datetime, log) -> None:
+    record, last = next_day.day_record, next_day.finished_day(now)
+    for day in (last - DAY, last):
+        coins = [c for c in docs if c in fc.COINS]
+        others = [c for c in docs if c not in fc.COINS]
+        times = {name: sorted({f"{max((record.local(p['ts']).time() for p in record.day_points(docs[c], day)), default=time.min):%H:%M}"
+                               for c in group}) for name, group in (("coins", coins), ("others", others))}
+        log(f"ranges: day {day} in archive {sum(day.isoformat() in s for s in daily['codes'].values())} of {len(docs)}, "
+            f"closes coins {sum(next_day.has_close(docs[c], c, day) for c in coins)} of {len(coins)}, "
+            f"others {sum(next_day.has_close(docs[c], c, day) for c in others)} of {len(others)}, "
+            f"moved {sum(next_day.coin_moved(daily, docs[c], c, day) for c in coins)}, "
+            f"last times {times['coins'][:4]} {times['others'][:6]}, made {len(next_day.made(daily, docs, day))}")
+
+
 def live(env, log, now: datetime, checked: bool) -> int:
     hub, key, folder = GitHub(env), headline_log.state_keys(env, INFO), Path(".live-out")
     read = published(hub)
     daily = read("v1/daily.json")
     codes = daily["codes"]
     made = forecast(daily, {code: read(f"v1/intraday/{code}") or {} for code in codes}, now, checked)
+    if not checked:
+        report(daily, {code: read(f"v1/intraday/{code}") or {} for code in codes}, now, log)
     record, problems, broken = earlier_record(hub, key, now)
     log(f"ranges: earlier record {'has a new problem' if broken else 'has an old problem' if problems else 'ok'}")
     if not checked:
