@@ -48,7 +48,15 @@ test("shouldBackOff", () => {
   const done = (conclusion, ago) => [{ status: "completed", conclusion, updated_at: iso(now - ago) }];
   assert.equal(shouldBackOff([], now), false);
   assert.equal(shouldBackOff(done("failure", 60), now), true);
-  assert.equal(shouldBackOff(done("failure", 700), now), false);
+  assert.equal(shouldBackOff(done("failure", 119), now), true);
+  assert.equal(shouldBackOff(done("failure", 120), now), false);
+  assert.equal(shouldBackOff([...done("failure", 120), ...done("success", 300)], now), false);
+  assert.equal(shouldBackOff([...done("failure", 120), ...done("cancelled", 300)], now), false);
+  assert.equal(shouldBackOff([...done("failure", 599), ...done("failure", 900)], now), true);
+  assert.equal(shouldBackOff([...done("failure", 599), ...done("timed_out", 900)], now), true);
+  assert.equal(shouldBackOff([...done("failure", 600), ...done("failure", 900)], now), false);
+  assert.equal(shouldBackOff([...done("success", 60), ...done("failure", 300)], now), false);
+  assert.equal(shouldBackOff([{ status: "in_progress" }, ...done("failure", 60)], now), false);
   assert.equal(shouldBackOff(done("success", 60), now), false);
   assert.equal(shouldBackOff(done("cancelled", 60), now), false);
   assert.equal(shouldBackOff(done("timed_out", 60), now), true);
