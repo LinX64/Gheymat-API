@@ -438,7 +438,7 @@ class Loop:
             self.mirror = False
             self.say("::warning::Cloudflare deploy is off: repository secrets are missing")
             return
-        install = ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
+        install = ["npm", "ci", "--prefer-offline", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
         installed = False
         tried = 0
         for attempt in (1, 2, 3):
