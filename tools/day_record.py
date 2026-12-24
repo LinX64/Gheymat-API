@@ -33,7 +33,7 @@ TETHER = "usdt"
 CURRENCIES = ("usd", TETHER)
 METALS = (*fc.COINS, "gram")
 CODES = (*CURRENCIES, *METALS)
-METAL_CLOSE, OPENING = time(20, 30), time(8, 0)
+METAL_CLOSE, OPENING = time(20, 45), time(8, 0)
 COMPLETE, METAL_COMPLETE = time(23, 0), time(20, 0)
 WRONG_UNIT = math.log(2)
 MAX_REPEATS = 1 - fc.BAND
@@ -193,7 +193,7 @@ def saved_inputs(day: date, problems: list[str]) -> tuple[dict, dict]:
     last = {code: max((local(p["ts"]).time() for p in day_points(doc, day)), default=time.min)
             for code, doc in docs.items()}
     if max(last.values()) < COMPLETE:
-        raise NotReady("saved points stop before the end of the day")
+        problems.append(f"saved points stop at {max(last.values()):%H:%M}")
     early = [code for code in CODES if last[code] < (METAL_COMPLETE if code in METALS else COMPLETE)]
     problems += [f"intraday missing {code}" if found[code] is None else f"points stop early {code}" for code in early]
     return daily, docs
@@ -205,7 +205,7 @@ def published_forecasts(day: date, records: list[dict], problems: list[str], not
     for code in CODES:
         doc = saved(f"v1/ai/forecast/{code}")
         if not doc:
-            (problems if code in seen else notes).append(f"forecast missing {code}")
+            (problems if code in seen or code == "usd" else notes).append(f"forecast missing {code}")
             continue
         if local(doc["generatedAt"]).date() > day:
             problems.append(f"forecast after day {code}")
@@ -231,7 +231,7 @@ def hourly_points(fetch, day: date, problems: list[str]) -> list[list]:
                         for row in rows if isinstance(row, dict) and row.get("ab") == TETHER
                         for p in row.get("ps") or []
                         if (stamp := gheymat_snapshot.normalize_ts(p.get("ts"))))
-        if not any(local(point[0]).date() <= day for point in points):
+        if not any(local(point[0]).date() == day for point in points):
             problems.append("hourly missing")
         return points
     except Exception as e:
@@ -246,6 +246,8 @@ def build(env, day: date, now: datetime, fetch, records: list[dict], problems: l
     history = {code: used_history(code, daily, docs[code], day) for code in CODES}
     history |= {code: {**known.get(code, {}), **history[code]} for code in no_history}
     closes = {code: own_closes(docs[code], code, day).get(day) for code in CODES}
+    problems += [f"close before the evening {code}" for code in METALS
+                 if not closes.get(code) or local(closes[code][1]).time() < METAL_COMPLETE]
     target = next_opening(day)
     hourly = hourly_points(fetch, day, problems)
     notes: list[str] = []
