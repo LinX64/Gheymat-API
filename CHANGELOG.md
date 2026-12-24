@@ -6,11 +6,11 @@
 
 Accuracy release. No client changes needed.
 
-- A forecast's middle price is used only when it beat "no change" over the whole test and over the last year.
-- Added a private learner that scores the forecast methods each week. It does not change published forecasts.
-- Added private price checks for the dollar and gold, and a private weekly range test. All are switched off by default.
-- First car and metal values must be plausible, and large metal moves are confirmed over later days.
-- Shorter gaps between publish runs, and a command that publishes once from another machine.
+- Weekly forecasts are stricter: some codes now show today's price as the middle.
+- Added private accuracy checks. They change no published price or forecast.
+- First car and metal values must be plausible, and large metal moves are confirmed first.
+- Publish runs serve for longer, and the feed can be published once from another machine.
+- Winter icon for the channel and stories.
 - Added a linter and split the longest functions.
 
 ## 1.16.0 (2026-12-24)
