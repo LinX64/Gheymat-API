@@ -31,6 +31,8 @@ API = "https://api.github.com/repos/"
 INFO = b"next-day-ranges"
 ARTIFACT = "next-day-ranges"
 RECORD_START = date(2026, 12, 24)
+LOOKS = (24, 100)
+INSIDE = (0.75, 0.85)
 TRIES = 3
 SETTLED = time(23, 25)
 OPENING = time(8, 0)
@@ -144,6 +146,16 @@ def misses(rows: list[dict]) -> dict:
     return out
 
 
+def looks(rows: list[dict]) -> dict:
+    counted = [r for r in rows if r["straight"]]
+    days, out = sorted({r["day"] for r in counted}), {"countedDays": len({r["day"] for r in counted})}
+    for size in LOOKS:
+        if len(days) >= size:
+            found = nd.measure([r for r in counted if r["day"] <= days[size - 1]])["follows"]
+            out[f"look{size}"] = {**found, "passes": INSIDE[0] <= found["coverage"] <= INSIDE[1] and found["gain"] > 0}
+    return out
+
+
 def score(sealed: list[dict], codes: dict, problems: list[dict]) -> dict:
     closes = closes_until(codes, date.max)
     days, rows, used, late, gaps = nd.open_days(closes), [], [], [], []
@@ -163,13 +175,14 @@ def score(sealed: list[dict], codes: dict, problems: list[dict]) -> dict:
                 gaps.append(abs(prices[basis] / made["basis"] - 1))
             if target in prices and abs(moved := math.log(prices[target] / made["basis"])) <= nd.WRONG_UNIT:
                 rows.append({"code": code, "day": target, "moved": moved, "state": made["state"],
+                             "straight": target - basis == DAY and target > RECORD_START,
                              "still": made["still"], "bands": made["bands"]})
     expected = [d.isoformat() for d in days if d > RECORD_START]
     without = sorted(set(expected) - {u["target"] for u in used})
     groups = {"all": rows, "coins": [r for r in rows if r["code"] in fc.COINS],
               "currencies": [r for r in rows if r["code"] not in fc.COINS]}
     return {"files": used, "late": late, "problems": problems, "basisGap": nd.fmean(gaps) if gaps else None,
-            "openDaysWithoutForecast": without,
+            "openDaysWithoutForecast": without, "looks": looks(rows),
             **{name: {**nd.measure(found), "openDays": len(expected), "openDaysWithoutForecast": len(without),
                       "misses": misses(found)} for name, found in groups.items()}}
 

@@ -194,3 +194,28 @@ def test_the_live_job_is_started_by_hand_and_shares_nothing_with_publishing():
     assert "schedule" not in text and "actions/cache" not in text and "push:" not in text and "write" not in text
     assert "group: range-live\n" in text and "timeout-minutes: 5\n" in text
     assert "STATE_KEY" not in text and "SIGNING_KEY" not in text
+
+
+def look_rows(count, inside, wide=0.03):
+    return [{"code": "usd", "day": date(2026, 12, 27) + timedelta(days=i), "moved": 0.001 if i < inside else 0.02,
+             "state": "mid", "still": False, "straight": True,
+             "bands": {"follows": [-0.01, 0.01], "fixed": [-wide, wide], "even": [-wide, wide]}} for i in range(count)]
+
+
+def test_a_look_waits_for_its_days_and_then_never_changes():
+    assert lr.looks(look_rows(23, 19)) == {"countedDays": 23}
+    first = lr.looks(look_rows(24, 19))
+    later = lr.looks(look_rows(24, 19) + [{**r, "day": r["day"] + timedelta(days=24)} for r in look_rows(30, 0)])
+    assert first["look24"] == later["look24"] and first["look24"]["passes"]
+    assert later["countedDays"] == 54 and "look100" not in later
+
+
+def test_a_look_fails_outside_the_limits_or_without_a_gain():
+    assert not lr.looks(look_rows(24, 24))["look24"]["passes"]
+    assert not lr.looks(look_rows(24, 17))["look24"]["passes"]
+    assert not lr.looks(look_rows(24, 19, wide=0.0101))["look24"]["passes"]
+
+
+def test_days_after_a_closed_day_do_not_count():
+    rows = look_rows(24, 19)
+    assert lr.looks([*rows, {**rows[0], "day": date(2026, 12, 26), "straight": False}]) == lr.looks(rows)
