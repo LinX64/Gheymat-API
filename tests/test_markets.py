@@ -107,6 +107,14 @@ def test_energy_is_absent_without_a_key(tmp_path):
     assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["metals"]
 
 
+def test_the_log_counts_the_rows_of_each_group(tmp_path):
+    lines = []
+    mk.publish({}.get, {}.__setitem__, tmp_path, {"ENERGY_DATA_KEY": "e"}, Session(), NOW, lines.append)
+    assert "markets: 3 energy, 4 metals" in lines
+    mk.publish({}.get, {}.__setitem__, tmp_path, {"ENERGY_DATA_KEY": "e"}, Session(), NOW + 600, lines.append)
+    assert lines.count("markets: 3 energy, 4 metals") == 1
+
+
 def test_unchanged_sources_write_nothing_again(tmp_path):
     docs = {}
     run(tmp_path, docs, Session())

@@ -42,7 +42,8 @@ PAIRS = {"btc": "XBTUSD", "eth": "ETHUSD", "xrp": "XRPUSD", "bch": "BCHUSD", "lt
          "mnt": "MNTUSD",
          "aster": "ASTERUSD",
          "pol": "POLUSD",
-         "jup": "JUPUSD"}
+         "jup": "JUPUSD",
+         "usdc": "USDCUSD"}
 OKX_IDS = {"bnb": "BNB-USDT"}
 DAY, WEEK = 1440, 10080
 OKX_PAGES = 10

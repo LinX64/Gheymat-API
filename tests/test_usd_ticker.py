@@ -12,7 +12,7 @@ import feed_sources
 import usd_ticker as ut
 
 INSTRUMENTS = json.loads((pathlib.Path(__file__).resolve().parents[1] / "tools" / "instruments.json").read_text(encoding="utf-8"))
-NEW_CRYPTO = ["sol", "doge", "ton", "trx", "ada", "link", "dot", "avax", "atom", "xlm", "sui"]
+NEW_CRYPTO = ["sol", "doge", "ton", "trx", "ada", "link", "dot", "avax", "atom", "xlm", "sui", "usdc"]
 NEW_FIAT = ["gel", "uzs", "tjs", "kzt", "php", "vnd", "pkr", "bdt", "ron", "bgn", "isk", "brl", "ars"]
 
 

@@ -6,7 +6,7 @@ The workflow's own window step stays authoritative. It still decides whether to 
 
 ## Why
 
-GitHub's scheduler fires rarely, so a self-starting chain could go quiet for long stretches. The Worker's cron runs every minute and starts a run whenever the window is open and none is active. Runs never start each other, and a run outside the window just ends. After a failed run the Worker's backoff means recovery takes about 10 minutes. Only a run that published nothing ends red and makes the Worker wait about 10 minutes. A channel alarm alone (one channel failed 5 times in a row) keeps the run green, so publishing continues.
+GitHub's scheduler fires rarely, so a self-starting chain could go quiet for long stretches. The Worker's cron runs every minute and starts a run whenever the window is open and none is active. Runs never start each other, and a run outside the window just ends. Only a run that published nothing ends red. After one red run the Worker waits 2 minutes, so a single hiccup leaves no long gap. After two in a row it waits 10 minutes. A channel alarm alone (one channel failed 5 times in a row) keeps the run green, so publishing continues.
 
 ## Shape
 
@@ -41,9 +41,10 @@ All times are Tehran time.
 
 - Inside the window (day window or a night slot), each minute: if any run of the publish workflow is active (created in the last 10 minutes and not completed), do nothing (`active`).
 - In the day window, if the only open run has started and the last finished run did not fail, dispatch one more (`queued`). The workflow runs one at a time, so it waits for the current run. Nothing is queued behind a red run, but a run that was already waiting still starts. The backoff below applies once that one has ended red too.
-- If the newest run ended red or timed out in the last 10 minutes, wait (`backoff`), so a persistent failure does not become one red run a minute.
+- If the newest run ended red or timed out, wait (`backoff`): 2 minutes after a single failure, 10 minutes when the run before it failed too. That way a persistent failure does not become one red run a minute.
 - Otherwise dispatch the workflow on `master` (`dispatched`). Outside the window it makes no calls (`closed`).
 - Any `error:*` result makes the cron invocation fail, so it shows as a failure in the Worker's Cron Events. `error:401` or `error:403` usually means the token expired.
+- In the day window, from 10 minutes after opening, the Worker also reads the public file at `FEED_STATUS_URL`. When its `generatedAt` is more than 10 minutes old the minute fails with `error:feed-stale`, and with `error:feed-unreachable` when the file cannot be read. This is the only check from outside the publish runs. It never starts or stops a run.
 - `HOURS` in `wrangler.toml` mirrors the repository variable `GHEYMAT_HOURS`. Change both together.
 
 ## Owner steps
@@ -52,8 +53,8 @@ The agent cannot do these steps. Run them yourself.
 
 1. Confirm the Cloudflare account has a free cron trigger slot. The free plan allows 5 cron triggers per account.
 2. Create a fine-grained GitHub token: resource owner `LinX64`, only the repository `Gheymat-API`, repository permission Actions read and write (Metadata read is added automatically), and an expiry date. Put the expiry in your calendar.
-3. From `scheduler/`, run `npx wrangler login`, then `npx wrangler deploy`.
-4. Copy the token, then run `pbpaste | npx wrangler secret put GH_DISPATCH_TOKEN`, then clear the clipboard. Never type the token on a command line and never commit it.
+3. From `scheduler/`, run `npx wrangler@4.176.0 login`, then `npx wrangler@4.176.0 deploy`.
+4. Copy the token, then run `pbpaste | npx wrangler@4.176.0 secret put GH_DISPATCH_TOKEN`, then clear the clipboard. Never type the token on a command line and never commit it.
 5. In the GitHub Actions tab, check that runs with the event `workflow_dispatch` appear when no run is active. In the Cloudflare dashboard, open the Worker's logs or Cron Events and check for `active`, `queued`, `dispatched` or `backoff` each minute inside the window.
 6. Renewal: when the token expires the Worker reports `error:401`. Create a new token and repeat step 4.
-7. Rollback: run `npx wrangler delete`. Nothing else starts the publish workflow, so start it by hand (`workflow_dispatch`) until the Worker is back.
+7. Rollback: run `npx wrangler@4.176.0 delete`. Nothing else starts the publish workflow, so start it by hand (`workflow_dispatch`) until the Worker is back.

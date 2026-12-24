@@ -438,7 +438,7 @@ class Loop:
             self.mirror = False
             self.say("::warning::Cloudflare deploy is off: repository secrets are missing")
             return
-        install = ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
+        install = ["npm", "ci", "--prefer-offline", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
         installed = False
         tried = 0
         for attempt in (1, 2, 3):
@@ -779,7 +779,7 @@ class Loop:
             return
         code, output = self.env.run(
             self.snapshot_argv("--notify"),
-            env=self.child_env(*SEAL_SECRETS, *MESSAGE_SECRETS),
+            env=self.child_env("GHEYMAT_PAYLOAD_KEY", *MESSAGE_SECRETS),
             timeout=self.bounded(NOTIFY_CAP),
         )
         if code != 0:
