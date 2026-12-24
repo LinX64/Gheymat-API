@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.16.0 (2026-12-24)
+
+Coverage and reliability release. No client changes needed.
+
+- Added three currencies: Kyrgyz som, Turkmen manat and Syrian pound.
+- Added optional car, car history, energy and metal documents. Apps show them after an update.
+- Prices are held for a short time when inputs disagree, and slow inputs now have time limits.
+- Publish runs start faster and failures are reported.
+- Added a mutation check and stronger tests.
+
 ## 1.15.0 (2026-12-23)
 
 Groundwork release. No client changes needed.
