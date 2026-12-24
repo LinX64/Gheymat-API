@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import cadence
+import deploy_times
 import fcm_hint
 import live_notify
 
@@ -678,6 +679,21 @@ class Loop:
         self.site_seconds = self.env.now() - began
         return True, log
 
+    def record_deploy(self):
+        directory = self.environ.get("GHEYMAT_STATE_DIR", "")
+        if not directory:
+            return
+        path = f"{directory}/{deploy_times.FILE_NAME}"
+        try:
+            try:
+                text = self.env.read_text(path)
+            except (OSError, ValueError):
+                text = ""
+            self.env.mkdir(directory)
+            self.env.write_text(path, deploy_times.added(text, self.env.now()))
+        except Exception:
+            self.say("::warning::Deploy time could not be saved")
+
     def deploy_cloudflare(self, now, build_seconds, ready, log):
         deployed = ready
         if ready:
@@ -704,6 +720,7 @@ class Loop:
             log.extend(output.splitlines())
             deployed = code == 0
         if deployed:
+            self.record_deploy()
             self.cf_failures = 0
             self.say(
                 f"#{self.iteration} cloudflare {self.clock(self.env.now())} "

@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
+import deploy_times
 from archive_store import write_atomic
 from live_close import _price
 
@@ -589,6 +590,7 @@ def run(env, now: float, log, clock) -> int:
         return 0
     feed_dir = env.get("REPORT_FEED_DIR", FEED_DIR)
     copy_log(feed_dir, env, log)
+    deploys = deploy_times.report(feed_dir, now, log)
     pub = (env.get("GHEYMAT_OWNER_PUBKEY") or "").strip()
     if pub and not valid_public_key(pub):
         log("report: skipped (invalid key)")
@@ -612,6 +614,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     body, summary = build(env, daily, now, log, clock, started, feed_dir, crypto)
+    body["deploys"] = deploys
     exported = False
     if pub:
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")

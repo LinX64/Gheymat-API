@@ -371,6 +371,7 @@ ALLOWED = re.compile(
     + r"|report: range after-flat n=\d+ inside=\d+|report: range skipped=\d+|report: range partial"
     r"|report: checks quality_recent=\d+ archive_compared=\d+ archive_over1=\d+ archive_over3=\d+ "
     r"live_days=\d+ live_low_days=\d+|report: withheld( [a-z-]+=\d+)+"
+    r"|report: deploys open_days=\d+ worst_gap_minutes=(none|\d+)"
     r"|report: crypto codes=\d+ missing=\d+ unreadable=\d+ quality_issues=\d+ quality_recent=\d+ stale=\d+ short=\d+")
 
 
