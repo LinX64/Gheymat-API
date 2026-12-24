@@ -19,7 +19,7 @@ import headline_log
 FLAG = "GHEYMAT_PRICE_CHECK"
 FILE_NAME = "price-check.bin"
 INFO = b"price-check"
-MAX_ROWS = 1000
+MAX_ROWS = 5000
 MAX_AGE = 900
 MAX_FACTOR = 2
 TIMEOUT = (3, 4)
@@ -110,7 +110,7 @@ def sample(at: float, ours: float | None, status: str, price: float | None) -> l
         status = "ours"
     elif status == "ok" and not 1 / MAX_FACTOR < ratio < MAX_FACTOR:
         status = "scale"
-    return [int(at), status, ratio, price, ours]
+    return [int(at), status, ratio and round(ratio, 6), price and round(price, 2), ours]
 
 
 def load(path: Path, keys) -> dict:
@@ -149,6 +149,8 @@ def summary(rows: list) -> dict:
     good = [r for r in day if r[1] == "ok"]
     ratios = [r[2] for r in good]
     usual = median(ratios) if ratios else None
+    close = sum(abs(ratio / usual - 1) <= CLOSE for ratio in ratios)
+    measured = len(ratios) + sum(r[1] == "scale" for r in day)
     quarters = quantiles(ratios, n=4) if len(ratios) > 1 else None
     moves = [{"at": good[i][0], "deviation": ratios[i] / median(ratios[max(0, i - ROLLING):i]) - 1}
              for i in range(MIN_BEFORE, len(good))]
@@ -159,7 +161,7 @@ def summary(rows: list) -> dict:
         "first": good[0][0] if good else None,
         "last": good[-1][0] if good else None,
         "median": usual,
-        "closeShare": sum(abs(ratio / usual - 1) <= CLOSE for ratio in ratios) / len(ratios) if ratios else None,
+        "closeShare": close / measured if measured else None,
         "spread": quarters[2] - quarters[0] if quarters else None,
         "largest": max(moves, key=lambda m: abs(m["deviation"]), default=None),
         "longestUnchanged": longest_run(r[3] for r in good),

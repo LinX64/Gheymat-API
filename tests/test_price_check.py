@@ -180,6 +180,12 @@ def test_the_summary_counts_the_share_close_to_the_usual_ratio():
     assert pc.summary([])["closeShare"] is None
 
 
+def test_a_price_far_off_counts_as_a_miss_and_a_failed_answer_does_not():
+    data = rows([1.0] * 3) + rows([3.0], NOON + 600, "scale") + rows([1.0], NOON + 660, "failed")
+    assert pc.summary(data)["closeShare"] == pytest.approx(0.75)
+    assert pc.summary(rows([3.0], NOON, "scale"))["closeShare"] == 0
+
+
 @pytest.mark.parametrize("ours", [[], rates(usd=0), rates(usd=None), rates(usd=float("inf"))])
 def test_no_usable_price_of_ours_gives_no_ratio(env, ours):
     assert run(env, Http(), ours)["usd"][0][1:3] == ["ours", None]
