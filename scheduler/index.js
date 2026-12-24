@@ -9,6 +9,7 @@ const NIGHT_SLOTS = [[20, 30], [23, 30]];
 const FRIDAY_SLOTS = [[12, 0]];
 const NIGHT_SLOT_MINUTES = 5;
 const REPORT_HOURS = [1, 2];
+const RECORD_SLOTS = [[1, 30], [3, 30], [5, 30]];
 const ACTIVE_WITHIN = 600;
 const BACKOFF_SECONDS = 600;
 const QUIET_CONCLUSIONS = new Set(["success", "cancelled", "skipped"]);
@@ -47,6 +48,11 @@ export function isReportMinute(epochSeconds) {
   return local.getUTCMinutes() === 0 && REPORT_HOURS.includes(local.getUTCHours());
 }
 
+function isRecordMinute(epochSeconds) {
+  const local = localOf(epochSeconds);
+  return RECORD_SLOTS.some(([h, m]) => local.getUTCHours() === h && local.getUTCMinutes() === m);
+}
+
 export function hasActiveRun(runs, nowSeconds) {
   return (runs || []).some(
     (run) => run.status !== "completed" && !(nowSeconds - seconds(run.created_at) >= ACTIVE_WITHIN),
@@ -74,26 +80,33 @@ const authHeaders = (env) => ({
   "User-Agent": "gheymat-scheduler",
 });
 
-async function dispatchReport(env, fetchFn) {
+function nightJob(env, nowSeconds) {
+  if (isReportMinute(nowSeconds)) return { name: "report", body: { ref: env.REF } };
+  if (isRecordMinute(nowSeconds)) return { name: "record", body: { ref: env.RECORD_REF, inputs: { job: "day-record" } } };
+  return null;
+}
+
+async function dispatchNightJob(env, { name, body }, fetchFn) {
   const workflow = env.REPORT_WORKFLOW || "report.yml";
   const url = `${API}/repos/${env.REPO}/actions/workflows/${workflow}/dispatches`;
   try {
     const res = await fetchFn(url, {
       method: "POST",
       headers: { ...authHeaders(env), "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: env.REF }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    return res.ok ? "report-dispatched" : `error:${res.status}`;
+    return res.ok ? `${name}-dispatched` : `error:${res.status}`;
   } catch {
     return "error:network";
   }
 }
 
 export async function tick(env, nowSeconds, fetchFn) {
-  if (isReportMinute(nowSeconds)) {
+  const job = nightJob(env, nowSeconds);
+  if (job) {
     if (!env.GH_DISPATCH_TOKEN) return "error:config";
-    return dispatchReport(env, fetchFn);
+    return dispatchNightJob(env, job, fetchFn);
   }
   if (env.HOURS !== "off" && !inWindow(nowSeconds)) return "closed";
   if (!env.GH_DISPATCH_TOKEN) return "error:config";
