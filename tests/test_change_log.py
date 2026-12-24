@@ -1,10 +1,4 @@
-import importlib.util
-import pathlib
-
-SPEC = importlib.util.spec_from_file_location(
-    "gheymat_snapshot", pathlib.Path(__file__).resolve().parents[1] / "tools" / "gheymat_snapshot.py")
-mod = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(mod)
+import feed_guard
 
 INS = [{"code": "usd", "kind": "currency"}, {"code": "gram", "kind": "gold"},
        {"code": "emami", "kind": "coin"}, {"code": "btc", "kind": "crypto"}]
@@ -17,7 +11,7 @@ def rows(**over):
 
 
 def line(prev, cur):
-    return mod.changed_rows_line(prev, cur, INS)
+    return feed_guard.changed_rows_line(prev, cur, INS)
 
 
 def test_unchanged_is_zeros():

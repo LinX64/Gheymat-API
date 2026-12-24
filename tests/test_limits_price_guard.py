@@ -3,6 +3,8 @@ import math
 
 import pytest
 
+import feed_guard
+import feed_sources
 from test_live_first import clean_env, mod
 
 NOW = 1_000_000.0
@@ -17,27 +19,27 @@ def results(live=None, primary=None, code="usd"):
 
 
 def conflicts(state, live=None, primary=None, previous=None, now=NOW, instrument=TOMAN, accepted=None):
-    return mod.price_conflicts(results(live, primary), previous or {}, [instrument], state, now, accepted)
+    return feed_guard.price_conflicts(results(live, primary), previous or {}, [instrument], state, now, accepted)
 
 
 @pytest.mark.parametrize("value,expected", [(0, None), (0.5, 0.5), (True, None), ("5", None), (None, None)])
 def test_only_positive_numbers_are_sell_prices(value, expected):
-    assert mod._sell_of({"sell": value}) == expected
+    assert feed_sources._sell_of({"sell": value}) == expected
 
 
 @pytest.mark.parametrize("value,expected", [(0.5, 0.5), (-1, None), (math.inf, None), ("5", None)])
 def test_level_accepts_only_positive_finite_numbers(value, expected):
-    assert mod._level({"sell": value}) == expected
+    assert feed_sources._level({"sell": value}) == expected
 
 
 def test_three_times_apart_is_still_not_wild():
-    assert not mod._wild(100, 300)
-    assert mod._wild(100, 301)
+    assert not feed_guard._wild(100, 300)
+    assert feed_guard._wild(100, 301)
 
 
 def test_carried_codes_cross_the_limit_after_exactly_half_an_hour():
-    assert mod.note_carried({"a": {"carried": [1799, NOW - 1]}}, ["a"], NOW) == 0
-    assert mod.note_carried({"a": {"carried": [1800, NOW - 1]}}, ["a"], NOW) == 1
+    assert feed_guard.note_carried({"a": {"carried": [1799, NOW - 1]}}, ["a"], NOW) == 0
+    assert feed_guard.note_carried({"a": {"carried": [1800, NOW - 1]}}, ["a"], NOW) == 1
 
 
 @pytest.mark.parametrize("change", [{"bonbast_key": None}, {"quote": "usd"}, {"computed": True}])
@@ -72,16 +74,16 @@ def test_the_source_nearer_the_reference_by_ratio_is_kept():
 def test_guard_state_is_saved_in_a_new_folder_and_again_in_an_existing_one(tmp_path, monkeypatch):
     monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "a" / "b"))
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
-    store, state = mod.load_guard_state()
+    store, state = feed_guard.load_guard_state()
     assert state == {}
-    mod.save_guard_state(store, {"usd": {"last": 1.0}})
-    assert mod.load_guard_state()[1] == {"usd": {"last": 1.0}}
-    mod.save_guard_state(store, {"usd": {"last": 2.0}})
-    assert mod.load_guard_state()[1] == {"usd": {"last": 2.0}}
+    feed_guard.save_guard_state(store, {"usd": {"last": 1.0}})
+    assert feed_guard.load_guard_state()[1] == {"usd": {"last": 1.0}}
+    feed_guard.save_guard_state(store, {"usd": {"last": 2.0}})
+    assert feed_guard.load_guard_state()[1] == {"usd": {"last": 2.0}}
 
 
 def test_a_zero_price_has_no_level():
-    assert mod._level({"buy": 0}) is None
+    assert feed_sources._level({"buy": 0}) is None
 
 
 def snap(name, values, **extra):
@@ -91,16 +93,16 @@ def snap(name, values, **extra):
 def test_four_codes_apart_keep_the_live_rows_and_five_reject_them():
     base = {f"c{i}": 100 for i in range(8)}
     far = {f"c{i}": 103 if i < 4 else 100 for i in range(8)}
-    kept, replaced = mod.check_divergence(snap(LIVE, far), snap(PRIMARY, base))
+    kept, replaced = feed_guard.check_divergence(snap(LIVE, far), snap(PRIMARY, base))
     assert kept is not None and replaced == 0
     five = dict(far, c4=103)
-    assert mod.check_divergence(snap(LIVE, five), snap(PRIMARY, base)) == (None, 0)
+    assert feed_guard.check_divergence(snap(LIVE, five), snap(PRIMARY, base)) == (None, 0)
 
 
 def test_a_row_is_replaced_only_above_five_percent():
     base = {"a": 100, "b": 100}
     live = snap(LIVE, {"a": 105, "b": 106}, observed={"a": "x", "b": "y"})
-    kept, replaced = mod.check_divergence(live, snap(PRIMARY, base))
+    kept, replaced = feed_guard.check_divergence(live, snap(PRIMARY, base))
     assert replaced == 1
     assert [r["code"] for r in kept["rates"]] == ["a"]
     assert kept["observed"] == {"a": "x"}
@@ -108,28 +110,28 @@ def test_a_row_is_replaced_only_above_five_percent():
 
 def test_rows_the_primary_cannot_compare_are_ignored():
     live = snap(LIVE, {"a": 100, "only": 9})
-    assert mod.check_divergence(live, snap(PRIMARY, {"a": 100})) == (live, 0)
+    assert feed_guard.check_divergence(live, snap(PRIMARY, {"a": 100})) == (live, 0)
 
 
 def test_codes_exactly_three_percent_apart_are_counted():
     live = snap(LIVE, {"a": 103, "b": 103, "c": 102})
-    assert mod.count_apart(live, snap(PRIMARY, {"a": 100, "b": 100, "c": 100})) == 2
+    assert feed_guard.count_apart(live, snap(PRIMARY, {"a": 100, "b": 100, "c": 100})) == 2
 
 
 @pytest.fixture
 def quiet_guard(monkeypatch):
-    monkeypatch.setattr(mod, "_note_block", lambda *a: None)
-    monkeypatch.setattr(mod, "_LIVE_RUN", {"outcome": None, "kind": None})
-    monkeypatch.setattr(mod, "_LIVE_STATE", mod.live_guard.new_state())
+    monkeypatch.setattr(feed_guard, "_note_block", lambda *a: None)
+    monkeypatch.setattr(feed_sources, "_LIVE_RUN", {"outcome": None, "kind": None})
+    monkeypatch.setattr(feed_sources, "_LIVE_STATE", mod.live_guard.new_state())
 
 
 def guarded(live_values, primary_values):
     both = [snap(LIVE, live_values), snap(PRIMARY, primary_values)]
-    return mod.apply_live_first_guards(both, NOW, [])
+    return feed_guard.apply_live_first_guards(both, NOW, [])
 
 
 def test_nothing_is_reported_replaced_without_both_sources(quiet_guard):
-    assert mod.apply_live_first_guards([snap(LIVE, {"a": 1})], NOW, [])[1] == 0
+    assert feed_guard.apply_live_first_guards([snap(LIVE, {"a": 1})], NOW, [])[1] == 0
 
 
 def test_a_rejected_live_source_reports_no_replacements(quiet_guard):
@@ -159,7 +161,7 @@ def test_fingerprint_is_twelve_characters_and_ignores_row_order():
 
 def held(state, live, primary):
     both = [snap(name, {"usd": value}) for name, value in ((LIVE, live), (PRIMARY, primary)) if value is not None]
-    return mod.price_holds(both, state, NOW)
+    return feed_guard.price_holds(both, state, NOW)
 
 
 def test_no_hold_without_both_sources():
@@ -181,13 +183,13 @@ def test_sources_equally_far_from_the_reference_start_no_split():
 def test_only_codes_usable_on_both_sides_are_shared():
     live = snap(LIVE, {"a": 1, "b": None, "c": 1})
     primary = snap(PRIMARY, {"a": 1, "b": 1})
-    assert list(mod.shared_sells(live, primary)) == ["a"]
+    assert list(feed_guard.shared_sells(live, primary)) == ["a"]
 
 
 def test_an_unsaved_guard_state_says_so(tmp_path):
-    assert mod.save_guard_state(None, {}) is False
+    assert feed_guard.save_guard_state(None, {}) is False
     (tmp_path / "file").write_text("", encoding="utf-8")
-    assert mod.save_guard_state((tmp_path / "file" / "state", (bytes(32),)), {}) is False
+    assert feed_guard.save_guard_state((tmp_path / "file" / "state", (bytes(32),)), {}) is False
 
 
 def coin(code, computed=False):
@@ -202,11 +204,11 @@ def priced(code, sell=100):
 @pytest.mark.parametrize("can_end,saved,skipped", [(True, True, {"a", "h"}), (False, True, {"a"}), (True, False, {"a"})])
 def test_a_held_live_row_is_excused_only_when_the_hold_can_end_and_is_saved(monkeypatch, can_end, saved, skipped):
     seen = []
-    monkeypatch.setattr(mod, "price_conflicts", lambda *args: {"a": {PRIMARY}, "b": {LIVE}})
-    monkeypatch.setattr(mod, "price_holds", lambda *args: {"h"})
-    monkeypatch.setattr(mod, "hold_can_end", lambda now: can_end)
-    monkeypatch.setattr(mod, "save_guard_state", lambda *args: saved)
-    monkeypatch.setattr(mod, "apply_live_first_guards", lambda rows, now, instruments, skip: (seen.append(skip) or rows, 0))
+    monkeypatch.setattr(feed_guard, "price_conflicts", lambda *args: {"a": {PRIMARY}, "b": {LIVE}})
+    monkeypatch.setattr(feed_guard, "price_holds", lambda *args: {"h"})
+    monkeypatch.setattr(feed_guard, "hold_can_end", lambda now: can_end)
+    monkeypatch.setattr(feed_guard, "save_guard_state", lambda *args: saved)
+    monkeypatch.setattr(feed_guard, "apply_live_first_guards", lambda rows, now, instruments, skip: (seen.append(skip) or rows, 0))
     rows = results(live=100)
     assert mod.guard_results(rows, {}, [TOMAN], (None, {}), NOW, True, set()) == (
         rows, {"a": {PRIMARY}, "b": {LIVE}}, skipped - {"a"})
@@ -243,8 +245,8 @@ def test_a_dropped_code_keeps_its_last_row_when_nothing_else_has_it():
 ])
 def test_cross_rates_use_the_live_euro_then_the_published_one(monkeypatch, live_row, conflicted, quiet, asked, used):
     calls, pivots = [], []
-    monkeypatch.setattr(mod, "cross_rate_pivot", lambda *args: calls.append(1) or (live_row and {"code": live_row}))
-    monkeypatch.setattr(mod, "fetch_computed_rates", lambda session, rows, instruments: pivots.extend(rows) or ["row"])
+    monkeypatch.setattr(feed_sources, "cross_rate_pivot", lambda *args: calls.append(1) or (live_row and {"code": live_row}))
+    monkeypatch.setattr(feed_sources, "fetch_computed_rates", lambda session, rows, instruments: pivots.extend(rows) or ["row"])
     snapshot = {"rates": [{"code": "usd"}, {"code": "eur"}]}
     got = mod.compute_rates(None, [], snapshot, conflicted, [], quiet)
     assert (len(calls), [p["code"] for p in pivots]) == (asked, [used] if used else [])
@@ -252,14 +254,14 @@ def test_cross_rates_use_the_live_euro_then_the_published_one(monkeypatch, live_
 
 
 def test_a_cross_rate_error_leaves_no_computed_rows(monkeypatch):
-    monkeypatch.setattr(mod, "cross_rate_pivot", lambda *args: 1 / 0)
+    monkeypatch.setattr(feed_sources, "cross_rate_pivot", lambda *args: 1 / 0)
     assert mod.compute_rates(None, [], {"rates": []}, {}, [], False) == []
 
 
 def test_a_wild_computed_row_is_swapped_for_its_last_value(capsys):
     codes = [coin(c, computed=True) for c in ("fine", "wild", "fresh")]
     last = {"wild": priced("wild", 100), "fine": priced("fine", 100)}
-    state = {"kept": {"carried": [mod.STALE_CARRY_SECONDS, NOW - 1]}, "fresh": {"last": 100}}
+    state = {"kept": {"carried": [feed_guard.STALE_CARRY_SECONDS, NOW - 1]}, "fresh": {"last": 100}}
     computed = [priced("fine", 101), priced("wild", 1000), priced("fresh", 1000)]
     carried = [priced("kept")]
     got = mod.guard_computed(computed, [priced("passed", 5), priced("blank", None)], carried, last, codes,
@@ -271,7 +273,7 @@ def test_a_wild_computed_row_is_swapped_for_its_last_value(capsys):
 
 
 def test_ticker_rows_join_the_computed_ones_unless_the_code_is_disputed(monkeypatch):
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, stats: {"btc": 7.0})
+    monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda session, stats: {"btc": 7.0})
     btc = {**coin("btc"), "kind": "crypto", "quote": "usd"}
     instruments = [coin("usd"), coin("pln", computed=True), btc]
     snapshot = {"rates": [priced("usd")]}
