@@ -21,6 +21,7 @@ FIRST = fl.SINCE
 BASIS = FIRST.isoformat()
 TUESDAY_NIGHT = datetime(2026, 12, 29, 17, 5, tzinfo=timezone.utc)
 CODES = ("usd", "eur", "sek")
+EQUAL = {part: {name: 0.25 for name in fl.EXPERTS} for part in fl.PARTS}
 GOOD, WIDE = [95.0, 100.0, 105.0], [50.0, 90.0, 150.0]
 
 
@@ -79,7 +80,7 @@ def logged(index, actual=100.0, bands=None, **codes):
     bands = bands or {"default": WIDE, "challenger": GOOD, "noChange": GOOD}
     entries = {code: {"target": day(index + 1), "basis": 100.0, "low": 95.0, "likely": 100.0, "high": 105.0,
                       "experts": bands, "regime": 0.1, "recordedAt": "x"} for code in CODES}
-    return {"date": day(index), "learner": entries, "learnerWeights": fl.EQUAL,
+    return {"date": day(index), "learner": entries, "learnerWeights": EQUAL,
             "codes": {code: default(start=day(index), actual=actual, **codes) for code in CODES}}
 
 
@@ -93,7 +94,7 @@ def test_the_settings_are_fixed():
 
 
 def test_the_better_expert_gains_weight_by_the_stated_rule():
-    out = fl.update(fl.EQUAL, [row(default=WIDE, challenger=GOOD, noChange=GOOD, shadow=GOOD)])
+    out = fl.update(EQUAL, [row(default=WIDE, challenger=GOOD, noChange=GOOD, shadow=GOOD)])
     worst, best = math.exp(-fl.RATE), math.exp(-fl.RATE * 10 / 100)
     assert out["range"]["default"] == pytest.approx((1 - fl.SHARE) * worst / (worst + 3 * best) + fl.SHARE / 4)
     assert out["middle"]["default"] == pytest.approx((1 - fl.SHARE) * worst / (worst + 3) + fl.SHARE / 4)
@@ -102,14 +103,14 @@ def test_the_better_expert_gains_weight_by_the_stated_rule():
 
 
 def test_range_and_middle_learn_apart():
-    out = fl.update(fl.EQUAL, [row(default=[95.0, 90.0, 105.0], challenger=[50.0, 100.0, 150.0])])
+    out = fl.update(EQUAL, [row(default=[95.0, 90.0, 105.0], challenger=[50.0, 100.0, 150.0])])
     assert out["range"]["default"] > out["range"]["challenger"]
     assert out["middle"]["default"] < out["middle"]["challenger"]
 
 
 def test_a_week_counts_once_however_many_codes_it_has():
     one = row(default=WIDE, challenger=GOOD)
-    few, many = fl.update(fl.EQUAL, [one]), fl.update(fl.EQUAL, [one] * 30)
+    few, many = fl.update(EQUAL, [one]), fl.update(EQUAL, [one] * 30)
     for part in fl.PARTS:
         assert few[part] == pytest.approx(many[part])
 
@@ -117,11 +118,11 @@ def test_a_week_counts_once_however_many_codes_it_has():
 def test_a_perfect_or_empty_week_keeps_the_order():
     assert fl.update(fl.START, []) == fl.START
     perfect = [100.0, 100.0, 100.0]
-    assert fl.update(fl.EQUAL, [row(default=perfect, noChange=perfect)])["range"] == pytest.approx(fl.EQUAL["range"])
+    assert fl.update(EQUAL, [row(default=perfect, noChange=perfect)])["range"] == pytest.approx(EQUAL["range"])
 
 
 def test_no_expert_is_locked_out_and_a_loser_recovers():
-    weights = fl.EQUAL
+    weights = EQUAL
     for _ in range(500):
         weights = fl.update(weights, [row(default=WIDE, challenger=GOOD, noChange=GOOD)])
     assert fl.SHARE / 4 <= weights["range"]["default"] < 0.02
@@ -131,19 +132,19 @@ def test_no_expert_is_locked_out_and_a_loser_recovers():
 
 
 def test_a_missing_expert_takes_the_average_loss_and_never_gains_by_absence():
-    weights = fl.EQUAL
+    weights = EQUAL
     for _ in range(300):
         weights = fl.update(weights, [row(default=WIDE, challenger=GOOD, noChange=GOOD)])
     assert weights["range"]["shadow"] <= 0.25
-    losses = fl.row_losses("middle", fl.EQUAL, row(default=[0, 104.0, 0], challenger=[0, 102.0, 0]))
+    losses = fl.row_losses("middle", EQUAL, row(default=[0, 104.0, 0], challenger=[0, 102.0, 0]))
     assert losses == pytest.approx({"default": 0.04, "challenger": 0.02, "noChange": 0.03, "shadow": 0.03})
 
 
 def test_one_extra_code_does_not_make_a_sparse_expert_look_worse():
     hard = row(default=WIDE, challenger=WIDE, noChange=WIDE)
     easy = row(default=GOOD, challenger=GOOD, noChange=GOOD, shadow=GOOD)
-    out = fl.update(fl.EQUAL, [hard, easy])
-    assert out["range"] == pytest.approx(fl.EQUAL["range"])
+    out = fl.update(EQUAL, [hard, easy])
+    assert out["range"] == pytest.approx(EQUAL["range"])
 
 
 def test_the_combined_forecast_uses_the_experts_that_exist():
@@ -163,25 +164,25 @@ def test_the_middle_stays_inside_the_range():
 def test_only_closed_earlier_weeks_move_the_weights():
     rows = [row(default=WIDE, challenger=GOOD, noChange=GOOD)]
     weeks = {**week(0, rows), **week(1, rows), **week(2, rows)}
-    out = fl.weights_by_week(weeks, fl.EQUAL)
-    once = fl.update(fl.EQUAL, rows)
-    assert out == {day(0): fl.EQUAL, day(1): once, day(2): fl.update(once, rows)}
+    out = fl.weights_by_week(weeks, EQUAL)
+    once = fl.update(EQUAL, rows)
+    assert out == {day(0): EQUAL, day(1): once, day(2): fl.update(once, rows)}
     changed = {**weeks, **week(2, [row(500.0, default=GOOD)])}
-    assert fl.weights_by_week(changed, fl.EQUAL) == out
+    assert fl.weights_by_week(changed, EQUAL) == out
 
 
 def test_a_week_that_ends_after_the_next_basis_waits():
     rows = [row(default=WIDE, challenger=GOOD)]
     late = {**week(0, rows), **week(1, rows)}
     late[day(0)]["target"] = (date.fromisoformat(day(1)) + timedelta(days=1)).isoformat()
-    assert fl.weights_by_week(late, fl.EQUAL)[day(1)] == fl.EQUAL
+    assert fl.weights_by_week(late, EQUAL)[day(1)] == EQUAL
 
 
 def test_an_open_week_waits_and_then_stops_blocking():
     rows = [row(default=WIDE, challenger=GOOD)]
     weeks = {**week(0, rows, waiting=True), **week(1, []), **week(2, [])}
-    out = fl.weights_by_week(weeks, fl.EQUAL)
-    assert out[day(1)] == fl.EQUAL and out[day(2)] == fl.update(fl.EQUAL, rows)
+    out = fl.weights_by_week(weeks, EQUAL)
+    assert out[day(1)] == EQUAL and out[day(2)] == fl.update(EQUAL, rows)
 
 
 def test_the_week_is_recorded_beside_the_default_with_its_weights(env):
@@ -277,9 +278,9 @@ def test_a_backup_restore_keeps_learner_entries(env):
     save(env, [{"date": BASIS, "codes": {}, "learner": {"usd": {"low": 1}}}])
     (folder / (ft.FILE_NAME + ".corrupt")).write_bytes(ft._encrypt(
         headline_log.state_keys(env, ft.INFO),
-        [{"date": BASIS, "codes": {}, "learner": {"eur": {"low": 2}}, "learnerWeights": fl.EQUAL}]))
+        [{"date": BASIS, "codes": {}, "learner": {"eur": {"low": 2}}, "learnerWeights": EQUAL}]))
     record = ft.open_state(folder, lambda *_: None, env)["records"][BASIS]
-    assert record["learner"] == {"usd": {"low": 1}, "eur": {"low": 2}} and record["learnerWeights"] == fl.EQUAL
+    assert record["learner"] == {"usd": {"low": 1}, "eur": {"low": 2}} and record["learnerWeights"] == EQUAL
 
 
 def test_learner_entries_never_reach_the_published_track_or_the_live_totals(env):
