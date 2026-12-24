@@ -327,6 +327,6 @@ def test_announcement_with_a_long_caption_is_refused(tmp_path):
 
 def test_workflow_offers_the_announcement_and_checks_out_its_files():
     text = telegram_job()
-    assert "announce]" in text
+    assert "announce]" in (ROOT / ".github/workflows/report.yml").read_text()
     assert "tools/telegram_announcement.png" in text
     assert "tools/telegram_announcement.txt" in text
