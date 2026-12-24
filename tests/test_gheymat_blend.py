@@ -4,6 +4,7 @@ import random
 import sys
 from datetime import date, timedelta
 
+import pytest
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -234,3 +235,37 @@ def test_signal_entry_rounds_tiny_negative_change_to_plain_zero():
         assert e["trend"] == "flat"
         assert str(e["change"]) == "0.0"
         assert "-0.0" not in e["reason"]["en"]
+
+
+def picked(monkeypatch, pick):
+    points = prices(5, obs_for(), coef=0.0)
+    base, _ = fc.build_forecast("usd", points, TODAY, NOW)
+    monkeypatch.setattr(gb, "choose", pick)
+    return points[-1]["price"], base, lambda: fc.build_forecast("usd", points, TODAY, NOW, signal_ctx=object())[0]
+
+
+def variant(band):
+    return {"band": band, "mape": 1.0, "naive": 2.0, "suffix": "usd", "signals": [{"key": "x"}],
+            "coverage": 0.81, "weeks": 77}
+
+
+def test_a_chosen_variant_replaces_only_its_own_fields(monkeypatch):
+    price, base, build = picked(monkeypatch, lambda *a: variant((-0.02, 0.001, 0.03)))
+    low, likely, high = (fc.price_digits(price * math.exp(x)) for x in (-0.02, 0.001, 0.03))
+    assert build() == {**base, "low": low, "likely": likely, "high": high, "coverage": 0.81, "backtestWeeks": 77,
+                       "error": {"mape": 1.0, "naiveMape": 2.0}, "method": f"{fc.METHOD}+usd",
+                       "signals": [{"key": "x"}]}
+
+
+@pytest.mark.parametrize("band", [(-9.0, 0.0, 9.0), (0.02, 0.0, 0.03)])
+def test_a_variant_outside_the_sane_range_is_ignored(monkeypatch, band):
+    _, base, build = picked(monkeypatch, lambda *a: variant(band))
+    assert build() == base
+
+
+def test_a_failed_choice_is_ignored_but_a_malformed_one_is_raised(monkeypatch):
+    _, base, build = picked(monkeypatch, lambda *a: 1 / 0)
+    assert build() == base
+    monkeypatch.setattr(gb, "choose", lambda *a: {"band": (-0.02, 0.0, 0.03)})
+    with pytest.raises(KeyError):
+        build()
