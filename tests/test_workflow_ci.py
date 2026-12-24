@@ -68,7 +68,7 @@ def test_a_broken_deploy_tool_is_dropped_before_the_new_one_is_saved():
     assert names.index("name: Drop broken deploy tool") < names.index("name: Save deploy tool")
     drop, save = steps["name: Drop broken deploy tool"], steps["name: Save deploy tool"]
     assert "hashFiles('tools/wrangler/.replace') != ''" in drop
-    assert "cache-hit != 'true' || hashFiles('tools/wrangler/.replace') != ''" in save
+    assert "!(steps.tool.outputs.cache-hit == 'true' && hashFiles('tools/wrangler/.replace') == '')" in save
     assert re.search(r"TOOL_KEY: (.*)", drop).group(1) == re.search(r" key: (.*)", save).group(1)
 
 
