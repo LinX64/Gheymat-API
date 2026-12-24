@@ -145,7 +145,7 @@ def test_a_pull_request_shows_exactly_three_checks_that_always_report():
 def test_nothing_checked_before_was_dropped():
     commands = {
         "checks": ["ruff check --output-format=concise tools tests", "--cov-fail-under=95", '/actionlint" -color'],
-        "workers": ["node --test scheduler/test/*.test.js", "node --test giveaway/test/*.test.js",
+        "workers": ["--test-coverage-lines=80 scheduler/test/*.test.js", "--test-coverage-lines=80 giveaway/test/*.test.js",
                     "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test",
                     "npx --no-install wrangler deploy --dry-run"],
         "mutation": ["python tests/mutation/mutate.py"],
@@ -157,7 +157,8 @@ def test_nothing_checked_before_was_dropped():
 
 @pytest.mark.parametrize("job,names", [
     ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
-    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Typecheck", "Paid API Worker tests",
+    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Lint JavaScript and TypeScript", "Typecheck",
+                 "Paid API Worker tests", "Lowest covered file of the paid API Worker",
                  "Bundle without install scripts"]),
 ])
 def test_every_independent_step_runs_after_an_earlier_failure(job, names):

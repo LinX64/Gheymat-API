@@ -41,6 +41,25 @@ def test_pull_requests_install_and_start_the_deploy_tool():
     assert "tools/wrangler/node_modules/.bin/wrangler --version" in step
 
 
+@pytest.mark.parametrize("worker", ["scheduler", "giveaway"])
+def test_the_total_line_threshold_of_a_node_worker_covers_its_only_source_file(worker):
+    sources = [path.relative_to(ROOT / worker).as_posix() for path in (ROOT / worker).rglob("*.*js")]
+    sources += [path.relative_to(ROOT / worker).as_posix() for path in (ROOT / worker).rglob("*.ts")]
+    assert [name for name in sources if not name.startswith(("test/", "node_modules/", ".wrangler/"))] == ["index.js"]
+    assert (f"run: node --test --experimental-test-coverage --test-coverage-include={worker}/index.js "
+            f"--test-coverage-lines=80 {worker}/test/*.test.js\n") in TEXT
+
+
+def test_the_paid_api_worker_measures_coverage_of_each_file():
+    config = (ROOT / "api-pro-worker/vitest.config.mjs").read_text()
+    assert 'include: ["src/**", "scripts/**"]' in config
+    assert "thresholds: { perFile: true, lines: 80 }" in config
+    assert "run: npm test -- --coverage\n" in TEXT
+    lock = (ROOT / "api-pro-worker/package.json").read_text()
+    for name in ("@vitest/coverage-v8", "@biomejs/biome"):
+        assert re.search(rf'"{name}": "\d+\.\d+\.\d+"', lock), name
+
+
 def test_publish_workflow_limits():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
     job = publish[publish.index("\n  publish:"):]
