@@ -305,12 +305,12 @@ test("every request carries its own 10 second timeout", async (t) => {
   await tick(env, OPEN_NOW, publish);
   await tick(env, REPORT_NOW, report);
   assert.deepEqual(made.map(({ ms }) => ms), [10000, 10000, 10000]);
-  [...publish.calls, ...report.calls].forEach((call, i) => assert.equal(call.init.signal, made[i].signal));
+  for (const [i, call] of [...publish.calls, ...report.calls].entries()) assert.equal(call.init.signal, made[i].signal);
 });
 
 test("a request that hangs ends as a network error", async (t) => {
   t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
-  const hangs = (url, init) => new Promise((resolve, reject) => {
+  const hangs = (_url, init) => new Promise((resolve, reject) => {
     if (init.signal?.aborted) reject(init.signal.reason);
     else setTimeout(() => resolve({ ok: false, status: 599 }), 50);
   });

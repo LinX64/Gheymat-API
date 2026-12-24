@@ -55,7 +55,7 @@ export function hasActiveRun(runs, nowSeconds) {
 
 export function shouldBackOff(runs, nowSeconds) {
   const newest = (runs || [])[0];
-  if (!newest || newest.status !== "completed") return false;
+  if (newest?.status !== "completed") return false;
   if (QUIET_CONCLUSIONS.has(newest.conclusion)) return false;
   return nowSeconds - seconds(newest.updated_at) < BACKOFF_SECONDS;
 }

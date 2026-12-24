@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../src/index";
 import { callRegister } from "../src/claim";
 import { sha256Hex } from "../src/keys";
-import { FakeKV, NOW, api, makeDeps, makeEnv, provision, stripeSignature, stubFetch } from "./helpers";
+import { type FakeKV, NOW, api, makeDeps, makeEnv, provision, stripeSignature, stubFetch } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -237,7 +237,7 @@ describe("checkout", () => {
   it("validates the input", async () => {
     stripe();
     const bad = [
-      "{", "[]", { ...body, tier: "gold" }, { ...body, email: "nope" }, { ...body, email: "a".repeat(250) + "@b.co" },
+      "{", "[]", { ...body, tier: "gold" }, { ...body, email: "nope" }, { ...body, email: `${"a".repeat(250)}@b.co` },
       { ...body, useCase: "x".repeat(501) }, { ...body, useCase: 5 },
       { ...body, nonce: undefined }, { ...body, nonce: "short" }, { ...body, nonce: "!".repeat(43) }, { ...body, nonce: 5 },
     ];
@@ -543,14 +543,29 @@ describe("error contract for the checkout page", () => {
         return last;
       },
     },
-    { route: "checkout", status: 503, error: "data_unavailable", run: async () => (stripeDown(), handle(checkout(), makeEnv(), makeDeps())) },
+    { route: "checkout", status: 503, error: "data_unavailable", run: async () => {
+      stripeDown();
+      return handle(checkout(), makeEnv(), makeDeps());
+    } },
     { route: "claim", status: 400, error: "bad_request", run: async () => handle(claim({ origin: ORIGIN }, "bad id"), await claimEnv(), makeDeps()) },
-    { route: "claim", status: 402, error: "payment_required", run: async () => (session({ payment_status: "unpaid" })(), handle(claim(), await claimEnv(), makeDeps())) },
+    { route: "claim", status: 402, error: "payment_required", run: async () => {
+      session({ payment_status: "unpaid" })();
+      return handle(claim(), await claimEnv(), makeDeps());
+    } },
     { route: "claim", status: 403, error: "forbidden_origin", run: async () => handle(claim({}), await claimEnv(), makeDeps()) },
-    { route: "claim", status: 404, error: "unknown_session", run: async () => (stubFetch([() => new Response("{}", { status: 404 })]), handle(claim(), await claimEnv(), makeDeps())) },
+    { route: "claim", status: 404, error: "unknown_session", run: async () => {
+      stubFetch([() => new Response("{}", { status: 404 })]);
+      return handle(claim(), await claimEnv(), makeDeps());
+    } },
     { route: "claim", status: 405, error: "method_not_allowed", run: async () => handle(new Request("https://data.test/v1/checkout/claim", { method: "GET", headers: { origin: ORIGIN } }), await claimEnv(), makeDeps()) },
-    { route: "claim", status: 403, error: "forbidden", run: async () => (session()(), handle(claim({ origin: ORIGIN }, SESSION, OTHER_NONCE), await claimEnv(), makeDeps())) },
-    { route: "claim", status: 409, error: "not_active", run: async () => (session({}, { status: "canceled" })(), handle(claim(), await claimEnv(), makeDeps())) },
+    { route: "claim", status: 403, error: "forbidden", run: async () => {
+      session()();
+      return handle(claim({ origin: ORIGIN }, SESSION, OTHER_NONCE), await claimEnv(), makeDeps());
+    } },
+    { route: "claim", status: 409, error: "not_active", run: async () => {
+      session({}, { status: "canceled" })();
+      return handle(claim(), await claimEnv(), makeDeps());
+    } },
     {
       route: "claim",
       status: 410,
@@ -575,7 +590,10 @@ describe("error contract for the checkout page", () => {
         return last;
       },
     },
-    { route: "claim", status: 503, error: "data_unavailable", run: async () => (stripeDown(), handle(claim(), await claimEnv(), makeDeps())) },
+    { route: "claim", status: 503, error: "data_unavailable", run: async () => {
+      stripeDown();
+      return handle(claim(), await claimEnv(), makeDeps());
+    } },
   ];
 
   it.each(table.map((row) => [`${row.route} ${row.status} ${row.error}`, row] as const))("%s", async (_name, row) => {

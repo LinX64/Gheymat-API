@@ -102,7 +102,7 @@ export class ClaimSession {
     const pending = await this.state.storage.get<Pending>("pending");
     if (pending) {
       if (!constantTimeEqual(pending.nonceHash, nonceHash)) return { status: 403, body: { error: "forbidden" } };
-      let key;
+      let key: Awaited<ReturnType<typeof openKey>>;
       try {
         key = await openKey(nonce, pending.sealedKey);
       } catch {
@@ -114,7 +114,7 @@ export class ClaimSession {
     if (await this.state.storage.get<boolean>("claimed")) return { status: 410, body: { error: "already_claimed" } };
     const registered = await this.state.storage.get<string>("registered");
     if (!registered || !constantTimeEqual(registered, nonceHash)) return { status: 403, body: { error: "forbidden" } };
-    let session;
+    let session: Awaited<ReturnType<typeof retrieveSession>>;
     try {
       session = await retrieveSession(this.env, sessionId);
     } catch (error) {

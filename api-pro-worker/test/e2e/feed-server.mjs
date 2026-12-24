@@ -81,7 +81,7 @@ const docs = {
 
 const byPath = new Map();
 for (const [logical, doc] of Object.entries(docs)) {
-  const opaque = "/d/" + bytesToHex(hmac(sha256, pathKey, text.encode(logical))).slice(0, 32);
+  const opaque = `/d/${bytesToHex(hmac(sha256, pathKey, text.encode(logical))).slice(0, 32)}`;
   byPath.set(opaque, JSON.stringify(seal(logical, doc, issued)));
 }
 

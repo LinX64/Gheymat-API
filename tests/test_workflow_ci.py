@@ -1,10 +1,14 @@
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
+MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest\.config\.mjs|"
+            r"(scheduler|giveaway)/index\.js")
 
 
 def test_pytest_step_prints_python_coverage_with_an_exact_pin():
@@ -39,6 +43,38 @@ def test_pull_requests_install_and_start_the_deploy_tool():
     step = re.search(r"- name: Deploy tool\n(.*?)(?=\n      - name:|\n  [a-z-]+:\n)", TEXT, re.S).group(1)
     assert "npm ci --ignore-scripts --prefix tools/wrangler\n" in step
     assert "tools/wrangler/node_modules/.bin/wrangler --version" in step
+
+
+def test_every_code_file_is_in_a_measured_place():
+    patterns = [f"*.{extension}" for extension in ("py", "js", "mjs", "cjs", "ts")]
+    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", *patterns],
+                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    code = [name for name in listed if name and not re.search(r"(^|/)tests?/", name)]
+    assert code
+    assert [name for name in code if not re.fullmatch(MEASURED, name)] == []
+
+
+@pytest.mark.parametrize("worker", ["scheduler", "giveaway"])
+def test_a_node_worker_requires_line_coverage_of_its_source_file(worker):
+    assert (f"run: node --test --experimental-test-coverage --test-coverage-include={worker}/index.js "
+            f"--test-coverage-lines=80 {worker}/test/*.test.js\n") in TEXT
+
+
+def test_the_paid_api_worker_measures_coverage_of_each_file():
+    config = (ROOT / "api-pro-worker/vitest.config.mjs").read_text()
+    assert 'include: ["src/**", "scripts/**"]' in config
+    assert "thresholds: { perFile: true, lines: 80 }" in config
+    assert "run: npm test -- --coverage\n" in TEXT
+    package = (ROOT / "api-pro-worker/package.json").read_text()
+    assert re.search(r'"@vitest/coverage-v8": "\d+\.\d+\.\d+"', package)
+
+
+def test_the_javascript_linter_reads_every_file_and_is_pinned():
+    config = json.loads((ROOT / "biome.json").read_text())
+    assert config["files"]["includes"][0] == "**/*.{js,mjs,cjs,ts}"
+    assert config["linter"] == {"rules": {"preset": "recommended"}}
+    package = (ROOT / "api-pro-worker/package.json").read_text()
+    assert re.search(r'"@biomejs/biome": "\d+\.\d+\.\d+"', package)
 
 
 def test_publish_workflow_limits():

@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import thin_files
+from conftest import file_shares, source_files, thin_files
 
 ROOT = Path(__file__).resolve().parent.parent
 TREES = {path.name: ast.parse(path.read_text(encoding="utf-8")) for path in sorted((ROOT / "tools").glob("*.py"))}
@@ -157,7 +157,7 @@ def test_a_file_under_the_coverage_limit_is_named(tmp_path):
             return file, list(range(10)), [], missing[Path(file).name], ""
 
     files = [tmp_path / name for name in missing]
-    assert thin_files(Report(), files, 90) == ["thin.py 80.0%"]
+    assert thin_files(file_shares(Report(), files), tmp_path, 90) == ["thin.py 80.0%"]
 
 
 def test_an_empty_file_counts_as_covered(tmp_path):
@@ -165,4 +165,11 @@ def test_an_empty_file_counts_as_covered(tmp_path):
         def analysis2(self, file):
             return file, [], [], [], ""
 
-    assert thin_files(Report(), [tmp_path / "empty.py"], 90) == []
+    assert thin_files(file_shares(Report(), [tmp_path / "empty.py"]), tmp_path, 90) == []
+
+
+def test_new_folders_are_searched_and_installed_packages_are_not(tmp_path):
+    for name in ("top.py", "new/deep.py", "node_modules/other.py"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("")
+    assert source_files(tmp_path) == [tmp_path / "new/deep.py", tmp_path / "top.py"]
