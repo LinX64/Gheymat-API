@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The scheduler starts the nightly range record of the live test, with one retry.
+
 ## 3.0.0 (2026-12-25)
 
 Forecast and quality release. Installed apps keep working. Apps show the new range, car photos and car specs after an update.
