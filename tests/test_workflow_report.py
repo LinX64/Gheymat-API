@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import re
 import subprocess
@@ -83,10 +84,10 @@ def test_report_secrets_only_in_build_step():
     body = job("report")
     before = body.split("- name: Build report")[0]
     step = body.split("- name: Build report")[1].split("- name: Upload report")[0]
-    for name in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "GHEYMAT_OWNER_PUBKEY"):
+    for name in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_OWNER_PUBKEY"):
         assert name in step
-    for name in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY"):
-        assert name not in before
+    assert "GHEYMAT_PAYLOAD_KEY" not in before
+    assert "GHEYMAT_SIGNING_KEY" not in TEXT
     assert "GHEYMAT_OWNER_PUBKEY" not in before
     assert TEXT.count("GHEYMAT_OWNER_PUBKEY") == step.count("GHEYMAT_OWNER_PUBKEY")
 
@@ -165,16 +166,37 @@ def log_of(day):
     return forecast_track._encrypt(headline_log.derive(KEY, forecast_track.INFO), [{"date": day, "codes": {}}])
 
 
-def bring_back(tmp_path, copy):
+def artifact(run=1, branch="master", head=7, expired=False):
+    return {"created_at": "2026-11-01T00:00:00Z", "expired": expired,
+            "workflow_run": {"id": run, "head_branch": branch, "head_repository_id": head, "repository_id": 7}}
+
+
+def bring_back(tmp_path, copy, found=None, run="1", check=True):
     stub = tmp_path / "bin" / "gh"
     stub.parent.mkdir()
-    stub.write_text('#!/bin/sh\nwhile [ "$1" != "-D" ]; do shift; done\nmkdir -p "$2"\ncp "$COPY" "$2/state.bin"\n')
+    stub.write_text('#!/bin/sh\nif [ "$1" = api ]; then jq -r "$4" "$FOUND"; exit; fi\n'
+                    'while [ "$1" != "-D" ]; do shift; done\nmkdir -p "$2"\ncp "$COPY" "$2/state.bin"\n')
     stub.chmod(0o755)
     (tmp_path / "copy.bin").write_bytes(copy)
+    (tmp_path / "found.json").write_text(json.dumps({"artifacts": [artifact()] if found is None else found}))
     script = textwrap.dedent(step(PUBLISH, "Bring back state copy").split("run: |\n")[1])
     env = {**os.environ, "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}", "COPY": str(tmp_path / "copy.bin"),
-           "RUNNER_TEMP": str(tmp_path / "runner"), "STATE_RUN": "1", "GH_REPO": "o/r"}
-    subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, check=True)
+           "FOUND": str(tmp_path / "found.json"), "RUNNER_TEMP": str(tmp_path / "runner"), "STATE_RUN": run,
+           "GH_REPO": "o/r"}
+    return subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, check=check)
+
+
+@pytest.mark.parametrize("found,run", [
+    ([], "1"),
+    ([artifact(branch="develop")], "1"),
+    ([artifact(head=8)], "1"),
+    ([artifact(expired=True)], "1"),
+    ([artifact()], "1/../2"),
+], ids=["no-copy", "other-branch", "other-repository", "expired", "not-a-run-id"])
+def test_a_state_copy_is_taken_only_from_a_master_run_of_this_repository(tmp_path, found, run):
+    done = bring_back(tmp_path, log_of("2026-11-01"), found, run, check=False)
+    assert done.returncode != 0
+    assert not (tmp_path / ".feed-state").exists()
 
 
 @pytest.mark.parametrize("live,unreadable,target", [

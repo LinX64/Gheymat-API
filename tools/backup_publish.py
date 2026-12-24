@@ -163,7 +163,6 @@ def publish(loop, args, get, sealer: Sealer) -> int:
     if not args.deploy:
         loop.say("backup: dry run finished, nothing was deployed")
         return 0
-    loop.env.remove(f"{publish_loop.WRANGLER_DIR}/node_modules/.installed")
     loop.setup_cloudflare()
     if not loop.mirror:
         raise Refused("the deploy tool is unavailable")

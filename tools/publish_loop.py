@@ -22,8 +22,6 @@ VERIFY = "tools/verify_sealed.py"
 ASSEMBLE = "tools/assemble_site.py"
 WRANGLER_DIR = "tools/wrangler"
 WRANGLER = f"{WRANGLER_DIR}/node_modules/.bin/wrangler"
-WRANGLER_READY = f"{WRANGLER_DIR}/node_modules/.installed"
-WRANGLER_REPLACE = f"{WRANGLER_DIR}/.replace"
 CLOUDFLARE_PROJECT = "gheymat-feed"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
@@ -294,7 +292,6 @@ class Loop:
         self.push_timed_out = False
         self.save_warned = False
         self.site_seconds = 0
-        self.tool_restored = False
 
     def bounded(self, timeout):
         if self.hard is None:
@@ -438,11 +435,6 @@ class Loop:
         )
         return code == 0
 
-    def replace_restored_tool(self):
-        self.tool_restored = False
-        self.env.remove(WRANGLER_READY)
-        self.env.touch(WRANGLER_REPLACE)
-
     def setup_cloudflare(self):
         if self.pages_mode == "off":
             self.mirror = False
@@ -451,13 +443,6 @@ class Loop:
             self.mirror = False
             self.say("::warning::Cloudflare deploy is off: repository secrets are missing")
             return
-        if self.env.exists(WRANGLER_READY):
-            self.tool_restored = True
-            if self.tool_works():
-                self.mirror = True
-                return
-            self.say("::warning::the saved deploy tool does not start, installing it again")
-            self.replace_restored_tool()
         install = ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
         installed = False
         tried = 0
@@ -480,7 +465,6 @@ class Loop:
             self.mirror = False
             self.say(f"::error::Cloudflare deploy is off: Wrangler install failed{' 3 times' if tried == 3 else ''}")
             return
-        self.env.touch(WRANGLER_READY)
         self.mirror = True
 
     def apply_knobs(self):
@@ -728,8 +712,6 @@ class Loop:
             )
         else:
             self.cf_failures += 1
-            if ready and self.tool_restored:
-                self.replace_restored_tool()
             self.say(f"::warning::#{self.iteration} Cloudflare deploy failed ({self.cf_failures} in a row)")
             for line in log[-8:]:
                 self.say("| " + line.replace("##[", "## ["))

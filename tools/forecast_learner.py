@@ -199,7 +199,7 @@ def step(env, now: datetime, load_daily, log) -> None:
     if days and not any(KEY in records[d] for d in days):
         daily = (load_daily or weekly_shadow.published_daily)()
         if daily is None:
-            log("learner: no history")
+            log("::warning::learner: no history")
             return
         basis = choose_basis(records, days, set(daily["codes"]))
         if basis is not None:

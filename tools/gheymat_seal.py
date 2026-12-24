@@ -112,6 +112,10 @@ class Sealer:
             raise SystemExit("GHEYMAT_PAYLOAD_KEY / GHEYMAT_SIGNING_KEY must be base64 of 32 raw bytes")
         return cls(payload, Ed25519PrivateKey.from_private_bytes(signing))
 
+    @property
+    def public_key(self) -> Ed25519PublicKey:
+        return self.signing_key.public_key()
+
     def opaque_path(self, logical: str) -> str:
         digest = hmac.new(self.path_key, logical.encode("utf-8"), hashlib.sha256).hexdigest()
         return OPAQUE_PREFIX + digest[:OPAQUE_LEN]
@@ -207,7 +211,7 @@ def load_published(out: Path, logical: str, sealer: Sealer | None):
         text = sealed.read_text(encoding="utf-8")
         if len(text) > MAX_STATE_BYTES:
             return None
-        return finite(open_envelope(json.loads(text), sealer.payload_key, sealer.signing_key.public_key(), logical,
+        return finite(open_envelope(json.loads(text), sealer.payload_key, sealer.public_key, logical,
                                     max_age=None, max_future=None))
     except (ValueError, OSError, TypeError):
         return None

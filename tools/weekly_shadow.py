@@ -260,8 +260,9 @@ def report(feed_dir, env, daily: dict, log) -> dict | None:
 
 
 def published_daily():
+    import gheymat_reader
     import gheymat_seal
-    return gheymat_seal.load_published(Path("dist"), "v1/daily.json", gheymat_seal.Sealer.from_env())
+    return gheymat_seal.load_published(Path("dist"), "v1/daily.json", gheymat_reader.Reader.from_env())
 
 
 def main(env=None, now=None, http=None, load_daily=published_daily, log=print) -> int:

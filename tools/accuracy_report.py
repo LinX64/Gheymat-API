@@ -200,8 +200,9 @@ def crypto_quality(code: str, quote: str, points: list, daily: dict, today) -> d
 
 
 def crypto_history_scan(pages: Path, daily: dict, today) -> dict:
+    import gheymat_reader
     import gheymat_seal
-    sealer = gheymat_seal.Sealer.from_env()
+    sealer = gheymat_reader.Reader.from_env()
     rows = json.loads(Path(__file__).with_name("instruments.json").read_text(encoding="utf-8"))
     codes: dict = {}
     missing = []
@@ -339,6 +340,7 @@ def evaluate_code(code: str, series: dict, today, generated_at: str) -> dict:
 
 
 def fetch_daily(env, workdir: str, seconds: int = CLONE_SECONDS):
+    import gheymat_reader
     import gheymat_seal
     repo = env.get("GITHUB_REPOSITORY", "")
     if not repo:
@@ -349,7 +351,7 @@ def fetch_daily(env, workdir: str, seconds: int = CLONE_SECONDS):
         capture_output=True, timeout=seconds, check=False)
     if done.returncode != 0:
         return None
-    return gheymat_seal.load_published(Path(target), "v1/daily.json", gheymat_seal.Sealer.from_env())
+    return gheymat_seal.load_published(Path(target), "v1/daily.json", gheymat_reader.Reader.from_env())
 
 
 def _today(now: float, latest: str | None):

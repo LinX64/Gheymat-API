@@ -41,7 +41,7 @@ class FakeEnv:
         self.gh_commit_time = T0 - 100000
         self.jitter = 0
         self.rand_args = []
-        self.missing = {pl.WRANGLER_READY}
+        self.missing = set()
         self.touched = []
 
     def now(self):
@@ -602,24 +602,22 @@ def test_wrangler_setup_success():
     assert "create" not in env.counts
 
 
-def test_an_installed_deploy_tool_is_reused():
+def test_an_installed_deploy_tool_is_still_installed_from_the_lockfile():
     env = FakeEnv()
-    env.missing.clear()
     loop = pl.Loop(env, base_environ(), lambda: "", python="python")
     assert loop.start() is True
     assert loop.mirror is True
-    assert env.kinds() == ["tool"] and env.touched == []
+    assert env.kinds() == ["npm", "tool"]
 
 
-@pytest.mark.parametrize("npm,tool,marks", [(0, 0, [pl.WRANGLER_READY]), (1, 0, []), (0, 1, [])])
-def test_only_an_install_that_starts_is_marked_as_ready(npm, tool, marks):
+@pytest.mark.parametrize("npm,tool,ready", [(0, 0, True), (1, 0, False), (0, 1, False)])
+def test_only_an_install_that_starts_turns_the_deploy_on(npm, tool, ready):
     env = FakeEnv()
     env.script = {"npm": npm, "tool": tool}
     loop = pl.Loop(env, base_environ(), lambda: "", python="python")
     loop.start()
-    assert env.touched == marks
-    assert loop.mirror is bool(marks)
-    assert env.counts["npm"] == (1 if marks else 3)
+    assert loop.mirror is ready
+    assert env.counts["npm"] == (1 if ready else 3)
 
 
 def test_the_tool_check_gets_no_secrets_and_a_short_limit():
@@ -628,39 +626,6 @@ def test_the_tool_check_gets_no_secrets_and_a_short_limit():
     check = next(call for call in env.calls if call[0] == "tool")
     assert check[1] == [pl.WRANGLER, "--version"] and check[3] == pl.TOOL_CHECK_CAP
     assert not set(check[2]) & {*pl.APP_SECRETS, *pl.CLOUDFLARE_SECRETS}
-
-
-def test_a_saved_tool_that_does_not_start_is_installed_again():
-    env = FakeEnv()
-    env.missing.clear()
-    env.script["tool"] = lambda n: 1 if n == 1 else 0
-    loop = pl.Loop(env, base_environ(), lambda: "", python="python")
-    loop.start()
-    assert env.kinds() == ["tool", "npm", "tool"]
-    assert env.removed == [pl.WRANGLER_READY]
-    assert env.touched == [pl.WRANGLER_REPLACE, pl.WRANGLER_READY]
-    assert loop.mirror is True and loop.tool_restored is False
-
-
-@pytest.mark.parametrize("restored,ready,deploy,replaced", [
-    (True, True, 1, True),
-    (True, True, 0, False),
-    (True, False, 1, False),
-    (False, True, 1, False),
-])
-def test_a_failed_deploy_drops_only_a_saved_tool(restored, ready, deploy, replaced):
-    env = FakeEnv()
-    if restored:
-        env.missing.clear()
-    env.script["deploy"] = deploy
-    loop = pl.Loop(env, base_environ(), lambda: "", python="python")
-    loop.start()
-    env.touched.clear()
-    for _ in range(2):
-        loop.deploy_cloudflare(env.t, 1, ready, [])
-    assert env.touched == ([pl.WRANGLER_REPLACE] if replaced else [])
-    assert env.removed == ([pl.WRANGLER_READY] if replaced else [])
-    assert loop.mirror is True
 
 
 def test_the_publish_line_splits_the_build_and_site_time():
