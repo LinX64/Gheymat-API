@@ -67,6 +67,7 @@ PAIRS = {
     "aster": ("ASTERUSD", "ASTERUSD"),
     "pol": ("POLUSD", "POLUSD"),
     "jup": ("JUPUSD", "JUPUSD"),
+    "usdc": ("USDCUSD", "USDCUSD"),
 }
 
 

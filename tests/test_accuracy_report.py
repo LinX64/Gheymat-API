@@ -921,6 +921,7 @@ def test_crypto_flat_run_limit_and_stable_exemption():
     assert flags("aaa", "usd", points([5] * 5))["flatRuns"] == 0
     assert flags("aaa", "usd", points([5] * 6))["flatRuns"] == 1
     assert flags("usdt", "toman", points([5] * 6))["flatRuns"] == 0
+    assert flags("usdc", "usd", points([1.0] * 6))["flatRuns"] == 0
 
 
 def test_stable_is_compared_with_the_dollar_rate():

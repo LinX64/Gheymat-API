@@ -22,6 +22,7 @@ from values import is_price
 BUDGET_SECONDS = 120.0
 CRYPTO_BUDGET_SECONDS = 60.0
 CRYPTO_MIN_PRICE = 0.01
+PEGGED = frozenset({"usdc"})
 BRIEF_NEWS_CARDS = 3
 BRIEF_ICON_ROOM = 48 * 1024
 CARD_PRIORITY = ("usd", "eur", "gram", "emami", "gbp", "aed", "try", "usdt", "btc")
@@ -194,6 +195,12 @@ def reusable(previous, last: dict, accepted, today) -> bool:
             and previous.get("basis") == {"date": last["date"], "price": last["price"]})
 
 
+def unfit_reason(code: str, points: list) -> str | None:
+    if code in PEGGED:
+        return "pegged"
+    return "below-display-precision" if points[-1]["price"] < CRYPTO_MIN_PRICE else None
+
+
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
@@ -220,8 +227,8 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             continue
         if not points:
             continue
-        if is_crypto and points[-1]["price"] < CRYPTO_MIN_PRICE:
-            withheld[code] = "below-display-precision"
+        if is_crypto and (reason := unfit_reason(code, points)):
+            withheld[code] = reason
             continue
         if not is_crypto:
             changes[code] = last_change(points)

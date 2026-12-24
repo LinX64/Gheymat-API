@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added USD Coin to the crypto prices, with history. It gets no forecast, because its price is tied to the dollar.
+- The publish log says how many energy and metal rows are published.
 - Publish runs install the deploy tool from the saved downloads first, so a slow package registry delays them less.
 - Security problems can be reported privately. See `SECURITY.md`.
 - The scheduler reports an error when the public feed is more than 10 minutes old in open hours. It takes effect with the next scheduler deploy.
