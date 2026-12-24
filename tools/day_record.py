@@ -231,19 +231,18 @@ def headlines(env, day: date, problems: list[str]) -> list[dict]:
         return []
 
 
-def hourly_points(fetch, day: date, problems: list[str]) -> list[list]:
+def hourly_points(fetch, day: date, problems: list[str]) -> dict[str, list[list]]:
     try:
-        rows = fetch(requests.Session())
-        points = sorted([stamp, p.get("sp"), p.get("bp")]
-                        for row in rows if isinstance(row, dict) and row.get("ab") == TETHER
-                        for p in row.get("ps") or []
-                        if (stamp := feed_sources.normalize_ts(p.get("ts"))))
-        if not any(local(point[0]).date() == day for point in points):
+        rows = [row for row in fetch(requests.Session()) if isinstance(row, dict) and row.get("ab") in CODES]
+        points = {row["ab"]: sorted(([stamp, p.get("sp"), p.get("bp")] for p in row.get("ps") or []
+                                     if (stamp := feed_sources.normalize_ts(p.get("ts")))), key=itemgetter(0))
+                  for row in rows}
+        if not all(any(local(p[0]).date() == day for p in points.get(code, [])) for code in CODES):
             problems.append("hourly missing")
         return points
     except Exception as e:
         problems.append(f"hourly {type(e).__name__}")
-        return []
+        return {}
 
 
 def build(env, day: date, now: datetime, fetch, records: list[dict], problems: list[str]) -> dict:
@@ -257,14 +256,16 @@ def build(env, day: date, now: datetime, fetch, records: list[dict], problems: l
                  if not closes.get(code) or local(closes[code][1]).time() < METAL_COMPLETE]
     target = next_opening(day)
     hourly = hourly_points(fetch, day, problems)
+    tether = hourly.get(TETHER, [])
     notes: list[str] = []
     return {
         "day": day.isoformat(),
         "made": now.isoformat(),
         "points": {code: day_points(docs[code], day) for code in CODES},
         "closes": {code: {"price": found[0], "ts": found[1]} for code, found in closes.items() if found},
-        "hourly": [p for p in hourly if local(p[0]).date() <= day],
-        "hourlyAfter": [p for p in hourly if local(p[0]).date() > day],
+        "hourly": [p for p in tether if local(p[0]).date() <= day],
+        "hourlyAfter": [p for p in tether if local(p[0]).date() > day],
+        "hourlyAll": hourly,
         "headlines": headlines(env, day, problems),
         "history": {code: changed(known.get(code, {}), history[code]) for code in CODES},
         "forecasts": {"target": target.date().isoformat(), "late": now >= target, "method": fc.METHODS[fc.DEFAULT_METHOD],
