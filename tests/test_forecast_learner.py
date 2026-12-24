@@ -22,11 +22,17 @@ BASIS = FIRST.isoformat()
 TUESDAY_NIGHT = datetime(2026, 12, 29, 17, 5, tzinfo=timezone.utc)
 CODES = ("usd", "eur", "sek")
 EQUAL = {part: {name: 0.25 for name in fl.EXPERTS} for part in fl.PARTS}
+SHADOW = {"low": 80.0, "likely": 99.0, "high": 120.0}
+UNUSED = "learner: the weekly forecast was not used this week"
 GOOD, WIDE = [95.0, 100.0, 105.0], [50.0, 90.0, 150.0]
 
 
 def day(weeks):
     return (FIRST + timedelta(weeks=weeks)).isoformat()
+
+
+def day_after(days):
+    return (FIRST + timedelta(days=days)).isoformat()
 
 
 def default(basis=100.0, start=BASIS, **more):
@@ -246,6 +252,68 @@ def test_earlier_weeks_shape_the_recorded_weights(env):
     assert run(env, TUESDAY_NIGHT + timedelta(days=7), daily) == ["learner: recorded 1 codes"]
     weights = saved(env)[1]["learnerWeights"]
     assert weights["range"]["default"] < fl.START["range"]["default"]
+
+
+def test_a_week_recorded_twice_counts_once_from_its_first_record():
+    first, later, following = logged(0), logged(0, actual=300.0), logged(1)
+    later["date"] = (FIRST + timedelta(days=2)).isoformat()
+    records = [later, first, following, {"date": day(3), "codes": {}}]
+    assert list(fl.read_weeks(records, print)) == [day(0), day(1)]
+    out = fl.summary(records, print)
+    assert out["independentWeeks"] == 2 and set(out["weights"]) == {day(0), day(1)}
+    assert out["totals"] == fl.summary([first, following, records[-1]], print)["totals"]
+
+
+def test_a_damaged_first_record_leaves_the_week_to_the_next_one():
+    broken, later = logged(0), logged(0)
+    broken["learner"]["usd"]["experts"] = {"default": [1.0]}
+    later["date"] = (FIRST + timedelta(days=2)).isoformat()
+    assert list(fl.read_weeks([broken, later], lambda *_: None)) == [later["date"]]
+
+
+def test_a_week_without_the_dollar_is_recorded_from_another_currency(env):
+    sunday, monday = day_after(1), day_after(2)
+    save(env, [{"date": BASIS, "codes": {"btc": default()}},
+               {"date": sunday, "codes": {"eur": default(start=sunday)}},
+               {"date": monday, "codes": {"sek": default(start=monday)}}])
+    run(env, daily={"codes": {code: prices(end=sunday) for code in CODES}})
+    assert [set(r.get("learner", {})) for r in saved(env)] == [set(), {"eur"}, set()]
+
+
+def test_the_first_dollar_day_is_used_before_other_currencies(env):
+    sunday, monday = day_after(1), day_after(2)
+    save(env, [{"date": BASIS, "codes": {"eur": default()}},
+               {"date": sunday, "codes": {"usd": default(start=sunday)}},
+               {"date": monday, "codes": {"usd": default(start=monday)}}])
+    run(env, daily={"codes": {code: prices(end=sunday) for code in CODES}})
+    assert ["learner" in r for r in saved(env)] == [False, True, False]
+
+
+def test_crypto_alone_records_no_week(env):
+    save(env, [{"date": BASIS, "codes": {"btc": default()}}])
+    assert run(env) == [] and "learner" not in saved(env)[0]
+
+
+def test_the_day_with_the_weekly_forecast_is_used(env):
+    sunday = day_after(1)
+    save(env, [{"date": BASIS, "codes": {"usd": default()}},
+               {"date": sunday, "codes": {"usd": default(start=sunday)}, "weekly": {"usd": SHADOW}}])
+    lines = run(env, daily={"codes": {"usd": prices(end=sunday)}})
+    first, second = saved(env)
+    assert "learner" not in first and second["learner"]["usd"]["experts"]["shadow"] == [80.0, 99.0, 120.0]
+    assert UNUSED not in lines
+
+
+def test_a_weekly_forecast_that_cannot_be_used_is_logged(env):
+    run(env)
+    record = saved(env)[0]
+    save(env, [{**record, "weekly": {"usd": SHADOW}}])
+    before = path_of(env).read_bytes()
+    assert run(env, TUESDAY_NIGHT + timedelta(days=1)) == [UNUSED] and path_of(env).read_bytes() == before
+    sunday = day_after(1)
+    save(env, [{"date": BASIS, "codes": {"usd": default()}},
+               {"date": sunday, "codes": {"eur": default(start=sunday)}, "weekly": {"eur": SHADOW}}])
+    assert run(env)[-1] == UNUSED and "learner" in saved(env)[0]
 
 
 def test_a_damaged_week_is_left_out_with_one_line(env):

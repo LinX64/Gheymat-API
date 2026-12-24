@@ -98,11 +98,13 @@ def read_week(record: dict) -> dict:
 
 
 def read_weeks(records, log) -> dict:
-    weeks, damaged = {}, 0
-    for record in records:
-        if record.get(KEY) and record["date"] >= SINCE.isoformat():
+    weeks, seen, damaged = {}, set(), 0
+    for record in sorted(records, key=lambda r: r["date"]):
+        week = forecast_track._week_of(record["date"])
+        if record.get(KEY) and record["date"] >= SINCE.isoformat() and week not in seen:
             try:
                 weeks[record["date"]] = read_week(record)
+                seen.add(week)
             except (KeyError, TypeError, ValueError, AttributeError):
                 damaged += 1
     if damaged:
@@ -143,12 +145,24 @@ def entry_for(series, record: dict, code: str, weights: dict, recorded_at: str) 
             "regime": forecast_eval.sigma_percentile(series, day), "recordedAt": recorded_at}
 
 
-def due_basis(records: dict, today: date) -> str | None:
+def week_days(records: dict, today: date) -> list[str]:
     week = forecast_track._week_of(today.isoformat())
-    days = [d for d in sorted(records) if d >= SINCE.isoformat() and forecast_track._week_of(d) == week]
-    if (today - week).days < RECORD_FROM_DAY or any(KEY in records[d] for d in days):
-        return None
-    return next((d for d in days if PRIMARY_CODE in (records[d].get("codes") or {})), None)
+    if (today - week).days < RECORD_FROM_DAY:
+        return []
+    return [d for d in sorted(records) if d >= SINCE.isoformat() and forecast_track._week_of(d) == week]
+
+
+def choose_basis(records: dict, days: list[str], currencies: set) -> str | None:
+    found = [d for d in days if currencies & set(records[d].get("codes") or {})]
+    return max(found, key=lambda d: (PRIMARY_CODE in records[d]["codes"],
+                                     bool(records[d].get(forecast_track.WEEKLY_KEY))), default=None)
+
+
+def note_unused_weekly(records: dict, days: list[str], log) -> None:
+    entries = [e for d in days for e in (records[d].get(KEY) or {}).values()]
+    if (any(records[d].get(forecast_track.WEEKLY_KEY) for d in days)
+            and entries and not any("shadow" in e["experts"] for e in entries)):
+        log("learner: the weekly forecast was not used this week")
 
 
 def record_week(state: dict, basis: str, daily: dict, now: datetime, log) -> None:
@@ -178,14 +192,19 @@ def step(env, now: datetime, load_daily, log) -> None:
     import gheymat_ai
     import weekly_shadow
     state = forecast_track.open_state(env.get("GHEYMAT_STATE_DIR"), log, env)
-    basis = due_basis(state["records"], gheymat_ai.tehran_today(now)) if state else None
-    if basis is None:
+    if state is None:
         return
-    daily = (load_daily or weekly_shadow.published_daily)()
-    if daily is None:
-        log("learner: no history")
-        return
-    record_week(state, basis, daily, now, log)
+    records = state["records"]
+    days = week_days(records, gheymat_ai.tehran_today(now))
+    if days and not any(KEY in records[d] for d in days):
+        daily = (load_daily or weekly_shadow.published_daily)()
+        if daily is None:
+            log("learner: no history")
+            return
+        basis = choose_basis(records, days, set(daily["codes"]))
+        if basis is not None:
+            record_week(state, basis, daily, now, log)
+    note_unused_weekly(records, days, log)
 
 
 def score(name: str, row: dict) -> dict:
@@ -222,12 +241,13 @@ def promotion(weeks: dict, totals: dict) -> dict:
 
 def summary(records: list[dict], log) -> dict:
     newest = max((r["date"] for r in records), default=SINCE.isoformat())
-    weeks = {basis: week for basis, week in read_weeks(records, log).items() if week["rows"] and closed(week, newest)}
+    recorded = read_weeks(records, log)
+    weeks = {basis: week for basis, week in recorded.items() if week["rows"] and closed(week, newest)}
     weekly = {basis: {name: means([score(name, row) for row in week["rows"]]) for name in SCORED}
               for basis, week in weeks.items()}
     totals = {name: means([w[name] for w in weekly.values()]) for name in SCORED} if weekly else None
     return {"since": SINCE.isoformat(), "independentWeeks": len(weeks), "totals": totals,
-            "weights": {r["date"]: r[WEIGHTS_KEY] for r in records if WEIGHTS_KEY in r},
+            "weights": {r["date"]: r[WEIGHTS_KEY] for r in records if r["date"] in recorded and WEIGHTS_KEY in r},
             "weeks": {basis: {"codes": len(weeks[basis]["rows"]), **weekly[basis]} for basis in weeks},
             "promotion": promotion(weeks, totals)}
 
