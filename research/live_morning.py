@@ -81,7 +81,7 @@ def gold_row(prices: pd.DataFrame, day: pd.Timestamp) -> tuple[float, float]:
 
 def open_days(prices: pd.DataFrame) -> list[pd.Timestamp]:
     days = pd.date_range(pd.Timestamp(FIRST, tz=ZONE), prices.index[-1], freq="D")
-    return [day for day in days if day.dayofweek != FRIDAY
+    return [day for day in days if day.day_of_week != FRIDAY
             and any(abs(move(prices[coin], day + MORNING, day + CLOSE)) > 0 for coin in COINS)]
 
 

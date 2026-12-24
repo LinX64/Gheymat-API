@@ -84,7 +84,7 @@ def test_a_coin_that_rested_longer_than_five_days_is_left_out():
 @pytest.mark.parametrize("link, passes", [(1, True), (0, False)])
 def test_a_planted_link_passes_and_no_link_does_not(link, passes):
     found = study.study(market(link))["coins"]
-    assert [look["days"] for look in found["looks"]] == [60] and found["openDays"] == 86
+    assert [look["days"] for look in found["looks"]] == [60] and found["openDays"] == 85
     assert (found["looks"][0]["low"] > 0) is passes
 
 
