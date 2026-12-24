@@ -161,7 +161,8 @@ def next_night():
     for code in dr.CODES:
         doc = dr.saved(f"v1/intraday/{code}")
         price = doc["points"][-1]["price"] + 10
-        write(f"v1/intraday/{code}", {"points": [*doc["points"], point(THURSDAY, 23, price)]})
+        hours = (20, 23) if code in dr.METALS else (23,)
+        write(f"v1/intraday/{code}", {"points": [*doc["points"], *(point(THURSDAY, h, price) for h in hours)]})
     return tehran(date(2026, 12, 25), 1)
 
 
