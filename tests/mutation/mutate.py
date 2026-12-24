@@ -161,7 +161,7 @@ def run_tests(copy: Path, tests: list[str], timeout: float) -> int | None:
         process.join()
     if result.exists():
         return int(result.read_text())
-    return None if timed_out else process.exitcode
+    return None if timed_out else -1
 
 
 def drop_compiled(path: Path) -> None:

@@ -40,6 +40,12 @@ def test_broken_baseline_aborts(tmp_path):
         project(tmp_path, HEAD + "def test_wrong():\n    assert is_big(1)\n")
 
 
+def test_a_run_that_dies_without_a_result_is_an_error_not_a_kill(tmp_path):
+    path = tmp_path / "test_dies.py"
+    path.write_text("import os\n\n\ndef test_dies():\n    os._exit(1)\n", encoding="utf-8")
+    assert mutate.outcome(mutate.run_tests(tmp_path, ["test_dies.py"], 60)) == "error"
+
+
 def test_targets_select_named_definitions_only():
     source = "A = 1\nB = 2\n\n\ndef f(x: int = 0):\n    return x\n\n\ndef g():\n    return 3\n"
     assert [m["text"] for m in mutate.mutants(source, ["A", "g"])] == ["A = 1", "return 3", "return 3"]
