@@ -142,7 +142,7 @@ def counts(points: dict) -> dict:
             "usableQuietDays": len(usable_days(quiet)), "weeks": len({ch.week_of(d) for d in usable}),
             "afterClosure": sum((d["day"] - d["previous"]).days > 1 for d in opened if d["day"] in set(usable)),
             "byMonth": {m: {"open": len(found := [d for d in opened if d["day"].strftime("%Y-%m") == m]),
-                            "usable": len(usable_days(found)), **funnel(found)} for m in months},
+                            "usableDays": len(usable_days(found)), **funnel(found)} for m in months},
             "byCoin": {c: funnel(opened, c) for c in fc.COINS},
             "coinsPerUsableDay": Counter(sum(f["failed"] is None for f in d["coins"].values()) for d in opened),
             "signalSpacing": spacing(points[SIGNAL]), "coinSpacing": spacing(points[fc.COINS[0]])}
