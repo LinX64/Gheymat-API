@@ -1,6 +1,7 @@
 import datetime
 import json
 import pathlib
+import re
 import sys
 
 import pytest
@@ -618,7 +619,7 @@ def test_the_tool_check_gets_no_secrets_and_a_short_limit():
     pl.Loop(env, base_environ(), lambda: "", python="python").start()
     check = next(call for call in env.calls if call[0] == "tool")
     assert check[1] == [pl.WRANGLER, "--version"] and check[3] == pl.TOOL_CHECK_CAP
-    assert not set(check[2]) & {*pl.APP_SECRETS, *pl.CLOUDFLARE_SECRETS}
+    assert not set(check[2]) & pl.SECRETS
 
 
 def test_the_publish_line_splits_the_build_and_site_time():
@@ -681,27 +682,6 @@ def test_run_after_full_clean_run_starts_nothing():
     loop, env = make(360, mirror=False)
     assert loop.run() == 0
     assert env.counts.get("gh", 0) == 0
-
-
-def test_deploy_env_is_scrubbed():
-    loop, env = make(3)
-    loop.serve()
-    deploy = env.envs("deploy")[0]
-    for key in ("GH_TOKEN", "GHEYMAT_SIGNING_KEY", "GHEYMAT_PAYLOAD_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", "ENERGY_DATA_KEY", *STORE_KEYS):
-        assert key not in deploy
-    assert "FCM_SERVICE_ACCOUNT" in pl.APP_SECRETS
-    assert "FCM_SERVICE_ACCOUNT" not in deploy
-    assert deploy["WRANGLER_SEND_METRICS"] == "false"
-    assert deploy["CLOUDFLARE_API_TOKEN"] == "cft"
-    assemble = env.envs("assemble")[0]
-    for key in ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA"):
-        assert key not in assemble
-    assert assemble["GHEYMAT_SIGNING_KEY"] == "sk"
-    verify_site = env.envs("verify_site")[0]
-    assert "GHEYMAT_SIGNING_KEY" not in verify_site and "GH_TOKEN" not in verify_site
-    for kind in ("slow", "assemble", "verify_site", "deploy"):
-        for child in env.envs(kind):
-            assert not any(key in child for key in STORE_KEYS)
 
 
 def test_token_never_emitted():
@@ -837,8 +817,6 @@ def test_five_cloudflare_failures_open_one_issue():
     assert env.counts["issue_create"] == 1
     created = [call for call in env.calls if call[0] == "issue_create"][0]
     assert pl.ALERT_PAGES in created[1]
-    for name in (*pl.APP_SECRETS[1:], *pl.CLOUDFLARE_SECRETS):
-        assert name not in created[2]
     assert created[2]["GH_REPO"] == "o/r"
     assert created[2]["GH_TOKEN"] == TOKEN
 
@@ -1592,16 +1570,37 @@ def test_invalid_state_key_warns_once():
 
 
 NOTIFY = {"LIVE_NOTIFY_SECRET": "lns", "TELEGRAM_BOT_TOKEN": "tbt", "FCM_SERVICE_ACCOUNT": "{}"}
-UNNEEDED = ("GH_TOKEN", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT")
+SEALING = {"GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY"}
+NEWS = {*SEALING, "GHEYMAT_STATE_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA",
+        "GHEYMAT_AI_SOURCES_MORE"}
+KEYS_OF = {
+    **dict.fromkeys(("npm", "tool", "git", "fetch", "checkout", "gitlog", "push"), set()),
+    **dict.fromkeys(("verify", "verify_site"), {"GHEYMAT_PAYLOAD_KEY"}),
+    **dict.fromkeys(("issue_list", "issue_create"), {"GH_TOKEN"}),
+    "prices": {*SEALING, "GHEYMAT_STATE_KEY", "MARKET_CAPS_KEY"},
+    "slow": {*NEWS, "MARKET_CAPS_KEY", "ENERGY_DATA_KEY"},
+    "news": NEWS,
+    "assemble": SEALING,
+    "deploy": {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"},
+    "notify": {*SEALING, "LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN"},
+}
 
 
-def test_snapshot_children_get_no_deploy_or_message_credentials():
-    loop, env = make(10, **NOTIFY)
-    loop.serve()
-    for kind in ("slow", "prices", "verify", "news"):
-        assert env.envs(kind)
-        for child in env.envs(kind):
-            assert not any(key in child for key in (*UNNEEDED, "LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN"))
+def test_every_program_gets_exactly_the_keys_it_reads():
+    loop, env = make(60, **NOTIFY, GHEYMAT_STATE_KEY="stk")
+    env.script["deploy"] = lambda n: int(n > 2)
+    loop.run()
+    assert pl.SECRETS <= set(loop.environ)
+    assert set(env.kinds()) == set(KEYS_OF)
+    for kind, _, child, *_ in env.calls:
+        assert set(child) & pl.SECRETS == KEYS_OF[kind], kind
+    assert env.envs("deploy")[0]["WRANGLER_SEND_METRICS"] == "false"
+
+
+def test_the_loop_knows_every_key_the_workflow_gives_it():
+    workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/gheymat-latest.yml").read_text()
+    step = workflow[workflow.index("- name: Run loop"):workflow.index("- name: Weekly range shadow")]
+    assert set(re.findall(r"^ +(\w+): .*secrets\.", step, re.M)) == pl.SECRETS
 
 
 def test_messages_go_out_only_after_the_deploy():
@@ -1611,10 +1610,6 @@ def test_messages_go_out_only_after_the_deploy():
     assert kinds.index("notify") > kinds.index("deploy")
     call = [c for c in env.calls if c[0] == "notify"][0]
     assert call[1][-1] == "--notify" and call[3] == pl.NOTIFY_CAP
-    child = call[2]
-    assert child["LIVE_NOTIFY_SECRET"] == "lns" and child["TELEGRAM_BOT_TOKEN"] == "tbt"
-    assert child["GHEYMAT_PAYLOAD_KEY"] == "pk" and child["GHEYMAT_SIGNING_KEY"] == "sk"
-    assert not any(key in child for key in (*UNNEEDED, "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", *STORE_KEYS))
 
 
 @pytest.mark.parametrize("kind", ["deploy", "verify", "verify_site"])

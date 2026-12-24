@@ -129,13 +129,8 @@ def test_runs_without_state_dir():
     assert go(None, Send())
 
 
-def test_snapshot_calls_it_and_workflow_passes_token():
-    snapshot = (ROOT / "tools/gheymat_snapshot.py").read_text()
-    assert "telegram_rates.run(" in snapshot
-    workflow = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    assert "TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.TELEGRAM_BOT_TOKEN || '' }}" in workflow
-    import publish_loop
-    assert "TELEGRAM_BOT_TOKEN" in publish_loop.APP_SECRETS[1:]
+def test_snapshot_calls_it():
+    assert "telegram_rates.run(" in (ROOT / "tools/gheymat_snapshot.py").read_text()
 
 
 def test_persian_digits_only_outside_links(tmp_path):
@@ -184,12 +179,6 @@ def test_corrupt_state_does_not_silence_channel(tmp_path, content):
     send = Send()
     assert go(tmp_path, send)
     assert len(send.texts) == 1
-
-
-def test_wrangler_deploy_env_drops_telegram_token():
-    src = (ROOT / "tools/publish_loop.py").read_text()
-    block = src[src.index("scrub_deploy = ("):src.index("code, output = self.env.run(", src.index("scrub_deploy = ("))]
-    assert '"TELEGRAM_BOT_TOKEN"' in block and '"LIVE_NOTIFY_SECRET"' in block
 
 
 def _with(code, sell, rates=RATES):

@@ -123,6 +123,7 @@ def secrets(monkeypatch):
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf-token")
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "cf-account")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot")
+    monkeypatch.setenv("GH_TOKEN", "gh-token")
     monkeypatch.setenv("MARKET_CAPS_KEY", "caps")
     monkeypatch.setenv("GHEYMAT_STATE_DIR", "elsewhere")
     monkeypatch.delenv("GHEYMAT_PAGES", raising=False)
@@ -190,8 +191,9 @@ def test_the_build_never_writes_plain_files_or_sends_messages(site):
     child = env.envs["build"]
     assert "GHEYMAT_STATE_DIR" not in child
     assert child["GHEYMAT_PLAIN"] == "0"
-    assert "TELEGRAM_BOT_TOKEN" not in child and not child["MARKET_CAPS_KEY"]
-    assert "CLOUDFLARE_API_TOKEN" not in env.envs["gh"] and "GHEYMAT_SIGNING_KEY" not in env.envs["git"]
+    assert "TELEGRAM_BOT_TOKEN" not in child and "MARKET_CAPS_KEY" not in child
+    assert set(env.envs["gh"]) & publish_loop.SECRETS == {"GH_TOKEN"}
+    assert not set(env.envs["git"]) & publish_loop.SECRETS
 
 
 @pytest.mark.parametrize("rows,code", [
