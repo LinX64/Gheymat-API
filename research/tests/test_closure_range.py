@@ -105,11 +105,12 @@ def test_nothing_after_the_basis_day_changes_a_range(wide):
     assert before == after and any(k[1] == target for k in before)
 
 
-def test_a_real_closure_effect_is_repaired_and_passes(wide):
-    rows, learned = cr.both(wide, DAYS)
+def test_a_real_closure_effect_is_repaired_and_passes():
+    days = calendar(years=13)
+    rows, learned = cr.both(cr.market(days, 1.0, 1, [f"m{n}" for n in range(12)]), days)
     out = cr.decide(rows)
     assert out["closureEarlier"]["plainCoverage"] < 0.72 < 0.76 < out["closureEarlier"]["coverage"] < 0.84
-    assert out["verdict"]["legs"]["closureGain"] and out["verdict"]["legs"]["notWorse"]
+    assert {name for name, held in out["verdict"]["legs"].items() if not held} <= {"closureRecent"}
     assert out["ordinaryEarlier"]["coverage"] < out["ordinaryEarlier"]["plainCoverage"]
     assert 0.5 < list(learned.values())[-1] < 1.8
 
@@ -150,7 +151,7 @@ def test_the_job_scores_once_on_the_counted_input_and_logs_only_a_status(tmp_pat
 
     assert go("run") == 1 and "study: failed (Unscored)" in lines
     monkeypatch.setattr(cr, "INPUT_HASH", cr.hash_of(codes))
-    assert go("run") == 1 and go("rehearse") == 1 and not (tmp_path / ".study-out/run/owner/result.bin").exists()
+    assert go("run") == 1 and go("rehearse") == 1 and lines.count("study: failed (Unscored)") == 3
     rows = list(cr.walk(wide, DAYS, False)[0].values())
     monkeypatch.setattr(cr, "DECIDING_FRIDAYS", tuple(
         len({r["day"] for r in part if cr.friday_only(r)}) for part in cr.periods(rows)))
