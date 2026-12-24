@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -180,8 +181,18 @@ def outcome(code: int | None) -> str:
     return "killed" if code in (1, 2) else "error"
 
 
-def run(root: Path, file: str, tests: list[str], chosen: list[dict], names=None, workers: int = 1) -> list[dict]:
+def run(root: Path, file: str, tests: list[str], chosen: list[dict], names, workers: int,
+        slots: threading.Semaphore) -> tuple[list[dict], float]:
     source = (root / file).read_text(encoding="utf-8")
+    spent = []
+
+    def timed(copy: Path, limit: float) -> int | None:
+        with slots:
+            started = time.monotonic()
+            code = run_tests(copy, tests, limit)
+            spent.append(time.monotonic() - started)
+        return code
+
     os.environ["PYTHONHASHSEED"] = "0"
     FORK.set_forkserver_preload(PRELOAD)
     with tempfile.TemporaryDirectory() as scratch:
@@ -192,11 +203,10 @@ def run(root: Path, file: str, tests: list[str], chosen: list[dict], names=None,
             copies.put(copy)
         first = copies.get()
         (first / file).write_text(ast.unparse(ast.parse(source)), encoding="utf-8")
-        started = time.monotonic()
-        code = run_tests(first, tests, 240)
+        code = timed(first, 240)
         if code != 0:
             raise SystemExit(f"baseline failed for {file} with exit {code}")
-        limit = max(20.0, 4 * (time.monotonic() - started))
+        limit = max(20.0, 4 * spent[0])
         copies.put(first)
 
         def one(mutant):
@@ -204,14 +214,14 @@ def run(root: Path, file: str, tests: list[str], chosen: list[dict], names=None,
             try:
                 (copy / file).write_text(mutated_source(source, mutant["index"], names), encoding="utf-8")
                 drop_compiled(copy / file)
-                code = run_tests(copy, tests, limit)
+                code = timed(copy, limit)
                 detail = (copy / ".output").read_text(errors="replace")[-600:] if outcome(code) == "error" else ""
                 return dict(mutant, outcome=outcome(code), code=code, detail=detail)
             finally:
                 copies.put(copy)
 
         with ThreadPoolExecutor(max_workers=copies.qsize()) as pool:
-            return list(pool.map(one, chosen))
+            return list(pool.map(one, chosen)), sum(spent)
 
 
 def changed_lines(diff: str) -> set[int]:
@@ -263,7 +273,8 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
 
 
-def check(target: dict, allow: list[dict], base: str | None, changed: list[str], workers: int) -> tuple[bool, str] | None:
+def check(target: dict, allow: list[dict], base: str | None, changed: list[str], workers: int,
+          slots: threading.Semaphore) -> tuple[bool, str, float] | None:
     file, tests, names = target["file"], target["tests"], target.get("names")
     full = not base or needs_full(changed, tests)
     if not full and file not in changed:
@@ -274,10 +285,10 @@ def check(target: dict, allow: list[dict], base: str | None, changed: list[str],
     if not chosen:
         return None
     try:
-        results = run(ROOT, file, tests, chosen, names, workers)
+        results, spent = run(ROOT, file, tests, chosen, names, workers, slots)
     except SystemExit as error:
-        return False, str(error)
-    return judge(results, file, allow, target["minimum"], full)
+        return False, str(error), 0
+    return *judge(results, file, allow, target["minimum"], full), spent
 
 
 def main(argv=None) -> int:
@@ -289,18 +300,19 @@ def main(argv=None) -> int:
     allow = json.loads((HERE / "allow.json").read_text(encoding="utf-8"))
     changed = git("diff", "--name-only", args.base, "HEAD").split("\n") if args.base else []
     lines, ran, failed = [], 0, 0
-    for name, target in targets.items():
-        started = time.monotonic()
-        verdict = check(target, allow, args.base, changed, args.workers)
-        if verdict is None:
-            line = f"SKIP {name}: nothing relevant changed"
-        else:
-            passed, report = verdict
-            ran += 1
-            failed += not passed
-            line = f"{'PASS' if passed else 'FAIL'} {name} ({time.monotonic() - started:.0f}s): {report}"
-        print(line, flush=True)
-        lines.append(line)
+    slots = threading.Semaphore(args.workers)
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        verdicts = pool.map(lambda target: check(target, allow, args.base, changed, args.workers, slots), targets.values())
+        for name, verdict in zip(targets, verdicts):
+            if verdict is None:
+                line = f"SKIP {name}: nothing relevant changed"
+            else:
+                passed, report, spent = verdict
+                ran += 1
+                failed += not passed
+                line = f"{'PASS' if passed else 'FAIL'} {name} ({spent:.0f}s of tests): {report}"
+            print(line, flush=True)
+            lines.append(line)
     lines.append(f"mutation: {ran} targets run, {failed} failed" if ran else "mutation: skipped, nothing relevant changed")
     print(lines[-1])
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
