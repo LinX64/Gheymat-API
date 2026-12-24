@@ -49,6 +49,7 @@ def night(codes, now=None, minute=31):
     (tehran(SUNDAY, 23, 40), True), (tehran(MONDAY, 7, 59), True), (tehran(MONDAY, 8), False)])
 def test_ranges_are_sealed_only_before_opening(full, now, sealed):
     assert (night(full, now) is not None) is sealed
+    assert lr.forecast({"codes": until(full, SATURDAY)}, evenings(full, SATURDAY, SUNDAY), now, checked=False)
 
 
 def test_nothing_is_sealed_over_a_friday(full):

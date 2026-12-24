@@ -79,9 +79,9 @@ def next_opening(day: date) -> datetime:
     return datetime.combine(after, OPENING, TEHRAN)
 
 
-def forecast(daily: dict, docs: dict, now: datetime) -> dict | None:
+def forecast(daily: dict, docs: dict, now: datetime, checked: bool = True) -> dict | None:
     day = next_day.finished_day(now)
-    codes = next_day.made(daily, docs, day) if now < next_opening(day) else {}
+    codes = next_day.made(daily, docs, day) if not checked or now < next_opening(day) else {}
     return {"basis": day.isoformat(), "made": now.isoformat(), "codes": codes} if codes else None
 
 
@@ -200,7 +200,7 @@ def live(env, log, now: datetime, checked: bool) -> int:
     read = published(hub)
     daily = read("v1/daily.json")
     codes = daily["codes"]
-    made = forecast(daily, {code: read(f"v1/intraday/{code}") or {} for code in codes}, now)
+    made = forecast(daily, {code: read(f"v1/intraday/{code}") or {} for code in codes}, now, checked)
     record, problems, broken = earlier_record(hub, key, now)
     log(f"ranges: earlier record {'has a new problem' if broken else 'has an old problem' if problems else 'ok'}")
     if not checked:
