@@ -78,32 +78,17 @@ ALERT_STORE = "Feed: store failing"
 ALERT_SLOW = "Feed: slow lane stalled"
 ALERT_BUILD = "Feed: build or GitHub publish failing"
 STORE_SECRETS = ("FEED_STORE_KEY_ID", "FEED_STORE_SECRET", "FEED_STORE_BUCKET")
-SNAPSHOT_KEYS = ("MARKET_CAPS_KEY", "ENERGY_DATA_KEY")
-APP_SECRETS = (
-    "GH_TOKEN",
-    "GHEYMAT_PAYLOAD_KEY",
-    "GHEYMAT_SIGNING_KEY",
-    "GHEYMAT_STATE_KEY",
-    "ANTHROPIC_API_KEY",
-    "GHEYMAT_AI_SOURCES",
-    "GHEYMAT_AI_SOURCES_EXTRA",
-    "GHEYMAT_AI_SOURCES_MORE",
-    "MARKET_CAPS_KEY",
-    "ENERGY_DATA_KEY",
-    "LIVE_NOTIFY_SECRET",
-    "FCM_SERVICE_ACCOUNT",
-    "TELEGRAM_BOT_TOKEN",
-    *STORE_SECRETS,
-)
 NEWS_LOG_PREFIXES = ("news:", "::warning::news:", "ai: news")
 NOTIFY_LOG_PREFIXES = ("live-notify:", "telegram-rates:")
 KIND_PATTERN = re.compile(r"[a-z]{1,16}")
 CLOUDFLARE_SECRETS = ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID")
 MESSAGE_SECRETS = ("LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN")
-PARENT_ONLY_SECRETS = ("GH_TOKEN", *CLOUDFLARE_SECRETS, "FCM_SERVICE_ACCOUNT")
-SNAPSHOT_DROPPED = (*PARENT_ONLY_SECRETS, *MESSAGE_SECRETS)
-NOTIFY_DROPPED = (*PARENT_ONLY_SECRETS, "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA",
-                  "GHEYMAT_AI_SOURCES_MORE")
+SEAL_SECRETS = ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY")
+BUILD_SECRETS = (*SEAL_SECRETS, "GHEYMAT_STATE_KEY", "MARKET_CAPS_KEY")
+NEWS_SECRETS = (*SEAL_SECRETS, "GHEYMAT_STATE_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES",
+                "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE")
+SLOW_SECRETS = (*NEWS_SECRETS, "MARKET_CAPS_KEY", "ENERGY_DATA_KEY")
+SECRETS = {"GH_TOKEN", "FCM_SERVICE_ACCOUNT", *SLOW_SECRETS, *MESSAGE_SECRETS, *CLOUDFLARE_SECRETS, *STORE_SECRETS}
 
 
 class Env:
@@ -378,7 +363,7 @@ class Loop:
     def alert(self, title, detail):
         if title in self.alerted:
             return
-        env = self.child_env(*APP_SECRETS[1:], *CLOUDFLARE_SECRETS)
+        env = self.child_env("GH_TOKEN")
         repo = self.environ.get("GITHUB_REPOSITORY", "")
         if repo:
             env["GH_REPO"] = repo
@@ -398,15 +383,13 @@ class Loop:
         else:
             self.say(f"::warning::The alert issue could not be opened (code {code})")
 
-    def child_env(self, *dropped, **extra):
-        child = dict(self.environ)
-        for key in (*STORE_SECRETS, *SNAPSHOT_KEYS, *dropped):
-            child.pop(key, None)
+    def child_env(self, *secrets, **extra):
+        child = {name: value for name, value in self.environ.items() if name in secrets or name not in SECRETS}
         child.update(extra)
         return child
 
-    def run_visible(self, argv, timeout=None, **extra):
-        code, output = self.env.run(argv, env=self.child_env(*SNAPSHOT_DROPPED, **extra), timeout=self.bounded(timeout))
+    def run_visible(self, argv, *secrets, timeout=None):
+        code, output = self.env.run(argv, env=self.child_env(*secrets), timeout=self.bounded(timeout))
         for line in output.splitlines():
             self.say(line)
         return code
@@ -439,7 +422,7 @@ class Loop:
     def tool_works(self):
         code, _ = self.env.run(
             [WRANGLER, "--version"],
-            env=self.child_env(*APP_SECRETS, *CLOUDFLARE_SECRETS, WRANGLER_SEND_METRICS="false"),
+            env=self.child_env(WRANGLER_SEND_METRICS="false"),
             timeout=self.bounded(TOOL_CHECK_CAP),
         )
         return code == 0
@@ -459,7 +442,7 @@ class Loop:
             tried = attempt
             code, _ = self.env.run(
                 install,
-                env=self.child_env(*APP_SECRETS, *CLOUDFLARE_SECRETS),
+                env=self.child_env(),
                 timeout=self.capped(300),
             )
             if code == 0 and self.tool_works():
@@ -606,18 +589,15 @@ class Loop:
     def snapshot_argv(self, *arguments):
         return [self.python, SNAPSHOT, "--out", "dist", *arguments]
 
-    def caps(self):
-        return {key: self.environ.get(key, "") for key in SNAPSHOT_KEYS}
-
     def verify_dist(self):
-        return 0 if self.run_visible([self.python, VERIFY, "dist"]) == 0 else 90
+        return 0 if self.run_visible([self.python, VERIFY, "dist"], "GHEYMAT_PAYLOAD_KEY") == 0 else 90
 
     def build(self):
         if not self.have_dist:
             return 91
         self.env.clear_top("dist", KEPT_IN_DIST)
         self.env.touch("dist/.nojekyll")
-        code = self.run_visible(self.snapshot_argv(), **self.caps())
+        code = self.run_visible(self.snapshot_argv(), *BUILD_SECRETS)
         if code == 0:
             code = self.verify_dist()
         return code
@@ -632,8 +612,8 @@ class Loop:
         backfill = self.environ.get("BACKFILL") or "12"
         code = self.run_visible(
             self.snapshot_argv("--history", "--ai", "--defer-news", "--backfill", backfill, "--pace", "3"),
+            *SLOW_SECRETS,
             timeout=None if left is None else max(1, left - ITERATION_MIN),
-            **self.caps(),
         )
         if code != 0:
             self.say(f"::warning::#{self.iteration} slow lane failed (code {code})")
@@ -657,12 +637,9 @@ class Loop:
         began = self.env.now()
         log = []
         self.env.rmtree("site")
-        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY",
-                          "FCM_SERVICE_ACCOUNT", "GHEYMAT_STATE_KEY")
-        scrub_verify = scrub_assemble + ("GHEYMAT_SIGNING_KEY",)
         steps = (
-            ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*scrub_assemble)),
-            ([self.python, VERIFY, "--site", "site"], self.child_env(*scrub_verify)),
+            ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*SEAL_SECRETS)),
+            ([self.python, VERIFY, "--site", "site"], self.child_env("GHEYMAT_PAYLOAD_KEY")),
         )
         for argv, env in steps:
             code, output = self.env.run(argv, env=env, timeout=self.bounded(None))
@@ -690,24 +667,9 @@ class Loop:
     def deploy_cloudflare(self, now, build_seconds, ready, log):
         deployed = ready
         if ready:
-            scrub_deploy = (
-                "GH_TOKEN",
-                "ANTHROPIC_API_KEY",
-                "GHEYMAT_AI_SOURCES",
-                "GHEYMAT_AI_SOURCES_EXTRA",
-                "GHEYMAT_AI_SOURCES_MORE",
-                "MARKET_CAPS_KEY",
-                "ENERGY_DATA_KEY",
-                "GHEYMAT_SIGNING_KEY",
-                "GHEYMAT_PAYLOAD_KEY",
-                "GHEYMAT_STATE_KEY",
-                "LIVE_NOTIFY_SECRET",
-                "FCM_SERVICE_ACCOUNT",
-                "TELEGRAM_BOT_TOKEN",
-            )
             code, output = self.env.run(
                 [WRANGLER, "pages", "deploy", "site", "--project-name", CLOUDFLARE_PROJECT, "--branch", "master"],
-                env=self.child_env(*scrub_deploy, WRANGLER_SEND_METRICS="false"),
+                env=self.child_env(*CLOUDFLARE_SECRETS, WRANGLER_SEND_METRICS="false"),
                 timeout=self.bounded(DEPLOY_CAP),
             )
             log.extend(output.splitlines())
@@ -803,7 +765,9 @@ class Loop:
             self.say("notify: skipped")
             return
         code, output = self.env.run(
-            self.snapshot_argv("--notify"), env=self.child_env(*NOTIFY_DROPPED), timeout=self.bounded(NOTIFY_CAP)
+            self.snapshot_argv("--notify"),
+            env=self.child_env(*SEAL_SECRETS, *MESSAGE_SECRETS),
+            timeout=self.bounded(NOTIFY_CAP),
         )
         if code != 0:
             self.say(f"::warning::#{self.iteration} message step exit {code}")
@@ -818,7 +782,7 @@ class Loop:
         limit = self.bounded(150)
         code, output = self.env.run(
             self.snapshot_argv("--news-only"),
-            env=self.child_env(*SNAPSHOT_DROPPED, GHEYMAT_NEWS_SECONDS=str(limit)),
+            env=self.child_env(*NEWS_SECRETS, GHEYMAT_NEWS_SECONDS=str(limit)),
             timeout=limit,
         )
         if code != 0:
@@ -971,7 +935,7 @@ class Loop:
         if left is not None and left < FLUSH_MIN:
             return
         verified = (
-            self.env.run([self.python, VERIFY, "dist"], env=self.child_env(), timeout=self.bounded(None))[0] == 0
+            self.env.run([self.python, VERIFY, "dist"], env=self.child_env("GHEYMAT_PAYLOAD_KEY"), timeout=self.bounded(None))[0] == 0
         )
         if verified and self.push_pages("Publish final"):
             self.last_gh = self.env.now()

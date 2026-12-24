@@ -21,7 +21,7 @@ DAILY = "v1/daily.json"
 WAITING = ("queued", "pending", "waiting", "requested")
 WAITING_WITHIN = 600
 KEYS = ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY")
-UNUSED = (*publish_loop.SNAPSHOT_KEYS, *publish_loop.MESSAGE_SECRETS, *publish_loop.STORE_SECRETS,
+UNUSED = (*publish_loop.MESSAGE_SECRETS, *publish_loop.STORE_SECRETS, "MARKET_CAPS_KEY", "ENERGY_DATA_KEY",
           "FCM_SERVICE_ACCOUNT", "ANTHROPIC_API_KEY", "GHEYMAT_SOURCES", "GHEYMAT_STATE_DIR")
 REFUSED = 3
 
@@ -50,7 +50,7 @@ def blocks(run: dict, now: float) -> bool:
 def check_runs(loop, allow_unknown: bool) -> None:
     code, output = loop.env.run(
         ["gh", "run", "list", "-R", REPO, "--workflow", WORKFLOW, "--limit", "20", "--json", "status,createdAt"],
-        env=loop.child_env(*publish_loop.APP_SECRETS[1:], *publish_loop.CLOUDFLARE_SECRETS),
+        env=loop.child_env("GH_TOKEN"),
         timeout=30,
     )
     try:
@@ -76,7 +76,7 @@ def restore(loop, state: Path | None) -> None:
     code, _ = loop.env.run(
         ["git", "clone", "-q", "--depth", "1", "--single-branch", "--branch", "gh-pages",
          f"https://github.com/{REPO}.git", "dist"],
-        env=loop.child_env(*publish_loop.APP_SECRETS, *publish_loop.CLOUDFLARE_SECRETS), timeout=300,
+        env=loop.child_env(), timeout=300,
     )
     if code != 0:
         raise Refused("the saved state could not be downloaded")

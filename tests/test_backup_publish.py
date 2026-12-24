@@ -190,7 +190,7 @@ def test_the_build_never_writes_plain_files_or_sends_messages(site):
     child = env.envs["build"]
     assert "GHEYMAT_STATE_DIR" not in child
     assert child["GHEYMAT_PLAIN"] == "0"
-    assert "TELEGRAM_BOT_TOKEN" not in child and not child["MARKET_CAPS_KEY"]
+    assert "TELEGRAM_BOT_TOKEN" not in child and "MARKET_CAPS_KEY" not in child
     assert "CLOUDFLARE_API_TOKEN" not in env.envs["gh"] and "GHEYMAT_SIGNING_KEY" not in env.envs["git"]
 
 
