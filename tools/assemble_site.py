@@ -13,6 +13,7 @@ import car_photos
 import site_versions
 import verify_sealed
 from gheymat_seal import EnvelopeError, MAX_STATE_BYTES, Sealer, finite, open_envelope
+from times import iso
 
 ROOT_ONLY = ("health",)
 DROP = (".git", ".nojekyll", "_headers", "versions.json", "archive")
@@ -106,7 +107,7 @@ def assemble(src: Path, out: Path, sealer: Sealer, registry: list[dict] | None =
             raise SystemExit(f"assemble_site: {vid} expects documents but none were written")
     root_d = src / "d"
     orphans = [f for f in root_d.iterdir() if f.is_file() and f.name not in claimed] if root_d.is_dir() else []
-    now_iso = now_iso or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = now_iso or iso(datetime.now(timezone.utc))
     (out / "versions.json").write_text(
         json.dumps(site_versions.registry_document(now_iso, registry), separators=(",", ":")), encoding="utf-8")
     (out / "_headers").write_text(site_versions.headers_text(registry), encoding="utf-8")

@@ -5,6 +5,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from values import is_number
+
 KINDS = ("status", "challenge", "format", "token", "timeout", "diverge", "frozen")
 COOL_STEPS = (900, 1800, 3600, 7200)
 MAX_RETRY_AFTER = 7200
@@ -53,7 +55,7 @@ def new_state():
 
 
 def _num(value, default=0):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not is_number(value):
         return default
     if value != value or value in (float("inf"), float("-inf")):
         return default

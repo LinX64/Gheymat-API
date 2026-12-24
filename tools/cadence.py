@@ -1,6 +1,7 @@
 import datetime
 
-TEHRAN_OFFSET = datetime.timedelta(hours=3, minutes=30)
+from times import TEHRAN_OFFSET
+
 PEAK, MID, NIGHT = "peak", "mid", "night"
 
 DAY_START = 9
@@ -76,10 +77,6 @@ def in_night_slot(epoch):
 
 def in_window(epoch):
     return in_day_window(epoch) or in_night_slot(epoch)
-
-
-def iso(moment):
-    return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def next_day_open(epoch, horizon_hours=24 * 8):

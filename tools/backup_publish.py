@@ -1,5 +1,4 @@
 import argparse
-import datetime
 import json
 import os
 import shutil
@@ -13,6 +12,7 @@ import verify_sealed
 from assemble_site import read_sealed
 from gheymat_seal import Sealer
 from price_story_post import SITE
+from times import parsed
 
 REPO = "LinX64/Gheymat-API"
 WORKFLOW = "gheymat-latest.yml"
@@ -38,7 +38,7 @@ def check_secrets(environ, deploy: bool) -> None:
 
 
 def created_at(run: dict) -> float:
-    return datetime.datetime.fromisoformat(run["createdAt"].replace("Z", "+00:00")).timestamp()
+    return parsed(run["createdAt"]).timestamp()
 
 
 def blocks(run: dict, now: float) -> bool:

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gheymat_ai
 import gheymat_forecast as fc
 from gheymat_seal import Sealer, load_published
+from times import iso
 
 
 RECENT_SKILL_WEEKS = 52
@@ -90,7 +91,7 @@ def main(argv=None) -> int:
         print("could not read v1/daily.json (no plain copy, and keys missing or wrong)", file=sys.stderr)
         return 2
     today = date.fromisoformat(args.today) if args.today else gheymat_ai.default_today()
-    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    generated_at = iso(datetime.now(timezone.utc))
     print("\n".join(report(daily, today, generated_at, args.method)))
     return 0
 

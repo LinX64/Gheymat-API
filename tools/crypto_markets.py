@@ -9,6 +9,7 @@ import requests
 import endpoints
 import usd_ticker
 from archive_store import write_atomic
+from values import positive
 
 LOGICAL = "v1/crypto/markets"
 CAPS_SECONDS = 86400
@@ -25,8 +26,8 @@ def _rows(items, key: str, separator: str, high: str, low: str, volume: str, cha
         code = wanted.get(item.get(key)) if isinstance(item, dict) else None
         if code is None:
             continue
-        top, bottom = usd_ticker.positive(item.get(high)), usd_ticker.positive(item.get(low))
-        traded, last = usd_ticker.positive(item.get(volume)), usd_ticker.positive(item.get("last"))
+        top, bottom = positive(item.get(high)), positive(item.get(low))
+        traded, last = positive(item.get(volume)), positive(item.get("last"))
         try:
             moved = round(float(item.get(change)) * scale, 2)
         except (TypeError, ValueError, OverflowError):

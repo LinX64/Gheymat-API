@@ -14,7 +14,8 @@ import requests
 import cadence
 import endpoints
 import headline_log
-from usd_ticker import positive
+from times import parsed
+from values import positive
 
 FLAG = "GHEYMAT_PRICE_CHECK"
 FILE_NAME = "price-check.bin"
@@ -39,7 +40,7 @@ def pure_gram_share(doc) -> float | None:
     price = positive(doc["price"])
     if price is None or doc["symbol"] != "XAU" or doc["currency"] != "USD":
         return None
-    age = time.time() - datetime.fromisoformat(doc["updatedAt"].replace("Z", "+00:00")).timestamp()
+    age = time.time() - parsed(doc["updatedAt"]).timestamp()
     return price * PURITY / OUNCE_GRAMS if abs(age) <= MAX_AGE else None
 
 

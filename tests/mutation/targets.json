@@ -1,4 +1,18 @@
 {
+  "gheymat_forecast": {
+    "file": "tools/gheymat_forecast.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_forecast.py"
+    ]
+  },
+  "gheymat_blend": {
+    "file": "tools/gheymat_blend.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_blend.py"
+    ]
+  },
   "crypto_markets": {
     "file": "tools/crypto_markets.py",
     "minimum": 100,
@@ -44,9 +58,7 @@
     "minimum": 100,
     "tests": [
       "tests/test_limits_live_guard.py",
-      "tests/test_live_guard.py",
-      "tests/test_live_first.py",
-      "tests/test_price_guard.py"
+      "tests/test_live_guard.py"
     ]
   },
   "rate_checks": {
@@ -55,6 +67,20 @@
     "tests": [
       "tests/test_limits_checks.py",
       "tests/test_rate_checks.py"
+    ]
+  },
+  "times": {
+    "file": "tools/times.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_times.py"
+    ]
+  },
+  "values": {
+    "file": "tools/values.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_values.py"
     ]
   },
   "usd_ticker": {
@@ -74,8 +100,7 @@
       "tests/test_gheymat_seal.py",
       "tests/test_sealed_vectors.py",
       "tests/test_limits_seal.py",
-      "tests/test_invalid_values.py",
-      "tests/test_verify_sealed.py"
+      "tests/test_invalid_values.py"
     ]
   },
   "verify_sealed": {
@@ -85,16 +110,14 @@
       "tests/test_verify_sealed.py",
       "tests/test_limits_seal.py",
       "tests/test_assemble_site.py",
-      "tests/test_invalid_values.py",
-      "tests/test_feed_sync.py"
+      "tests/test_invalid_values.py"
     ]
   },
   "window": {
     "file": "tools/window.py",
     "minimum": 100,
     "tests": [
-      "tests/test_window_scripts.py",
-      "tests/test_window_fixture.py"
+      "tests/test_window_scripts.py"
     ]
   },
   "cadence": {
@@ -102,18 +125,14 @@
     "minimum": 100,
     "tests": [
       "tests/test_limits_checks.py",
-      "tests/test_cadence.py",
-      "tests/test_window_fixture.py",
-      "tests/test_window_scripts.py"
+      "tests/test_cadence.py"
     ]
   },
   "feed_history": {
     "file": "tools/feed_history.py",
     "minimum": 100,
     "tests": [
-      "tests/test_limits_history.py",
-      "tests/test_archive_closes.py",
-      "tests/test_sources.py"
+      "tests/test_limits_history.py"
     ],
     "names": [
       "ARCHIVE_START",
@@ -146,11 +165,7 @@
     "tests": [
       "tests/test_limits_sources.py",
       "tests/test_limits_history.py",
-      "tests/test_limits_price_guard.py",
-      "tests/test_price_guard.py",
-      "tests/test_live_first.py",
-      "tests/test_gheymat_snapshot.py",
-      "tests/test_sources.py"
+      "tests/test_limits_price_guard.py"
     ],
     "names": [
       "_cells",
@@ -190,10 +205,7 @@
     "file": "tools/feed_guard.py",
     "minimum": 100,
     "tests": [
-      "tests/test_limits_price_guard.py",
-      "tests/test_price_guard.py",
-      "tests/test_live_first.py",
-      "tests/test_gheymat_snapshot.py"
+      "tests/test_limits_price_guard.py"
     ],
     "names": [
       "_wild",
@@ -229,8 +241,7 @@
     "file": "tools/gheymat_snapshot.py",
     "minimum": 100,
     "tests": [
-      "tests/test_limits_sources.py",
-      "tests/test_live_first.py"
+      "tests/test_limits_sources.py"
     ],
     "names": [
       "refusal"

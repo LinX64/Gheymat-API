@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from archive_store import write_atomic
 from gheymat_seal import subkey
+from times import iso
 
 FILE_NAME = "headline-log.jsonl"
 MAX_ROWS = 2000
@@ -132,7 +133,7 @@ def read_rows(state_dir, key: bytes, path: Path | None = None) -> list[dict]:
 
 def append(state_dir, rows: list[dict], key: bytes, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(timezone.utc)
-    stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = iso(now)
     kept = read_rows(state_dir, key)
     aside = aside_path(state_dir)
     try:
