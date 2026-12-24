@@ -30,6 +30,6 @@ If only 2 or 3 fails, the result is "not robust", which is a fail. (changed) At 
 
 (changed) A pass is provisional; a gain at or below zero at #221's 24-day look withdraws it.
 
-**One run.** (changed) Rerun the same command only if no score was produced. No tuning.
+**One run.** (changed) Rerun the same command only if no score was produced. No tuning. The job itself refuses to score when a kept result of an earlier run exists or when it cannot tell. It also stops unscored unless it finds exactly the usable days of the recount: 141 open days and 23 weekdays without a coin change.
 
-**Readings that decide nothing.** Each coin; days after a closure and ordinary days; the recorded and the published part; 0.5 replaced by 1; (changed) the stamp-only version; (changed) nights when no coin had changed for 3 hours before 20:30, scored apart from the others.
+**Readings that decide nothing.** Each coin; days after a closure and ordinary days; the recorded and the published part; 0.5 replaced by 1; (changed) the stamp-only version; (changed) nights when no coin had changed for 3 hours before 20:30, scored apart from the others; (changed) the score without dips: a dip is an open day on which tether and the coins both fell, followed by a next usable open day on which both rose, and both days are left out. A short false drop in the source would look like skill on both.
