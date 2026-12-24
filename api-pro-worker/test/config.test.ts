@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +71,14 @@ describe("fill-config", () => {
     expect(text).toContain(`SIGNING_PUBLIC_KEYS = '${keys}'`);
     expect((await run(file)).status).toBe(0);
   });
+  it("starts both scripts with node", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "node-")), "wrangler.toml");
+    writeFileSync(file, readFileSync(join(__dirname, "..", "wrangler.toml"), "utf8"));
+    const env = { PATH: process.env.PATH ?? "", KV_NAMESPACE_ID: kv, SIGNING_PUBLIC_KEYS: keys };
+    const start = (name: string) => spawnSync("node", [join(__dirname, "..", "scripts", name), file], { env }).status;
+    expect(start("fill-config.mjs")).toBe(0);
+    expect(start("check-config.mjs")).toBe(0);
+  });
   it("refuses missing or malformed values", async () => {
     expect((await attempt({})).status).toBe(1);
     expect((await attempt({ KV_NAMESPACE_ID: kv })).status).toBe(1);
@@ -81,7 +90,8 @@ describe("fill-config", () => {
 describe("reissue", () => {
   const reissue = (args: string[]) => runScript(() => import("../scripts/reissue.mjs"), args);
   it("prints the steps that revoke the previous key of the subscription", async () => {
-    const { out } = await reissue(["pro", "cus_1", "sub_1"]);
+    const { status, out } = await reissue(["pro", "cus_1", "sub_1"]);
+    expect(status).toBe(0);
     expect(out).toContain('sub:sub_1');
     expect(out).toContain("revoked");
     expect(out.indexOf("OLD=")).toBeLessThan(out.indexOf('"sub:sub_1" "'));

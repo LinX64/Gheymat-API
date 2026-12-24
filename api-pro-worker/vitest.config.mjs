@@ -5,6 +5,7 @@ export default defineConfig({
     coverage: {
       include: ["src/**", "scripts/**"],
       reporter: ["text", "json-summary"],
+      reportOnFailure: true,
       thresholds: { perFile: true, lines: 80 },
     },
   },
