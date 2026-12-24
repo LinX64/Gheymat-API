@@ -761,3 +761,43 @@ def test_coin_hooks_run_only_behind_their_switches(tmp_path, monkeypatch, sealin
     assert ("v1/ai/forecast/azadi" in store.docs) is publishing
     assert ("coins" in archive_records(tmp_path)[0]) is (sealing or publishing)
     assert summary["published"] == ["usd"]
+
+
+def test_publish_keeps_the_order_of_its_reads_and_writes(monkeypatch):
+    events = []
+
+    def note(name, code, result=None):
+        events.append(f"{name} {code}")
+        return result
+
+    build = stub_build(withhold=("ccc",))
+    track = ai.forecast_track
+    monkeypatch.setattr(ai.fc, "build_forecast", lambda code, *a, **k: note("build", code, build(code, *a, **k)))
+    monkeypatch.setattr(ai.gheymat_blend, "expected_methods", lambda ctx: {"stub-method"})
+    monkeypatch.setattr(ai.forecast_confidence, "safe_confidence", lambda doc, *a: note("confidence", doc["code"]))
+    monkeypatch.setattr(track, "score_code", lambda state, code, *a: note("score", code))
+    monkeypatch.setattr(track, "build_track", lambda state, code, *a: note("track", code, []))
+    monkeypatch.setattr(track, "record_forecast", lambda state, doc, log: note("record", doc["code"]))
+    monkeypatch.setattr(track, "flush", lambda *a: note("flush", "all"))
+    monkeypatch.setattr(ai, "publish_coins", lambda *a: note("coins", "all"))
+    monkeypatch.setattr(ai, "safe_summary", lambda *a: note("summary", "all", {}))
+    pts = stub_points(date(2026, 11, 8))
+    store = Store()
+    put_history(store, date(2026, 11, 8))
+    store.write("v1/ai/forecast/aaa", build("aaa", pts, None, "earlier")[0])
+    summary = ai.publish(daily_from({"aaa": pts, "bbb": pts, "ccc": pts}),
+                         lambda logical, doc: note("write", logical[3:], store.write(logical, doc)),
+                         lambda logical: note("load", logical[3:], store.load(logical)),
+                         NOW, clock=lambda: note("clock", "now", 0.0), log=quiet, crypto_codes=("btc",))
+    assert summary == {"published": ["aaa", "bbb", "btc"], "rebuilt": 2, "resealed": 1, "withheld": {"ccc": "history"}}
+    assert events == [
+        "clock now",
+        "clock now", "score aaa", "load ai/forecast/aaa", "confidence aaa", "write ai/forecast/aaa", "record aaa",
+        "clock now", "score bbb", "load ai/forecast/bbb", "build bbb", "track bbb", "confidence bbb",
+        "write ai/forecast/bbb", "record bbb",
+        "clock now", "score ccc", "load ai/forecast/ccc", "build ccc",
+        "clock now", "clock now", "load history/btc", "score btc", "load ai/forecast/btc", "build btc",
+        "confidence btc", "write ai/forecast/btc", "record btc",
+        "coins all", "flush all",
+        "load history/usd", "load history/gram", "load history/emami", "load ai/brief", "summary all", "write ai/brief",
+    ]

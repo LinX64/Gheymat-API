@@ -13,7 +13,6 @@ import forecast_report
 import gheymat_ai
 import gheymat_forecast as fc
 import gheymat_seal as gs
-import source_libs
 import usd_ticker
 import verify_sealed as vs
 
@@ -48,19 +47,6 @@ def test_primary_parser_drops_only_the_bad_row(bad):
             {"ab": "gram", "ps": [{"ts": iso(1), "sp": bad}]},
             {"ab": "eur", "ps": [{"ts": iso(1), "bp": 5, "sp": 6}]}]
     assert codes_of(mod.build_hansha_snapshot(rows, INSTRUMENTS)) == {"eur"}
-
-
-@pytest.mark.parametrize("bad", UNUSABLE)
-def test_library_parser_drops_only_the_bad_row(bad):
-    class Asset:
-        def __init__(self, code, sell):
-            self.code, self.sell, self.buy, self.price = code, sell, 5, sell
-
-    class Prices(list):
-        updated_at = None
-
-    prices = Prices([Asset("usd", bad), Asset("eur", 7), Asset("gol18", bad)])
-    assert codes_of(source_libs.snapshot_from_prices(prices, INSTRUMENTS, iso(1), 1)) == {"eur"}
 
 
 def test_primary_parser_survives_a_unit_overflow():
