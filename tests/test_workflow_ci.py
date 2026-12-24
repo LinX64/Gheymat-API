@@ -63,7 +63,7 @@ def test_a_node_worker_requires_line_coverage_of_its_source_file(worker):
 def test_the_paid_api_worker_measures_coverage_of_each_file():
     config = (ROOT / "api-pro-worker/vitest.config.mjs").read_text()
     assert 'include: ["src/**", "scripts/**"]' in config
-    assert "thresholds: { perFile: true, lines: 80 }" in config
+    assert "thresholds: { perFile: true, lines: 80, statements: 80 }" in config
     assert "run: npm test -- --coverage\n" in TEXT
     package = (ROOT / "api-pro-worker/package.json").read_text()
     assert re.search(r'"@vitest/coverage-v8": "\d+\.\d+\.\d+"', package)
