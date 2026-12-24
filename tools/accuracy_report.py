@@ -590,12 +590,12 @@ def run(env, now: float, log, clock) -> int:
         return 0
     feed_dir = env.get("REPORT_FEED_DIR", FEED_DIR)
     copy_log(feed_dir, env, log)
-    deploys = deploy_times.report(feed_dir, now, log)
     pub = (env.get("GHEYMAT_OWNER_PUBKEY") or "").strip()
     if pub and not valid_public_key(pub):
         log("report: skipped (invalid key)")
         _emit(env, report=False, evaluated=False)
         return 0
+    deploys = deploy_times.report(feed_dir, now, log)
     try:
         with tempfile.TemporaryDirectory() as work:
             daily = fetch_daily(env, work)
