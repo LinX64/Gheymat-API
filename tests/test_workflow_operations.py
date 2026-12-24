@@ -1,7 +1,4 @@
-import os
 import re
-import subprocess
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -114,61 +111,53 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
     assert "needs: test\n" in jobs(OPERATIONS)["deploy"]
 
 
-def test_required_checks_always_report():
+def steps(job):
+    parts = re.split(r"^      - name: (.+)\n", jobs(CHECKS)[job], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_a_pull_request_shows_exactly_three_checks_that_always_report():
     head = CHECKS.split("\njobs:\n")[0]
     assert "  pull_request:\n    branches: [develop, master]\n" in head
-    assert "paths" not in head
-    for name in ("checks", "node", "workflows", "api-pro-worker"):
-        assert not re.search(r"^    (if|needs):", jobs(CHECKS)[name], re.M), name
+    assert "paths" not in head and "matrix" not in CHECKS
+    assert list(jobs(CHECKS)) == ["checks", "workers", "mutation"]
+    for name in ("checks", "workers"):
+        assert condition(jobs(CHECKS)[name]) is None
+    assert condition(jobs(CHECKS)["mutation"]) == "github.event_name != 'push'"
+    for name, body in jobs(CHECKS).items():
+        assert not re.search(r"^    needs:", body, re.M) and "\n    timeout-minutes: 5\n" in body
         assert name not in jobs(OPERATIONS)
 
 
-@pytest.mark.parametrize("event,base,expected", [
-    ("pull_request", "develop", True),
-    ("pull_request", "master", False),
-    ("push", None, False),
-    ("schedule", None, True),
-    ("workflow_dispatch", None, True),
+def test_nothing_checked_before_was_dropped():
+    commands = {
+        "checks": ["ruff check --output-format=concise tools tests", "--cov-fail-under=95", '/actionlint" -color'],
+        "workers": ["node --test scheduler/test/*.test.js", "node --test giveaway/test/*.test.js",
+                    "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test",
+                    "npx --no-install wrangler deploy --dry-run"],
+        "mutation": ["python tests/mutation/mutate.py"],
+    }
+    for job, expected in commands.items():
+        for command in expected:
+            assert command in jobs(CHECKS)[job], command
+
+
+@pytest.mark.parametrize("job,names", [
+    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
+    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Typecheck", "Paid API Worker tests",
+                 "Bundle without install scripts"]),
 ])
-def test_mutation_is_considered_only_where_it_ran_before(event, base, expected):
-    assert holds(condition(jobs(CHECKS)["changes"]), {"github.event_name": event, "github.base_ref": base}) is expected
-    mutate = jobs(CHECKS)["mutate"]
-    assert "needs: changes\n" in mutate and condition(mutate) == "needs.changes.outputs.run == 'true'"
-    assert "    - cron: '17 2 * * 6'\n" in CHECKS and "  workflow_dispatch:\n" in CHECKS
+def test_every_independent_step_runs_after_an_earlier_failure(job, names):
+    for name in names:
+        assert re.search(r"^        if: \$\{\{ !cancelled\(\)", steps(job)[name], re.M), name
+    assert "continue-on-error" not in jobs(CHECKS)[job]
 
 
-def changed_paths(tmp_path, path, event):
-    def git(*args):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
-                       cwd=tmp_path, check=True, capture_output=True)
-
-    git("init", "-q")
-    git("commit", "-q", "--allow-empty", "-m", "base")
-    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / path).write_text("x\n")
-    git("add", path)
-    git("commit", "-q", "-m", "change")
-    out = tmp_path / "output"
-    script = textwrap.dedent(jobs(CHECKS)["changes"].split("run: |\n")[1].split("\n\n")[0])
-    subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, check=True,
-                   env={**os.environ, "EVENT": event, "GITHUB_OUTPUT": str(out)})
-    return out.read_text().strip()
-
-
-@pytest.mark.parametrize("path,expected", [
-    ("README.md", "run=false"),
-    ("docs/notes.md", "run=false"),
-    ("api-pro-worker/requirements.txt", "run=false"),
-    (".github/workflows/report.yml", "run=false"),
-    ("tools/a.py", "run=true"),
-    ("tests/a.py", "run=true"),
-    ("requirements-dev.txt", "run=true"),
-    (".github/actions/a/action.yml", "run=true"),
-    (".github/workflows/ci.yml", "run=true"),
-])
-def test_mutation_runs_only_for_code_changes(tmp_path, path, expected):
-    assert changed_paths(tmp_path, path, "pull_request") == expected
-
-
-def test_a_scheduled_or_manual_mutation_run_ignores_the_paths(tmp_path):
-    assert changed_paths(tmp_path, "README.md", "schedule") == "run=true"
+def test_mutation_runs_once_per_head():
+    head = CHECKS.split("\njobs:\n")[0]
+    assert "cancel-in-progress: true" in head and "github.event.pull_request.number" in head
+    assert "    - cron: '17 2 * * 6'\n" in head and "  workflow_dispatch:\n" in head
+    body = jobs(CHECKS)["mutation"]
+    assert "fetch-depth: 2\n" in body
+    assert "github.event_name == 'pull_request' && 'HEAD^1' || ''" in body
+    assert condition(steps("mutation")["Mutation check"].replace("        if:", "    if:")) == "github.base_ref != 'master'"

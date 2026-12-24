@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import multiprocessing
 import os
 import queue
 import re
@@ -17,6 +18,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+FORK = multiprocessing.get_context("forkserver")
+PRELOAD = ["__main__", "pytest", "requests", "bs4", "cryptography.hazmat.primitives.ciphers.aead",
+           "cryptography.hazmat.primitives.asymmetric.ed25519"]
 IGNORE = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", ".pytest_cache", "*.pyc")
 SWAPS = {
     ast.Lt: (ast.LtE, ast.GtE), ast.LtE: (ast.Lt, ast.Gt), ast.Gt: (ast.GtE, ast.LtE), ast.GtE: (ast.Gt, ast.Lt),
@@ -125,19 +129,34 @@ def mutated_source(source: str, index: int, names=None) -> str:
     return ast.unparse(tree)
 
 
+def session(copy: str, tests: list[str]) -> None:
+    os.setsid()
+    os.chdir(copy)
+    sys.path.insert(0, copy)
+    sys.argv = ["pytest"]
+    sys.dont_write_bytecode = True
+    for key in [k for k in os.environ if k.startswith("GITHUB_")]:
+        del os.environ[key]
+    os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    quiet = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(quiet, 1)
+    os.dup2(quiet, 2)
+    import pytest
+    sys.exit(pytest.main(["-x", "-q", "-p", "no:cacheprovider", f"--basetemp={Path(copy) / '.basetemp'}", *tests]))
+
+
 def run_tests(copy: Path, tests: list[str], timeout: float) -> int | None:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
-    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0")
-    command = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider",
-               f"--basetemp={copy / '.basetemp'}", *tests]
-    process = subprocess.Popen(command, cwd=copy, env=env, start_new_session=True,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = FORK.Process(target=session, args=(str(copy), tests))
+    process.start()
+    process.join(timeout)
+    if process.exitcode is not None:
+        return process.exitcode
     try:
-        return process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        return None
+    except ProcessLookupError:
+        process.kill()
+    process.join()
+    return None
 
 
 def outcome(code: int | None) -> str:
@@ -150,6 +169,8 @@ def outcome(code: int | None) -> str:
 
 def run(root: Path, file: str, tests: list[str], chosen: list[dict], names=None, workers: int = 1) -> list[dict]:
     source = (root / file).read_text(encoding="utf-8")
+    os.environ["PYTHONHASHSEED"] = "0"
+    FORK.set_forkserver_preload(PRELOAD)
     with tempfile.TemporaryDirectory() as scratch:
         copies = queue.Queue()
         for number in range(min(workers, max(len(chosen), 1))):
@@ -225,29 +246,51 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
 
 
+def check(target: dict, allow: list[dict], base: str | None, changed: list[str], workers: int) -> tuple[bool, str] | None:
+    file, tests, names = target["file"], target["tests"], target.get("names")
+    full = not base or needs_full(changed, tests)
+    if not full and file not in changed:
+        return None
+    chosen = mutants((ROOT / file).read_text(encoding="utf-8"), names)
+    if not full:
+        chosen = on_lines(chosen, changed_lines(git("diff", "-U0", base, "HEAD", "--", file)))
+    if not chosen:
+        return None
+    try:
+        results = run(ROOT, file, tests, chosen, names, workers)
+    except SystemExit as error:
+        return False, str(error)
+    return judge(results, file, allow, target["minimum"], full)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("target")
     parser.add_argument("--base")
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args(argv)
-    target = json.loads((HERE / "targets.json").read_text(encoding="utf-8"))[args.target]
+    targets = json.loads((HERE / "targets.json").read_text(encoding="utf-8"))
     allow = json.loads((HERE / "allow.json").read_text(encoding="utf-8"))
-    file, tests, names = target["file"], target["tests"], target.get("names")
-    chosen = mutants((ROOT / file).read_text(encoding="utf-8"), names)
-    full = not args.base or needs_full(git("diff", "--name-only", args.base, "HEAD").split("\n"), tests)
-    if not full:
-        chosen = on_lines(chosen, changed_lines(git("diff", "-U0", args.base, "HEAD", "--", file)))
-    if not chosen:
-        print(f"{file}: 0 mutants on changed lines")
-        return 0
-    passed, report = judge(run(ROOT, file, tests, chosen, names, args.workers), file, allow, target["minimum"], full)
-    print(report)
+    changed = git("diff", "--name-only", args.base, "HEAD").split("\n") if args.base else []
+    lines, ran, failed = [], 0, 0
+    for name, target in targets.items():
+        started = time.monotonic()
+        verdict = check(target, allow, args.base, changed, args.workers)
+        if verdict is None:
+            line = f"SKIP {name}: nothing relevant changed"
+        else:
+            passed, report = verdict
+            ran += 1
+            failed += not passed
+            line = f"{'PASS' if passed else 'FAIL'} {name} ({time.monotonic() - started:.0f}s): {report}"
+        print(line, flush=True)
+        lines.append(line)
+    lines.append(f"mutation: {ran} targets run, {failed} failed" if ran else "mutation: skipped, nothing relevant changed")
+    print(lines[-1])
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(f"```\n{report}\n```\n")
-    return 0 if passed else 1
+            handle.write("```\n" + "\n".join(lines) + "\n```\n")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
