@@ -11,8 +11,17 @@ import car_photos
 import gheymat_markets as mk
 import site_versions
 
-ALLOWED = ("CC0", "Public domain", "CC BY 2.0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 2.0", "CC BY-SA 3.0",
-           "CC BY-SA 3.0 de", "CC BY-SA 4.0")
+LICENCE_PATHS = {
+    "CC0": "publicdomain/zero/1.0",
+    "Public domain": "publicdomain/mark/1.0",
+    "CC BY 2.0": "licenses/by/2.0",
+    "CC BY 3.0": "licenses/by/3.0",
+    "CC BY 4.0": "licenses/by/4.0",
+    "CC BY-SA 2.0": "licenses/by-sa/2.0",
+    "CC BY-SA 3.0": "licenses/by-sa/3.0",
+    "CC BY-SA 3.0 de": "licenses/by-sa/3.0/de",
+    "CC BY-SA 4.0": "licenses/by-sa/4.0",
+}
 DENA = "دنا پلاس MT6"
 
 
@@ -34,9 +43,9 @@ def test_every_file_exists_is_small_and_is_named_after_its_content():
 
 def test_every_photo_has_an_allowed_licence_and_full_credit():
     for photo in car_photos.mapping()["photos"].values():
-        assert photo["licence"] in ALLOWED
         assert photo["author"] and "unknown" not in photo["author"].lower()
-        assert photo["licenceUrl"].startswith("https://creativecommons.org/")
+        expected = f"https://creativecommons.org/{LICENCE_PATHS[photo['licence']]}"
+        assert photo["licenceUrl"].removesuffix("/deed.en") == expected
         assert photo["source"].startswith("https://commons.wikimedia.org/wiki/File:")
 
 
