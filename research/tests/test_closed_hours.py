@@ -167,6 +167,32 @@ def test_no_effect_does_not_pass():
     assert out["primary"]["nextDay"]["passes"] is False
 
 
+def test_a_price_that_never_moves_does_not_stop_the_study(strong):
+    codes = {**strong["codes"], "gerami": {d: [None, 5000] for d in strong["codes"]["gerami"]}}
+    out = ch.study({**strong, "codes": codes})
+    assert out["primary"]["nextDay"]["byCode"]["gerami"]["recent"]["gains"]["middleVsnoChange"]["gain"] is None
+
+
+def test_repeated_days_keep_the_move_that_built_up():
+    first, repeated, opened = (date(2026, 12, d) for d in (7, 8, 9))
+    prices = {first: 100.0, repeated: 100.0, opened: 110.0}
+    world = ch.World([(t, 2000.0 if t < ch.at(repeated, (0, 0)) else 2200.0)
+                      for t, _ in flat_candles(stamp(2026, 12, 1), stamp(2026, 12, 12))])
+    pairs = ch.daily_pairs(prices, [first, opened], world, ch.COIN_CLOSE, [repeated, opened])
+    assert [p["day"] for p in pairs] == [repeated, opened]
+    assert pairs[1]["last"] == first and pairs[1]["world"] == pytest.approx(math.log(1.1))
+
+
+def test_the_weekly_shift_is_also_scored_around_no_change():
+    row = {"beta": 0.5, "world": 0.02, "bands": {"shift": [9] * 3, "default": [8] * 3, "noChange": [-0.1, 0.0, 0.1]}}
+    out, = ch.around_no_change([row])
+    assert out["bands"] == {"shift": pytest.approx([-0.09, 0.01, 0.11]), "noChange": [-0.1, 0.0, 0.1]}
+
+
+def test_the_rehearsal_keeps_no_result(strong):
+    assert ch.rehearse(strong) == {}
+
+
 def test_the_check_reports_no_forecast_error(strong):
     body = ch.check(strong)
     assert set(body) == {"weekdays", "fridays", "history", "world", "timing", "liveDays"}
@@ -191,8 +217,8 @@ def test_the_log_shows_only_a_status(tmp_path, monkeypatch, strong):
     source.write_text(json.dumps(strong))
     key = "CQ" + "A" * 41 + "="
     assert ch.main(["check", str(source)], {ch.STUDY_KEY: key}, lines.append) == 0
-    assert lines == ["study: check sealed 1"]
+    assert lines[0].startswith("study: check sealed 1 seconds ") and len(lines) == 1
     assert (tmp_path / ".study-out/check/study/result.bin").is_file()
     source.write_text("{}")
     assert ch.main(["run", str(source)], {}, lines.append) == 1
-    assert lines[1:] == ["study: failed (KeyError)", "study: run sealed 0"]
+    assert lines[1] == "study: failed (KeyError)" and lines[2].startswith("study: run sealed 0 ")

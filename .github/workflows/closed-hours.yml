@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
-      CHECK: "off"
+      REHEARSE: "on"
       RUN: "off"
     steps:
       - name: Checkout
@@ -38,19 +38,19 @@ jobs:
           pytest -q -n auto research/tests
 
       - name: Read the inputs
-        if: env.CHECK == 'on' || env.RUN == 'on'
+        if: env.REHEARSE == 'on' || env.RUN == 'on'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_SIGNING_KEY: ${{ secrets.GHEYMAT_SIGNING_KEY }}
         run: python research/closed_hours.py fetch "$RUNNER_TEMP/inputs.json"
 
-      - name: Check the inputs
-        if: env.CHECK == 'on'
+      - name: Rehearse with made-up world prices
+        if: env.REHEARSE == 'on'
         env:
           GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
           STUDY_PUBKEY: e185oBRLiMmCKj9G1FPLVll6xabiA4zwU8uikAU9AHI=
-        run: python research/closed_hours.py check "$RUNNER_TEMP/inputs.json"
+        run: python research/closed_hours.py rehearse "$RUNNER_TEMP/inputs.json"
 
       - name: Study
         if: env.RUN == 'on'

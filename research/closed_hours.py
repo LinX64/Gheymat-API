@@ -111,9 +111,10 @@ def last_close(prices: dict, sessions: list[date], day: date) -> date | None:
     return last
 
 
-def daily_pairs(prices: dict, sessions: list[date], world: World, clock: tuple[int, int]) -> list[dict]:
+def daily_pairs(prices: dict, sessions: list[date], world: World, clock: tuple[int, int],
+                targets: list[date] | None = None) -> list[dict]:
     out = []
-    for day in sessions:
+    for day in targets or sessions:
         last = last_close(prices, sessions, day)
         if last is None or day not in prices:
             continue
@@ -203,10 +204,13 @@ def gain(rows: list[dict], method: str, reference: str, key: str) -> dict:
         for a, b in picked[:len(pairs)]:
             base += a
             other += b
-        draws.append(1 - other / base)
+        if base:
+            draws.append(1 - other / base)
+    if not draws:
+        return {"gain": None, "low": None, "high": None, "skipped": DRAWS}
     draws.sort()
     return {"gain": 1 - sum(b for _, b in pairs) / sum(a for a, _ in pairs),
-            "low": fc.quantile(draws, 0.025), "high": fc.quantile(draws, 0.975)}
+            "low": fc.quantile(draws, 0.025), "high": fc.quantile(draws, 0.975), "skipped": DRAWS - len(draws)}
 
 
 def right_sign(rows: list[dict]) -> dict:
@@ -303,16 +307,21 @@ def live_check(live: dict, sessions: list[date], world: World, betas: dict) -> d
     return found
 
 
+def around_no_change(rows: list[dict]) -> list[dict]:
+    return [{**r, "bands": {"shift": [v + r["beta"] * r["world"] for v in r["bands"]["noChange"]],
+                            "noChange": r["bands"]["noChange"]}} for r in rows]
+
+
 def usable(codes: dict) -> dict:
     closes = {code: [c for c in fc.clean_series(gheymat_ai.points_from_series(series)) if c[0] <= HISTORY_END]
               for code, series in sorted(codes.items())}
     return {code: rows for code, rows in closes.items() if len(rows) >= MIN_CLOSES}
 
 
-def group_rows(closes: dict, sessions: list[date], world: World, clock: tuple[int, int]):
+def group_rows(closes: dict, sessions: list[date], world: World, clock: tuple[int, int], targets=None):
     next_day, weekly, betas, jumps = [], [], {}, {}
     for code, rows in closes.items():
-        pairs = daily_pairs(dict(rows), sessions, world, clock)
+        pairs = daily_pairs(dict(rows), sessions, world, clock, targets)
         betas[code] = Betas(pairs)
         jumps[code] = sum(abs(p["local"]) > MAX_MOVE for p in pairs)
         next_day += next_day_rows(code, pairs, betas[code])
@@ -330,9 +339,10 @@ def study(data: dict) -> dict:
         next_day, weekly, betas, jumps = group_rows(chosen, sessions, world, clock)
         out[group] = {"sessions": len(sessions), "jumpsLeftOut": jumps,
                       "nextDay": judge(next_day, ("noChange",), ("middle",)),
-                      "weekly": judge(weekly, ("default", "noChange"), ("middle", "range"))}
+                      "weekly": judge(weekly, ("default", "noChange"), ("middle", "range")),
+                      "weeklyAroundNoChange": judge(around_no_change(weekly), ("noChange",), ("middle", "range"))}
         if coins:
-            repeated, _, _, _ = group_rows(chosen, any_change, world, clock)
+            repeated, _, _, _ = group_rows(chosen, sessions, world, clock, any_change)
             out[group]["nextDayWithRepeatedDays"] = judge(repeated, ("noChange",), ("middle",))
             out["live"] = live_check(data["live"], sessions, world, betas)
     return out
@@ -359,6 +369,15 @@ def check(data: dict) -> dict:
             "timing": {code: timing(data["codes"].get(code, {}), data["live"].get(code, [])) for code in TIMING_CODES},
             "liveDays": {code: {d.isoformat(): [len(p), clock_text(p[0][0]), clock_text(p[-1][0])]
                                 for d, p in by_local_day(points).items()} for code, points in data["live"].items()}}
+
+
+def rehearse(data: dict) -> dict:
+    rng, level, made = random.Random(DRAW_SEED), 0.0, []
+    for start, _ in data["world"]:
+        level += rng.gauss(0, 0.002)
+        made.append((start, math.exp(level)))
+    study({**data, "world": made})
+    return {}
 
 
 def friday_changes(codes: dict) -> dict:
@@ -469,17 +488,19 @@ def seal(body: dict, env, folder: Path) -> int:
 
 def main(argv=None, env=None, log=print) -> int:
     command, source = (sys.argv[1:] if argv is None else argv)[:2]
+    started = time.monotonic()
     env = os.environ if env is None else env
     try:
         if command == "fetch":
             return fetch(env, Path(source), log)
         data = json.loads(Path(source).read_text(encoding="utf-8"))
-        body, code = {"check": check, "run": study}[command](data), 0
+        body, code = {"check": check, "rehearse": rehearse, "run": study}[command](data), 0
     except (Exception, SystemExit) as e:
         log(f"study: failed ({type(e).__name__})")
         body, code = {"failed": traceback.format_exc()}, 1
     if command != "fetch":
-        log(f"study: {command} sealed {seal(body, env, Path('.study-out') / command)}")
+        sealed = seal(body, env, Path(".study-out") / command) if body else 0
+        log(f"study: {command} sealed {sealed} seconds {time.monotonic() - started:.0f}")
     return code
 
 
