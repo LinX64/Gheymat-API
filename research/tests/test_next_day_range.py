@@ -132,3 +132,8 @@ def test_the_log_shows_only_a_status(tmp_path, monkeypatch):
     assert lines[0].startswith("study: failed (") and lines[1].startswith("study: run sealed 1 seconds ")
     assert (tmp_path / ".study-out/run/owner/result.bin").is_file()
     assert json.loads(source.read_text()) == []
+
+
+def test_the_study_is_off_and_seals_to_the_owner_only():
+    text = (ROOT / ".github/workflows/range-study.yml").read_text()
+    assert 'STEP: "off"' in text and "STUDY_PUBKEY" not in text

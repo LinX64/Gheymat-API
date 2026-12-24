@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
-      STEP: run
+      STEP: "off"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +47,6 @@ jobs:
         if: env.STEP != 'off'
         env:
           GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
-          STUDY_PUBKEY: FtWLt5nhb+XGBNUX+nKKAyJbaulHyvLi7atMDAeVuDk=
         run: python research/next_day_range.py "$STEP" "$RUNNER_TEMP/inputs.json"
 
       - name: Upload the owner's sealed result
@@ -57,15 +56,5 @@ jobs:
           name: range-study-owner
           path: .study-out/*/owner/result.bin
           retention-days: 90
-          if-no-files-found: ignore
-          include-hidden-files: true
-
-      - name: Upload the study's sealed result
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: range-study-study
-          path: .study-out/*/study/result.bin
-          retention-days: 1
           if-no-files-found: ignore
           include-hidden-files: true

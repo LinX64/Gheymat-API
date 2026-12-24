@@ -39,7 +39,7 @@ DRAWS = 20000
 DRAW_SEED = 20261224
 SATURDAY = 5
 WORKERS = 4
-OWNER_KEY, STUDY_KEY = "GHEYMAT_OWNER_PUBKEY", "STUDY_PUBKEY"
+OWNER_KEY = "GHEYMAT_OWNER_PUBKEY"
 
 
 def closes_of(codes: dict) -> dict:
@@ -256,7 +256,7 @@ def fetch(env, target: Path, log, http=requests) -> int:
 
 def seal(body: dict, env, folder: Path) -> int:
     payload, sealed = json.dumps(body, default=str).encode("utf-8"), 0
-    for name in (OWNER_KEY, STUDY_KEY):
+    for name in (OWNER_KEY,):
         key = (env.get(name) or "").strip()
         if accuracy_report.valid_public_key(key):
             accuracy_report._write_atomic(folder / name.split("_")[-2].lower() / "result.bin",
