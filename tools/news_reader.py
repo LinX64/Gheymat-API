@@ -82,13 +82,14 @@ def evening_missing(docs: dict, day: date, problems: list[str]) -> bool:
             or not any(found and dr.local(found[1]).time() >= dr.METAL_COMPLETE for found in closes))
 
 
-def saved_history(day: date, problems: list[str]) -> tuple[dict, list[date]]:
+def saved_history(day: date, problems: list[str]) -> tuple[dict, dict, list[date]]:
     daily, docs = dr.saved_inputs(day, problems)
     if evening_missing(docs, day, problems):
         raise dr.NotReady("the evening close is missing")
     history = {code: dr.used_history(code, daily, docs[code], day) for codes in GROUPS.values() for code in codes}
+    archive = {code: dr.used_history(code, daily, {}, day) for code in history}
     coins = {code: {date.fromisoformat(d): p for d, p in history[code].items()} for code in fc.COINS}
-    return history, dr.open_days(coins)
+    return history, archive, dr.open_days(coins)
 
 
 def headlines(env, start: datetime, close: datetime, now: datetime) -> list[list]:
@@ -161,13 +162,14 @@ def month_spend(records: list[dict], now: datetime) -> float:
                if dr.made_at(r).astimezone(timezone.utc).strftime("%Y-%m") == month)
 
 
-def outcomes(records: list[dict], history: dict, days: list[date], day: date) -> dict:
+def outcomes(records: list[dict], archive: dict, days: list[date]) -> dict:
+    end = date.fromisoformat(min(max(series, default=date.min.isoformat()) for series in archive.values()))
     done = {target for r in records for target in r["outcomes"]}
-    levels = {name: dict(level(history, codes, days)) for name, codes in GROUPS.items()}
+    levels = {name: dict(level(archive, codes, days)) for name, codes in GROUPS.items()}
     out: dict = {}
     for record in records:
         target, basis = date.fromisoformat(record["day"]), date.fromisoformat(record["basisDay"])
-        if target > day or record["day"] in done or not record["answer"]:
+        if target > end or record["day"] in done or not record["answer"]:
             continue
         out[record["day"]] = {}
         for name, found in levels.items():
@@ -259,10 +261,10 @@ def record(env, log, now: datetime, hub: dr.GitHub, http, live: bool) -> int:
         return 0
     if live and (problems or month_spend(records, now) + WORST_USD > CAP_USD):
         raise dr.NotReady("spend cannot be read" if problems else "the monthly cap is reached")
-    history, days = saved_history(day, problems)
+    history, archive, days = saved_history(day, problems)
     data, known = inputs(env, day, now, history, days)
     request = request_body(data)
-    happened = outcomes(records, history, days, day)
+    happened = outcomes(records, archive, days)
     reply = ask(http, key, request) if live else {"answer": MADE_UP, "usage": None, "cost": 0.0, "stop": "dry"}
     body = {"day": target.isoformat(), "made": now.isoformat(), "basisDay": days[-1].isoformat(), "late": late,
             "model": MODEL, "request": request, "odds": known, **reply,

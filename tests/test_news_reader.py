@@ -89,6 +89,15 @@ def add_points(*days, step=1000):
         base.write(f"v1/intraday/{code}", {"points": [*doc["points"], *added]})
 
 
+def add_daily(*days):
+    daily = nr.dr.saved("v1/daily.json")
+    for code, series in daily["codes"].items():
+        doc = nr.dr.saved(f"v1/intraday/{code}")
+        for day in (base.MONDAY, base.MONDAY + timedelta(days=1), base.WEDNESDAY, *days):
+            series[day.isoformat()] = [None, nr.dr.own_closes(doc, code, day)[day][0]]
+    base.write("v1/daily.json", daily)
+
+
 def news_at(day):
     base.headline(day, 22, f"n{day}")
 
@@ -96,6 +105,7 @@ def news_at(day):
 def test_the_next_run_adds_what_happened_and_scores_one_unit_per_day():
     read()
     add_points(THURSDAY, FRIDAY)
+    add_daily(THURSDAY)
     news_at(THURSDAY)
     read(base.tehran(SATURDAY, 1), hub=base.Hub(kept()))
     found = body(SATURDAY)
@@ -106,10 +116,19 @@ def test_the_next_run_adds_what_happened_and_scores_one_unit_per_day():
     assert found["looks"]["lean"] == {"days": 1}
 
 
+def test_a_day_not_yet_in_the_daily_history_is_scored_later():
+    read()
+    add_points(THURSDAY, FRIDAY)
+    news_at(THURSDAY)
+    read(base.tehran(SATURDAY, 1), hub=base.Hub(kept()))
+    assert body(SATURDAY)["outcomes"] == {}
+
+
 def test_a_closed_market_day_is_left_out_of_the_score():
     read()
     news_at(THURSDAY)
     add_points(THURSDAY, FRIDAY, step=0)
+    add_daily(THURSDAY)
     read(base.tehran(SATURDAY, 1), hub=base.Hub(kept()))
     assert body(SATURDAY)["outcomes"] == {"2026-12-24": {}}
     assert nr.daily_gains([body(THURSDAY), body(SATURDAY)])["lean"] == []
