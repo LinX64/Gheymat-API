@@ -6,7 +6,7 @@ The workflow's own window step stays authoritative. It still decides whether to 
 
 ## Why
 
-GitHub's scheduler fires rarely, so a self-starting chain could go quiet for long stretches. The Worker's cron runs every minute and starts a run whenever the window is open and none is active. Runs never start each other, and a run outside the window just ends. After a failed run the Worker's backoff means recovery takes about 10 minutes. Only a run that published nothing ends red and makes the Worker wait about 10 minutes. A channel alarm alone (one channel failed 5 times in a row) keeps the run green, so publishing continues.
+GitHub's scheduler fires rarely, so a self-starting chain could go quiet for long stretches. The Worker's cron runs every minute and starts a run whenever the window is open and none is active. Runs never start each other, and a run outside the window just ends. Only a run that published nothing ends red. After one red run the Worker waits 2 minutes, so a single hiccup leaves no long gap. After two in a row it waits 10 minutes. A channel alarm alone (one channel failed 5 times in a row) keeps the run green, so publishing continues.
 
 ## Shape
 
@@ -41,7 +41,7 @@ All times are Tehran time.
 
 - Inside the window (day window or a night slot), each minute: if any run of the publish workflow is active (created in the last 10 minutes and not completed), do nothing (`active`).
 - In the day window, if the only open run has started and the last finished run did not fail, dispatch one more (`queued`). The workflow runs one at a time, so it waits for the current run. Nothing is queued behind a red run, but a run that was already waiting still starts. The backoff below applies once that one has ended red too.
-- If the newest run ended red or timed out in the last 10 minutes, wait (`backoff`), so a persistent failure does not become one red run a minute.
+- If the newest run ended red or timed out, wait (`backoff`): 2 minutes after a single failure, 10 minutes when the run before it failed too. That way a persistent failure does not become one red run a minute.
 - Otherwise dispatch the workflow on `master` (`dispatched`). Outside the window it makes no calls (`closed`).
 - Any `error:*` result makes the cron invocation fail, so it shows as a failure in the Worker's Cron Events. `error:401` or `error:403` usually means the token expired.
 - `HOURS` in `wrangler.toml` mirrors the repository variable `GHEYMAT_HOURS`. Change both together.
