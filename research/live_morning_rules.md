@@ -1,0 +1,61 @@
+# Morning forecast for 18K gold and five gold coins: the live test
+
+Written and pushed before the first scored day, 26 December 2026. Nothing ships from this branch. After the tag `morning-test-1` the rules, weights and looks stay as they are.
+
+## Why live
+
+- 18K gold: this forecast passed its test on past data on 24 December 2026 (branch `feat/gold-night-study`). It still has to beat "no change" live.
+- Coins: the forecast needs prices from the evening and the night. Past years hold only one price a day, so only days recorded from now on can test it.
+
+## Prices
+
+- The hourly prices that the nightly sealed record keeps for every code. They come from one source with one clock.
+- World gold is measured by a gold-backed token that trades all day and all week, once an hour.
+- The price at a time is the newest one at or before it, at most 3 hours old. Without one, that code is left out for the day.
+- A move or a forecast above 25% is a wrong price or a wrong unit and is left out.
+
+## Open days
+
+All times are Tehran time. A day counts when it is not a Friday and the price of at least one coin at 20:45 differs from its price at 08:00. The first possible day is 26 December 2026. A night without a record loses its days for good; nothing is filled in later.
+
+## 18K gold
+
+- Made at 08:00 on day R: last price of the day before x exp(0.3 x move of world gold from 22:00 to 08:00).
+- Compared with "no change", which is the last price of the day before. Target: the last price of day R.
+- Gain = 1 - (sum of the forecast's absolute errors) / (sum of the no-change absolute errors), errors as logs.
+- **It passes when the gain over the first 24 open days is above zero.**
+- If not, the live condition is not met and gold is not shown. The record runs on to 72 open days. The gain over all 72 then goes to the owner, who decides. There is no other look.
+- What 24 days can tell: if the gain seen on past data is real, about 7 of 10 tries pass. Without any effect about 3 of 10 pass. So this check finds a fault in live use; the proof is the test on past data.
+
+## Five gold coins
+
+- Made at 08:00 on day R for each coin. Start: the coin's price at 08:00, and the hour when that price first appeared. A coin that has rested for more than 5 days, or whose last change is not in the record, is left out for the day.
+- Signal: half the sum of three moves from that hour to 08:00, as logs: 18K gold, world gold and tether. A coin's value can be followed through 18K gold, or through world gold and tether together. The signal is the average of the two.
+- Forecast = start x exp(0.2 x signal). Target: the coin's price at 20:45 on day R.
+- The error of a day is the average over its coins, for the forecast and for "no change". Gain as above.
+- Looks after exactly 60, 120 and 240 open days, each over all days from the first one.
+- **It passes at the first look whose 99% interval of the gain is above zero.** The interval uses blocks of 5 open days and the t distribution.
+- If no look passes, the idea is dropped.
+
+Chance to pass by each look, from made-up markets built on the learning days:
+
+| True effect | 60 days | 120 days | 240 days |
+|---|---|---|---|
+| None | 2% | 3% | 3% |
+| So small that the forecast gains nothing | 3% | 5% | 6% |
+| Half of what the learning days show | 8% | 17% | 33% |
+| Three quarters | 20% | 52% | 91% |
+| All of it | 46% | 92% | 100% |
+
+Effects usually shrink on new days, so the first look is more likely to stay open than to pass.
+
+## Where the choices come from
+
+- Weights, hours and the form of the signal come only from 20 October 2025 to 4 July 2026. Several forms, and weights from 0.1 to 0.8, were tried there. The low weight was taken because it is the easiest to prove, not because it gained the most.
+- 12 November to 23 December 2026 is not scored. Earlier tests had already compared coins with world gold or tether on those days.
+
+## What a pass means
+
+A forecast made at 08:00 for the same evening is better than the last known price. It is not a forecast made the day before, and it says nothing about how large the gain is for a reader.
+
+The job prints how many days and looks there are, never a score between looks. Results are sealed for the owner.
