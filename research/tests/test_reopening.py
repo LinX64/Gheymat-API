@@ -33,7 +33,7 @@ def made(link=0.5, clock=24):
             last = i
         levels.append(level)
     coins = pd.DataFrame({code: np.exp(np.array(levels) + n) for n, code in enumerate(study.COINS)}, span)
-    closes = coins.assign(usd=coins.emami, gram=coins.emami, eur=coins.emami)
+    closes = coins.assign(usd=coins.emami, eur=coins.emami)
     daily = coins.assign(usdt=np.exp(tether))
     daily["btc"] = daily.usdt * world.reindex(study.at_local(span, clock)).to_numpy()
     stamps = study.at_local(span, 23)

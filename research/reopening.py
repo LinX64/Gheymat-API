@@ -190,7 +190,7 @@ def readings(closes: pd.DataFrame, tether: pd.Series, rows: pd.DataFrame, opened
              "without the hole": rows[~rows.day.between(*HOLE)],
              **{code: rows[rows.code == code] for code in COINS},
              **{str(year): part for year, part in rows.groupby(rows.day.dt.year)},
-             **{code: reopenings(closes, tether, opened, [code]) for code in ("usd", "gram")}}
+             "dollar": reopenings(closes, tether, opened, ["usd"])}
     return {**{name: score(part) for name, part in parts.items() if len(part)}, "weight one": score(rows, weight=1)}
 
 
