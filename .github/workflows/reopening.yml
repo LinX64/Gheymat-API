@@ -38,7 +38,7 @@ jobs:
 
       - name: Study tests
         run: |
-          ruff check --output-format=concise research
+          ruff check --output-format=concise --extend-per-file-ignores 'research/tests/**:S101' research
           pytest -q -n auto research/tests
 
       - name: No earlier result
