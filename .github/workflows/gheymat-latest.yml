@@ -138,7 +138,6 @@ jobs:
           GHEYMAT_WEEKLY_SHADOW: ${{ vars.GHEYMAT_WEEKLY_SHADOW }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
-          GHEYMAT_SIGNING_KEY: ${{ secrets.GHEYMAT_SIGNING_KEY }}
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           GHEYMAT_STATE_DIR: .feed-state
 
@@ -148,7 +147,6 @@ jobs:
         run: timeout 12 python tools/forecast_learner.py
         env:
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
-          GHEYMAT_SIGNING_KEY: ${{ secrets.GHEYMAT_SIGNING_KEY }}
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           GHEYMAT_STATE_DIR: .feed-state
 

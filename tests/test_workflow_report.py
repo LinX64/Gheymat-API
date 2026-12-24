@@ -82,10 +82,10 @@ def test_report_secrets_only_in_build_step():
     body = job("report")
     before = body.split("- name: Build report")[0]
     step = body.split("- name: Build report")[1].split("- name: Upload report")[0]
-    for name in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "GHEYMAT_OWNER_PUBKEY"):
+    for name in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_OWNER_PUBKEY"):
         assert name in step
-    for name in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY"):
-        assert name not in before
+    assert "GHEYMAT_PAYLOAD_KEY" not in before
+    assert "GHEYMAT_SIGNING_KEY" not in TEXT
     assert "GHEYMAT_OWNER_PUBKEY" not in before
     assert TEXT.count("GHEYMAT_OWNER_PUBKEY") == step.count("GHEYMAT_OWNER_PUBKEY")
 
