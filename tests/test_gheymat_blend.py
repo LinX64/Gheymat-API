@@ -245,7 +245,7 @@ def picked(monkeypatch, pick):
 
 
 def variant(band):
-    return {"band": band, "mape": 1.0, "naive": 2.0, "suffix": "usd", "signals": [{"key": "x"}],
+    return {"band": band, "mape": 1.0, "naive": 2.0, "skilled": True, "suffix": "usd", "signals": [{"key": "x"}],
             "coverage": 0.81, "weeks": 77}
 
 

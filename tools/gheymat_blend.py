@@ -277,6 +277,7 @@ def choose(code, series, returns, signal_ctx, baseline_weeks, basis_date, method
         "weeks": summary["n"],
         "mape": summary["medianErr"] * 100,
         "naive": summary["medianNaiveErr"] * 100,
+        "skilled": fc.beats_no_change(weeks),
         "signals": [signal_entry(best["spec"], x)],
         "metrics": best["metrics"],
     }

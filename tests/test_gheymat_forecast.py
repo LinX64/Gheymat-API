@@ -138,10 +138,26 @@ def test_shock_beyond_history_is_withheld_by_sanity_gate():
     assert doc is None and reason == "sanity"
 
 
-def test_skill_rule_falls_back_to_no_change():
-    assert fc.apply_skill(101.0, 100.0, mape=1.9, naive_mape=2.1) == 101.0
-    assert fc.apply_skill(101.0, 100.0, mape=2.1, naive_mape=2.1) == 100.0
-    assert fc.apply_skill(101.0, 100.0, mape=2.5, naive_mape=2.1) == 100.0
+def skill_weeks(count, err, naive_err):
+    return [{"err": err, "naiveErr": naive_err}] * count
+
+
+@pytest.mark.parametrize(("weeks", "skilled"), [
+    ([], False),
+    (skill_weeks(60, 0.019, 0.021), True),
+    (skill_weeks(60, 0.021, 0.021), False),
+    (skill_weeks(60, 0.025, 0.021), False),
+    (skill_weeks(200, 0.010, 0.020) + skill_weeks(52, 0.022, 0.019), False),
+    (skill_weeks(200, 0.025, 0.020) + skill_weeks(52, 0.010, 0.019), False),
+    (skill_weeks(30, 0.022, 0.019) + skill_weeks(52, 0.010, 0.019), True),
+])
+def test_middle_needs_skill_overall_and_recently(weeks, skilled):
+    assert fc.beats_no_change(weeks) is skilled
+
+
+def test_middle_without_skill_is_the_basis_price():
+    assert fc.apply_skill(101.0, 100.0, skilled=True) == 101.0
+    assert fc.apply_skill(101.0, 100.0, skilled=False) == 100.0
 
 
 def test_quantile_interpolates():
