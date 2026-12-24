@@ -37,21 +37,6 @@ jobs:
           ruff check --output-format=concise research
           pytest -q -n auto research/tests
 
-      - name: Rehearsal
-        if: github.event_name == 'pull_request'
-        env:
-          STUDY_PUBKEY: gtub29jC4xV5ha9OzjzoYFebDfVKCt2JCisjW0rT0V0=
-        run: python research/rehearse.py
-
-      - name: Keep the sealed rehearsal
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: morning-rehearsal
-          path: rehearsal.bin
-          retention-days: 1
-          if-no-files-found: error
-
       - name: Score
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
