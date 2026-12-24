@@ -4,7 +4,7 @@ import base64
 import binascii
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -132,7 +132,7 @@ def read_rows(state_dir, key: bytes, path: Path | None = None) -> list[dict]:
 
 
 def append(state_dir, rows: list[dict], key: bytes, now: datetime | None = None) -> list[dict]:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = iso(now)
     kept = read_rows(state_dir, key)
     aside = aside_path(state_dir)

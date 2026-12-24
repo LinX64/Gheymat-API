@@ -88,8 +88,8 @@ def test_run_writes_matching_schema_and_is_idempotent():
     store = {}
     insts = [{"code": "btc", "kind": "crypto", "quote": "usd"}, {"code": "usd", "kind": "currency", "quote": "toman"}]
     sess = Sess(Resp(KRAKEN))
-    load = lambda k: store.get(k)
-    write = lambda k, o: store.__setitem__(k, o)
+    load = store.get
+    write = store.__setitem__
     assert ch.run(sess, insts, DAILY, load, write, today="2026-01-04", pace=0) == 1
     snap = dict(store)
     assert set(store) == {"v1/history/btc", "v1/longhistory/btc"}

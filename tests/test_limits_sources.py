@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -7,7 +7,7 @@ import live_guard
 import feed_sources
 from test_live_first import mod
 
-AT = datetime(2026, 11, 7, 12, 0, 0, tzinfo=timezone.utc)
+AT = datetime(2026, 11, 7, 12, 0, 0, tzinfo=UTC)
 LIVE, PRIMARY = mod.LIVE_NAME, mod.PRIMARY_NAME
 
 
@@ -188,7 +188,7 @@ def test_merging_follows_the_instrument_order():
     assert feed_sources.merge_rates(direct, [{"code": "low"}], CALC) == [{"code": "low"}, {"code": "direct"}]
 
 
-DAY = datetime(2026, 12, 23, 0, 0, 3, tzinfo=timezone.utc).timestamp()
+DAY = datetime(2026, 12, 23, 0, 0, 3, tzinfo=UTC).timestamp()
 
 
 class Feed:

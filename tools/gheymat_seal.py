@@ -11,7 +11,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
+from collections.abc import Mapping
 
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -102,7 +102,7 @@ class Sealer:
         self.path_key, self.enc_key = derive_keys(self.payload_key)
 
     @classmethod
-    def from_env(cls) -> "Sealer | None":
+    def from_env(cls) -> Sealer | None:
         pk = os.environ.get("GHEYMAT_PAYLOAD_KEY")
         sk = os.environ.get("GHEYMAT_SIGNING_KEY")
         if not pk or not sk:

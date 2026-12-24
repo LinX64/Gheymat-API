@@ -1,4 +1,5 @@
 
+import contextlib
 import json
 import os
 import re
@@ -77,7 +78,7 @@ def load_state(path, now):
     try:
         if not path or not isinstance(path, str) or _unsafe_path(path):
             return new_state()
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             raw = json.load(fh)
         if not isinstance(raw, dict):
             return new_state()
@@ -118,10 +119,8 @@ def save_state(path, state):
         return False
     finally:
         if tmp is not None:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp)
-            except OSError:
-                pass
 
 
 def is_quiet(state, now):
@@ -181,7 +180,7 @@ def status_line(outcome, kind=None, fp=None):
     if outcome == "ok":
         return "live: ok fp=%s" % (str(fp)[:12] if fp is not None else "")
     if outcome == "failed":
-        return "live: failed %s" % kind
+        return f"live: failed {kind}"
     if outcome == "blocked":
-        return "live: blocked %s" % kind
+        return f"live: blocked {kind}"
     return "live: quiet"

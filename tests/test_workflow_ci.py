@@ -12,13 +12,13 @@ MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest
 
 
 def test_pytest_step_prints_python_coverage_with_an_exact_pin():
-    match = re.search(r"- name: Tests \(.*Python only\)\n(.*?)(?=\n      - name:)", TEXT, re.S)
+    match = re.search(r"- name: Tests \(.*Python only\)\n(.*?)(?=\n      - name:)", TEXT, re.DOTALL)
     assert match
     step = match.group(1)
     assert "pytest -q -n auto --durations=15 --cov=tools --cov-report=term-missing --cov-fail-under=95\n" in step + "\n"
     assert "COVERAGE_CORE: sysmon\n" in step
     assert "pytest" not in (ROOT / "requirements.txt").read_text()
-    assert re.search(r"^pytest-cov==\d+\.\d+\.\d+", (ROOT / "requirements-dev.txt").read_text(), re.M)
+    assert re.search(r"^pytest-cov==\d+\.\d+\.\d+", (ROOT / "requirements-dev.txt").read_text(), re.MULTILINE)
 
 
 @pytest.mark.parametrize("name", ["requirements", "requirements-dev"])
@@ -30,7 +30,7 @@ def test_every_python_dependency_is_pinned_and_hashed(name):
         assert re.match(r"[A-Za-z0-9_.-]+==[^ ]+", entry) and "--hash=sha256:" in entry, entry
     for line in (ROOT / f"{name}.in").read_text().split("\n"):
         if line and not line.startswith("-"):
-            assert "==" in line and re.search(rf"^{re.escape(line)} ", lock, re.M), line
+            assert "==" in line and re.search(rf"^{re.escape(line)} ", lock, re.MULTILINE), line
 
 
 def test_installs_require_hashes():
@@ -40,7 +40,7 @@ def test_installs_require_hashes():
 
 
 def test_pull_requests_install_and_start_the_deploy_tool():
-    step = re.search(r"- name: Deploy tool\n(.*?)(?=\n      - name:|\n  [a-z-]+:\n)", TEXT, re.S).group(1)
+    step = re.search(r"- name: Deploy tool\n(.*?)(?=\n      - name:|\n  [a-z-]+:\n)", TEXT, re.DOTALL).group(1)
     assert "npm ci --ignore-scripts --prefix tools/wrangler\n" in step
     assert "tools/wrangler/node_modules/.bin/wrangler --version" in step
 
@@ -72,7 +72,8 @@ def test_the_paid_api_worker_measures_coverage_of_each_file():
 def test_the_javascript_linter_reads_every_file_and_is_pinned():
     config = json.loads((ROOT / "biome.json").read_text())
     assert config["files"]["includes"][0] == "**/*.{js,mjs,cjs,ts}"
-    assert config["linter"] == {"rules": {"preset": "recommended"}}
+    long_functions = {"noExcessiveLinesPerFunction": {"level": "error", "options": {"maxLines": 60}}}
+    assert config["linter"] == {"rules": {"preset": "recommended", "complexity": long_functions}}
     package = (ROOT / "api-pro-worker/package.json").read_text()
     assert re.search(r'"@biomejs/biome": "\d+\.\d+\.\d+"', package)
 
@@ -109,7 +110,7 @@ def test_the_loop_ends_before_its_step_is_killed():
 def test_the_publish_install_includes_the_page_parser():
     lock = (ROOT / "requirements.txt").read_text()
     for name in ("beautifulsoup4", "soupsieve", "typing-extensions"):
-        assert re.search(rf"^{name}==\d", lock, re.M), name
+        assert re.search(rf"^{name}==\d", lock, re.MULTILINE), name
 
 
 def test_the_worker_deploy_job_runs_no_install_scripts_or_checks():

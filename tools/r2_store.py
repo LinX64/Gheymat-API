@@ -69,7 +69,7 @@ def sign_v4(method, host, path, query, headers, payload_hash, amz_date, signer):
     out["x-amz-date"] = amz_date
     out["x-amz-content-sha256"] = payload_hash
     out["authorization"] = authorization_header(
-        method, path, query, {k: v for k, v in out.items()}, payload_hash, amz_date, signer
+        method, path, query, dict(out.items()), payload_hash, amz_date, signer
     )
     return {("Authorization" if name == "authorization" else name): value for name, value in out.items()}
 

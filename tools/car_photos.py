@@ -19,8 +19,8 @@ def attached(groups: list[dict]) -> tuple[list[dict], dict]:
     known, used, out = mapping(), {}, []
     for group in groups:
         rows = []
-        for row in group["rows"]:
-            row = {key: value for key, value in row.items() if key != "photo"}
+        for source in group["rows"]:
+            row = {key: value for key, value in source.items() if key != "photo"}
             slug = known["names"].get(row["name"]["fa"])
             if slug:
                 photo = known["photos"][slug]

@@ -15,7 +15,7 @@ class Reader:
     public_key: dict[int, Ed25519PublicKey]
 
     @classmethod
-    def from_env(cls) -> "Reader | None":
+    def from_env(cls) -> Reader | None:
         raw = os.environ.get("GHEYMAT_PAYLOAD_KEY")
         if not raw:
             return None

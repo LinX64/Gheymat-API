@@ -175,7 +175,7 @@ def test_nothing_is_reported_replaced_without_both_sources(quiet_guard):
 
 def test_a_rejected_live_source_reports_no_replacements(quiet_guard):
     base = {f"c{i}": 100 for i in range(6)}
-    out, replaced = guarded({c: 110 for c in base}, base)
+    out, replaced = guarded(dict.fromkeys(base, 110), base)
     assert [s["source"] for s in out] == [PRIMARY] and replaced == 0
 
 

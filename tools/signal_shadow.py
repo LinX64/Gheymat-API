@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import gheymat_blend
 import gheymat_forecast as fc
 
@@ -10,7 +11,8 @@ def score(daily: dict, signal_ctx, method=fc.DEFAULT_METHOD) -> dict:
     codes = 0
     entries = daily.get("codes", {}) if isinstance(daily, dict) else {}
     for code in sorted(entries, key=str):
-        try:
+        name = None
+        with contextlib.suppress(Exception):
             points = []
             for day in sorted(entries[code]):
                 buy, sell = entries[code][day]
@@ -27,7 +29,7 @@ def score(daily: dict, signal_ctx, method=fc.DEFAULT_METHOD) -> dict:
                 continue
             best = gheymat_blend.best_variant(code, series, returns, signal_ctx, weeks, method)
             name = best["name"]
-        except Exception:
+        if name is None:
             continue
         codes += 1
         if name == "baseline":

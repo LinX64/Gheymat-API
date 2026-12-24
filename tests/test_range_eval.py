@@ -31,7 +31,7 @@ def daily(points):
 
 def row(day, r, lo=-1.0, hi=1.0, flat=False):
     return {"date": day, "target": day + timedelta(days=7), "r": r, "sigma": 1.0, "flat": flat,
-            "bands": {v: (lo, hi) for v in re_.VARIANTS}}
+            "bands": dict.fromkeys(re_.VARIANTS, (lo, hi))}
 
 
 def test_r0_matches_the_published_band():

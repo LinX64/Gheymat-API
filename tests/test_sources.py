@@ -1,7 +1,7 @@
 import importlib.util
 import json
 import pathlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
@@ -25,7 +25,7 @@ def no_repairs(monkeypatch, tmp_path):
 
 
 def iso(minutes_ago: float) -> str:
-    return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.now(UTC) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def hansha_rows(minutes_ago: float = 2) -> list[dict]:
@@ -113,7 +113,7 @@ def test_normalize_ts_accepts_iso_variants_and_rejects_garbage_and_the_future():
     assert feed_sources.normalize_ts("2026-11-07T12:11:07.912Z") == "2026-11-07T12:11:07Z"
     assert feed_sources.normalize_ts("2026-11-07T15:41:07+03:30") == "2026-11-07T12:11:07Z"
     assert feed_sources.normalize_ts("2026-11-07T12:11:07") == "2026-11-07T12:11:07Z"
-    for bad in (None, "", "now", 1730000000, (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()):
+    for bad in (None, "", "now", 1730000000, (datetime.now(UTC) + timedelta(hours=1)).isoformat()):
         assert feed_sources.normalize_ts(bad) is None
 
 
@@ -244,7 +244,7 @@ def test_rates_fingerprint_ignores_timestamps_and_tracks_values():
 
 def test_intraday_adds_no_point_for_an_unchanged_or_older_observation(tmp_path):
     rates = [{"code": "usd", "buy": 1, "sell": 2, "price": None, "computed": False}]
-    base = (datetime.now(timezone.utc) - timedelta(days=1)).replace(microsecond=0)
+    base = (datetime.now(UTC) - timedelta(days=1)).replace(microsecond=0)
     first = base.strftime("%Y-%m-%dT%H:%M:%SZ")
     older = (base - timedelta(minutes=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
     later = (base + timedelta(minutes=6, seconds=23)).strftime("%Y-%m-%dT%H:%M:%SZ")
