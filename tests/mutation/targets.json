@@ -1,4 +1,94 @@
 {
+  "gheymat_forecast": {
+    "file": "tools/gheymat_forecast.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_gheymat_forecast.py",
+      "tests/test_sigma_blend.py",
+      "tests/test_forecast_methods.py",
+      "tests/test_gheymat_blend.py"
+    ]
+  },
+  "gheymat_blend": {
+    "file": "tools/gheymat_blend.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_gheymat_blend.py",
+      "tests/test_blend_budget.py"
+    ]
+  },
+  "metal_closes": {
+    "file": "tools/metal_closes.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_metal_closes.py"
+    ]
+  },
+  "live_close": {
+    "file": "tools/live_close.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_live_close.py"
+    ]
+  },
+  "price_check": {
+    "file": "tools/price_check.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_price_check.py"
+    ]
+  },
+  "crypto_markets": {
+    "file": "tools/crypto_markets.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_crypto_markets.py"
+    ]
+  },
+  "crypto_history": {
+    "file": "tools/crypto_history.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_crypto_history.py"
+    ]
+  },
+  "history_files": {
+    "file": "tools/gheymat_snapshot.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_gheymat_snapshot.py",
+      "tests/test_archive_closes.py",
+      "tests/test_long_history_copies.py",
+      "tests/test_rebuild_long_history.py",
+      "tests/test_failure_paths.py"
+    ],
+    "names": [
+      "ARCHIVE_START",
+      "BLOCK_RUN",
+      "_cells",
+      "parse_archive",
+      "ARCHIVE_GUARD_DAYS",
+      "load_daily",
+      "archive_shrank",
+      "live_prices_for",
+      "crypto_prices_for",
+      "known_dates",
+      "merge_day",
+      "fill_days",
+      "recent_missing_dates",
+      "backfill_dates",
+      "write_history_files",
+      "write_long_history",
+      "INTRADAY_DAYS",
+      "_utc_stamp",
+      "load_repairs",
+      "drop_repaired_points",
+      "INTRADAY_MIN_GAP",
+      "_gap_seconds",
+      "append_intraday",
+      "history_step"
+    ]
+  },
   "live_guard": {
     "file": "tools/live_guard.py",
     "minimum": 100,
