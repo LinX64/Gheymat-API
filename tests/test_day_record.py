@@ -286,12 +286,19 @@ def test_without_saved_history_nothing_is_sealed():
     assert not dr.OUT.exists()
 
 
-@pytest.mark.parametrize("hours, last", [((10, 17), "17:00"), ((), "00:00")])
-def test_a_day_whose_evening_never_published_is_sealed_with_the_gap_named(hours, last):
+def test_a_day_whose_evening_never_published_is_sealed_with_the_gap_named():
     for code in dr.CODES:
-        write(f"v1/intraday/{code}", {"points": [point(WEDNESDAY, hour, 1) for hour in hours]})
+        write(f"v1/intraday/{code}", {"points": [point(WEDNESDAY, hour, 1) for hour in (10, 17)]})
     seal_day(NIGHT)
-    assert f"saved points stop at {last}" in body(WEDNESDAY)["problems"]
+    assert "saved points stop at 17:00" in body(WEDNESDAY)["problems"]
+
+
+def test_a_day_with_no_points_is_left_for_a_later_run():
+    for code in dr.CODES:
+        write(f"v1/intraday/{code}", {"points": [point(MONDAY, 10, 1)]})
+    with pytest.raises(dr.NotReady, match="no saved points"):
+        dr.record(ENV, print, NIGHT, Hub(), rows)
+    assert not dr.OUT.exists()
 
 
 def test_sealing_needs_the_state_key():
@@ -334,7 +341,7 @@ def test_a_failure_is_logged_without_its_details(monkeypatch, error, line):
 
 def test_the_job_is_started_by_hand_and_writes_nothing_shared():
     text = (Path(__file__).resolve().parent.parent / ".github/workflows/report.yml").read_text()
-    job = text.split("\n  day-record:\n")[1].split("\n  compare:\n")[0]
+    job = text.split("\n  day-record:\n")[1].split("\n  news-read:\n")[0]
     assert "cache/save" not in job and "write" not in job and "actions/cache/restore@" in job
     assert "GHEYMAT_SIGNING_KEY" not in job and "TELEGRAM" not in job and "CLOUDFLARE" not in job
     assert "retention-days: 90" in job and "name: day-record\n" in job
