@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import html
@@ -10,7 +11,7 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, localcontext
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -20,7 +21,7 @@ import requests
 import endpoints
 import headline_log
 import news_icons
-from cadence import iso
+from times import TEHRAN, iso, parsed
 
 LOGICAL = "v1/ai/news"
 MODEL = "claude-haiku-5-5"
@@ -43,7 +44,6 @@ FEED_DEADLINE_SECONDS = 12.0
 RANKING_VERSION = 3
 HEALTH_FILE = "news_health.json"
 HEALTH_HOUR = 12
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 SUMMARY_MAX = 140
 TITLE_MAX = 300
 TEXT_MAX = 600
@@ -68,8 +68,8 @@ ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 LATIN = re.compile(r"[A-Za-z]")
 TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 SPACE = re.compile(r"\s+")
-UNSAFE = re.compile(r"https?:|www\.|@|[<>]|\b[\w-]+\.[a-z]{2,}(?:/|\b)", re.I)
-UNSAFE_DOCTYPE = re.compile(rb"<!(DOCTYPE|ENTITY)", re.I)
+UNSAFE = re.compile(r"https?:|www\.|@|[<>]|\b[\w-]+\.[a-z]{2,}(?:/|\b)", re.IGNORECASE)
+UNSAFE_DOCTYPE = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
 NUMBER_WORDS = {w: str(n) for n, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
     "eighteen nineteen twenty".split())}
@@ -158,7 +158,7 @@ def parse_date(text) -> datetime | None:
     if not text:
         return None
     try:
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        dt = parsed(text)
     except ValueError:
         try:
             dt = parsedate_to_datetime(text)
@@ -166,7 +166,7 @@ def parse_date(text) -> datetime | None:
             return None
     if dt is None or dt.tzinfo is None:
         return None
-    return dt.astimezone(timezone.utc)
+    return dt.astimezone(UTC)
 
 
 def clean(text: str | None, strict: bool = False) -> str | None:
@@ -423,10 +423,8 @@ def outcome_of(exc: Exception) -> str:
 
 
 def close_quietly(session) -> None:
-    try:
+    with contextlib.suppress(Exception):
         session.close()
-    except Exception:
-        pass
 
 
 def start_workers(make_http, total: int, workers: int, stopped, handle) -> list[threading.Thread]:
@@ -547,7 +545,7 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
     seen = obj.get("effect") if obj.get("confidence") == "high" else None
     shadow = seen if seen in EFFECTS else None
     effect = shadow if TAGS_ENABLED else None
-    try:
+    with contextlib.suppress(Exception):
         raw = obj.get("effect")
         (CAPTURED if capture is None else capture).append({
             "id": hashlib.sha256(item["title"].encode("utf-8")).hexdigest()[:16],
@@ -556,8 +554,6 @@ def parse_output(payload, item: dict, capture: list | None = None) -> dict | Non
             "model_confidence": obj.get("confidence") if obj.get("confidence") in ("high", "low") else None,
             "model": MODEL, "ranking_version": RANKING_VERSION,
             "description": item["desc"], "summary_en": en, "summary_fa": fa})
-    except Exception:
-        pass
     return {"en": en, "fa": fa, "effect": effect, "shadowEffect": shadow}
 
 
@@ -729,14 +725,12 @@ def save_health(env, health: dict) -> None:
     path = health_path(env)
     if not path:
         return
-    try:
+    with contextlib.suppress(Exception):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         temp = path + ".tmp"
         with open(temp, "w", encoding="utf-8") as handle:
             json.dump(health, handle)
         os.replace(temp, path)
-    except Exception:
-        pass
 
 
 def track_health(env, fetched: list, total: int, now: datetime, log=print) -> None:
@@ -781,15 +775,13 @@ def save_memo(env, memo: dict, key: str | None = None) -> None:
     directory = env.get("GHEYMAT_STATE_DIR")
     if not directory or not key:
         return
-    try:
+    with contextlib.suppress(Exception):
         os.makedirs(directory, exist_ok=True)
         target = os.path.join(directory, MEMO_FILE)
         temp = target + ".tmp"
         with open(temp, "w", encoding="utf-8") as handle:
             json.dump({"failed": {k: iso(v) for k, v in sorted(memo.items())}}, handle)
         os.replace(temp, target)
-    except Exception:
-        pass
 
 
 class Slot:
@@ -944,7 +936,7 @@ def usable_sources(env, refresh: bool, log) -> list[dict]:
 def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, log=print, archive_root=None,
             refresh: bool = True) -> dict | None:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     env = env if env is not None else os.environ
     previous = load_doc(LOGICAL)
     kept = previous_items(previous, now)

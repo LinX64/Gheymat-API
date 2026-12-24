@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from statistics import median
 
 import requests
@@ -42,7 +42,8 @@ PAIRS = {"btc": "XBTUSD", "eth": "ETHUSD", "xrp": "XRPUSD", "bch": "BCHUSD", "lt
          "mnt": "MNTUSD",
          "aster": "ASTERUSD",
          "pol": "POLUSD",
-         "jup": "JUPUSD"}
+         "jup": "JUPUSD",
+         "usdc": "USDCUSD"}
 OKX_IDS = {"bnb": "BNB-USDT"}
 DAY, WEEK = 1440, 10080
 OKX_PAGES = 10
@@ -56,7 +57,7 @@ LIVE_TOLERANCE = 0.15
 
 
 def _date(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
+    return datetime.fromtimestamp(ts, UTC).date().isoformat()
 
 
 def parse_kraken(payload) -> list[tuple[str, float]]:
@@ -169,7 +170,7 @@ def verified(old_points, points, days, live, today: str) -> bool:
 
 def fetch_deep(session, code: str, today: str, pace: float):
     time.sleep(pace)
-    end = int(datetime.fromisoformat(today).replace(tzinfo=timezone.utc).timestamp())
+    end = int(datetime.fromisoformat(today).replace(tzinfo=UTC).timestamp())
     params = {"type": "1day", "symbol": f"{code.upper()}-USDT", "startAt": end - DEEP_DAYS * 86400, "endAt": end}
     return parse_deep(_get(session, endpoints.CANDLES_DEEP, params))
 
@@ -224,7 +225,7 @@ def write_long_history(load, write, code: str, coarse: list[dict], first: dict) 
 
 def run(session, instruments, daily, load, write, today: str | None = None, pace: float = 0.5,
         live: dict | None = None, start: int = 0) -> int:
-    today = today or datetime.now(timezone.utc).date().isoformat()
+    today = today or datetime.now(UTC).date().isoformat()
     written, deep_left, failures = 0, DEEP_PER_RUN, 0
     fallback_left = FALLBACK_PER_RUN
     coins = [i for i in instruments if i.get("kind") == "crypto" and (i["code"] in PAIRS or i["code"] in OKX_IDS)]

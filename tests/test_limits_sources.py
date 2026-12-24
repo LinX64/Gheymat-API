@@ -1,12 +1,13 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 import live_guard
+import feed_sources
 from test_live_first import mod
 
-AT = datetime(2026, 11, 7, 12, 0, 0, tzinfo=timezone.utc)
+AT = datetime(2026, 11, 7, 12, 0, 0, tzinfo=UTC)
 LIVE, PRIMARY = mod.LIVE_NAME, mod.PRIMARY_NAME
 
 
@@ -18,7 +19,7 @@ class Frozen(datetime):
 
 @pytest.fixture
 def frozen(monkeypatch):
-    monkeypatch.setattr(mod, "datetime", Frozen)
+    monkeypatch.setattr(feed_sources, "datetime", Frozen)
 
 
 def ago(seconds):
@@ -35,7 +36,7 @@ def sides(snapshot):
 
 
 def test_publish_floor_is_twenty_nine_direct_rates():
-    assert mod.MIN_DIRECT == 29
+    assert feed_sources.MIN_DIRECT == 29
 
 
 @pytest.mark.parametrize("kind,sell_key", [("currency", "a1"), ("coin", "a")])
@@ -44,27 +45,27 @@ def test_publish_floor_is_twenty_nine_direct_rates():
     ("0", "0", None), (None, None, None), ("-7", "5", None), ("7", "-5", None),
 ])
 def test_two_sided_row_needs_one_side_and_no_broken_side(kind, sell_key, sell, buy, expected):
-    got = sides(mod.build_snapshot({sell_key: sell, "a2": buy}, [ins("a", kind)]))
+    got = sides(feed_sources.build_snapshot({sell_key: sell, "a2": buy}, [ins("a", kind)]))
     assert got == ({} if expected is None else {"a": expected})
 
 
 def test_single_price_rows_and_rows_without_a_source_key():
     instruments = [ins("gold", "gold"), ins("empty", "gold"), ins("other", "gold", key=None)]
-    snapshot = mod.build_snapshot({"gold": "4094.2", "empty": "0", None: "9", "last_modified": "m"}, instruments)
+    snapshot = feed_sources.build_snapshot({"gold": "4094.2", "empty": "0", None: "9", "last_modified": "m"}, instruments)
     assert sides(snapshot) == {"gold": (None, None, 4094.2)}
     assert snapshot["sourceModified"] == "m"
 
 
 def test_a_time_up_to_five_minutes_ahead_counts_as_now(frozen):
-    assert mod.normalize_ts(ago(-300)) == ago(0)
-    assert mod.normalize_ts(ago(-301)) is None
-    assert mod.normalize_ts(ago(0)) == ago(0)
+    assert feed_sources.normalize_ts(ago(-300)) == ago(0)
+    assert feed_sources.normalize_ts(ago(-301)) is None
+    assert feed_sources.normalize_ts(ago(0)) == ago(0)
 
 
 def test_times_are_read_in_their_own_zone_and_without_one_as_utc(frozen):
-    assert mod.normalize_ts("2026-11-07T13:30:00+03:30") == "2026-11-07T10:00:00Z"
-    assert mod.normalize_ts("2026-11-07T10:00:00") == "2026-11-07T10:00:00Z"
-    assert mod.normalize_ts(5) is None
+    assert feed_sources.normalize_ts("2026-11-07T13:30:00+03:30") == "2026-11-07T10:00:00Z"
+    assert feed_sources.normalize_ts("2026-11-07T10:00:00") == "2026-11-07T10:00:00Z"
+    assert feed_sources.normalize_ts(5) is None
 
 
 def test_age_counts_seconds_up_from_the_stamp(frozen):
@@ -90,20 +91,20 @@ def test_primary_rows_are_scaled_by_unit_and_incomplete_rows_are_dropped(frozen)
             primary_row("nobuy", sp=7.0), primary_row("nosell", bp=5.0), primary_row("noprice", bp=5.0),
             {"ab": "empty", "ps": []}, {"ab": "text", "ps": ["x"]}, {"ab": "late", "ps": [{"ts": "soon", **both}]},
             primary_row("calc", **both), primary_row("dollar", **both), "junk", {"ab": 3}]
-    snapshot = mod.build_hansha_snapshot(rows, instruments)
+    snapshot = feed_sources.build_hansha_snapshot(rows, instruments)
     assert sides(snapshot) == {"a": (50, 70, None), "coin": (5, 7, None), "gold": (None, None, 14.0)}
     assert snapshot["observed"] == dict.fromkeys(("a", "coin", "gold"), ago(60))
 
 
 def test_primary_rows_half_an_hour_behind_the_newest_stay(frozen):
     rows = [primary_row("a", 60, bp=1, sp=2), primary_row("b", 1860, bp=1, sp=2), primary_row("c", 1861, bp=1, sp=2)]
-    snapshot = mod.build_hansha_snapshot(rows, [ins("a"), ins("b"), ins("c")])
+    snapshot = feed_sources.build_hansha_snapshot(rows, [ins("a"), ins("b"), ins("c")])
     assert set(sides(snapshot)) == {"a", "b"}
     assert (snapshot["fetchedAt"], snapshot["sourceModified"]) == (ago(1860), ago(60))
 
 
 def test_core_codes_have_a_source_key_and_are_not_computed():
-    assert mod.core_codes([ins("a"), ins("b", key=None), ins("c", computed=True)]) == {"a"}
+    assert feed_sources.core_codes([ins("a"), ins("b", key=None), ins("c", computed=True)]) == {"a"}
 
 
 def test_combining_counts_each_source_and_ages_by_the_right_rows():
@@ -130,7 +131,7 @@ CALC = [ins("low", computed=True), ins("zero", computed=True), ins("gone", compu
 
 def test_cross_rates_divide_by_the_table_value():
     table = {"EUR": 1.0, "low": 0.5, "zero": 0.0, "direct": 2.0}
-    (row,) = mod.compute_cross_rates(table, 100, 110, CALC)
+    (row,) = feed_sources.compute_cross_rates(table, 100, 110, CALC)
     assert (row["code"], row["buy"], row["sell"], row["computed"]) == ("low", 200, 220, True)
 
 
@@ -139,12 +140,12 @@ def test_cross_rates_divide_by_the_table_value():
     ({"EUR": 1.0, "low": 0.5}, 1e308, 110), ({"EUR": 1.0, "low": float("nan")}, 100, 110),
 ])
 def test_no_cross_rate_from_a_broken_pivot_or_value(table, buy, sell):
-    assert mod.compute_cross_rates(table, buy, sell, CALC) == []
+    assert feed_sources.compute_cross_rates(table, buy, sell, CALC) == []
 
 
 def test_converter_table_keeps_the_numbers_only():
-    assert mod.parse_converter_table({"eur": "1", "bad": "x", "none": None}) == {"EUR": 1.0}
-    assert mod.parse_converter_table(["eur"]) is None
+    assert feed_sources.parse_converter_table({"eur": "1", "bad": "x", "none": None}) == {"EUR": 1.0}
+    assert feed_sources.parse_converter_table(["eur"]) is None
 
 
 def euro(source):
@@ -159,11 +160,11 @@ def test_pivot_is_the_live_euro_row_and_a_quiet_source_is_not_asked(monkeypatch)
         asked.append(name)
         return euro(LIVE)
 
-    assert mod.bonbast_eur_row([euro(PRIMARY), euro(LIVE)])["code"] == "eur"
-    assert mod.cross_rate_pivot(None, [euro(LIVE)], [], 1000, fetch)["sell"] == 7 and asked == []
-    assert mod.cross_rate_pivot(None, [euro(PRIMARY)], [], 1000, fetch)["sell"] == 7 and asked == [LIVE]
-    monkeypatch.setattr(mod, "_LIVE_STATE", live_guard.record_block(live_guard.new_state(), 1000, "token", None))
-    assert mod.cross_rate_pivot(None, [euro(PRIMARY)], [], 1001, fetch) is None and asked == [LIVE]
+    assert feed_sources.bonbast_eur_row([euro(PRIMARY), euro(LIVE)])["code"] == "eur"
+    assert feed_sources.cross_rate_pivot(None, [euro(LIVE)], [], 1000, fetch)["sell"] == 7 and asked == []
+    assert feed_sources.cross_rate_pivot(None, [euro(PRIMARY)], [], 1000, fetch)["sell"] == 7 and asked == [LIVE]
+    monkeypatch.setattr(feed_sources, "_LIVE_STATE", live_guard.record_block(live_guard.new_state(), 1000, "token", None))
+    assert feed_sources.cross_rate_pivot(None, [euro(PRIMARY)], [], 1001, fetch) is None and asked == [LIVE]
 
 
 def test_computed_rows_need_both_euro_sides_before_asking():
@@ -175,19 +176,19 @@ def test_computed_rows_need_both_euro_sides_before_asking():
 
     row = lambda buy, sell: [{"code": "usd", "buy": 1, "sell": 1}, {"code": "eur", "buy": buy, "sell": sell}]
     for direct in ([], row(None, 110), row(100, None)):
-        assert mod.fetch_computed_rates("s", direct, CALC, table) == []
+        assert feed_sources.fetch_computed_rates("s", direct, CALC, table) == []
     assert asked == []
-    assert mod.fetch_computed_rates("s", row(100, 110), CALC, lambda session: None) == []
-    assert [r["code"] for r in mod.fetch_computed_rates("s", row(100, 110), CALC, table)] == ["low"]
+    assert feed_sources.fetch_computed_rates("s", row(100, 110), CALC, lambda session: None) == []
+    assert [r["code"] for r in feed_sources.fetch_computed_rates("s", row(100, 110), CALC, table)] == ["low"]
 
 
 def test_merging_follows_the_instrument_order():
     direct = [{"code": "direct"}]
-    assert mod.merge_rates(direct, [], CALC) is direct
-    assert mod.merge_rates(direct, [{"code": "low"}], CALC) == [{"code": "low"}, {"code": "direct"}]
+    assert feed_sources.merge_rates(direct, [], CALC) is direct
+    assert feed_sources.merge_rates(direct, [{"code": "low"}], CALC) == [{"code": "low"}, {"code": "direct"}]
 
 
-DAY = datetime(2026, 12, 23, 0, 0, 3, tzinfo=timezone.utc).timestamp()
+DAY = datetime(2026, 12, 23, 0, 0, 3, tzinfo=UTC).timestamp()
 
 
 class Feed:
@@ -206,15 +207,15 @@ class Feed:
 
 
 def saved(tmp_path, **values):
-    (tmp_path / mod.POUND_FILE).write_text(json.dumps({"tried": 0, "day": "2026-12-22", "rate": 130.5, **values}),
+    (tmp_path / feed_sources.POUND_FILE).write_text(json.dumps({"tried": 0, "day": "2026-12-22", "rate": 130.5, **values}),
                                            encoding="utf-8")
 
 
 def test_pound_rate_is_saved_in_a_new_folder(tmp_path):
     feed, folder = Feed(), tmp_path / "new" / "state"
-    assert mod.read_pound(folder / mod.POUND_FILE) == (0.0, "", 0.0)
+    assert feed_sources.read_pound(folder / feed_sources.POUND_FILE) == (0.0, "", 0.0)
     mod.refresh_pound_rate(feed, folder, DAY)
-    assert mod.read_pound(folder / mod.POUND_FILE) == (DAY, "2026-12-22", 130.5)
+    assert feed_sources.read_pound(folder / feed_sources.POUND_FILE) == (DAY, "2026-12-22", 130.5)
     assert feed.timeouts == [5]
     mod.refresh_pound_rate(feed, None, DAY)
     assert feed.timeouts == [5]
@@ -234,7 +235,7 @@ def test_pound_rate_is_asked_every_six_hours(tmp_path, since, asks):
 ])
 def test_only_a_plausible_euro_to_pound_row_is_saved(tmp_path, change, kept):
     mod.refresh_pound_rate(Feed(**change), tmp_path, DAY)
-    assert (mod.read_pound(tmp_path / mod.POUND_FILE)[2] > 0) is kept
+    assert (feed_sources.read_pound(tmp_path / feed_sources.POUND_FILE)[2] > 0) is kept
 
 
 @pytest.mark.parametrize("change,expected", [
@@ -243,15 +244,15 @@ def test_only_a_plausible_euro_to_pound_row_is_saved(tmp_path, change, kept):
 ])
 def test_saved_pound_rate_expires_after_a_week_and_must_be_plausible(tmp_path, change, expected):
     saved(tmp_path, **change)
-    assert mod.pound_rate(tmp_path, DAY) == expected
-    assert mod.pound_rate(None, DAY) is None
+    assert feed_sources.pound_rate(tmp_path, DAY) == expected
+    assert feed_sources.pound_rate(None, DAY) is None
 
 
 def test_a_refusal_names_its_reason(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(mod, "archive_shrank", lambda out, daily: (4000, 9))
-    enough = {"rates": [{}] * mod.MIN_DIRECT}
+    enough = {"rates": [{}] * feed_sources.MIN_DIRECT}
     assert mod.refusal({"rates": enough["rates"][1:]}, tmp_path, {}) == 2
-    assert f"only {mod.MIN_DIRECT - 1} rates" in capsys.readouterr().err
+    assert f"only {feed_sources.MIN_DIRECT - 1} rates" in capsys.readouterr().err
     assert mod.refusal(enough, tmp_path, {}) == 3
     assert "shrank from 4000 to 9 days" in capsys.readouterr().err
     monkeypatch.setattr(mod, "archive_shrank", lambda out, daily: None)

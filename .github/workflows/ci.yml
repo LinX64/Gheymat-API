@@ -48,7 +48,7 @@ jobs:
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         env:
           COVERAGE_CORE: sysmon
-        run: pytest -q -n auto --durations=15 --cov=tools --cov-report=term-missing --cov-fail-under=95
+        run: pytest -q -n auto --durations=15 --cov=tools --cov=tests/mutation --cov-report=term-missing --cov-fail-under=95
 
       - name: Lint workflows
         if: ${{ !cancelled() }}
@@ -76,14 +76,6 @@ jobs:
           npm ci --ignore-scripts --prefix tools/wrangler
           tools/wrangler/node_modules/.bin/wrangler --version
 
-      - name: Scheduler tests
-        if: ${{ !cancelled() }}
-        run: node --test scheduler/test/*.test.js
-
-      - name: Giveaway tests
-        if: ${{ !cancelled() }}
-        run: node --test giveaway/test/*.test.js
-
       - name: Node
         id: node
         if: ${{ !cancelled() }}
@@ -93,11 +85,23 @@ jobs:
           cache: npm
           cache-dependency-path: api-pro-worker/package-lock.json
 
+      - name: Scheduler tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test --experimental-test-coverage --test-coverage-include=scheduler/index.js --test-coverage-lines=80 scheduler/test/*.test.js
+
+      - name: Giveaway tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test --experimental-test-coverage --test-coverage-include=giveaway/index.js --test-coverage-lines=80 giveaway/test/*.test.js
+
       - name: Install
         id: install
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         working-directory: api-pro-worker
         run: npm ci
+
+      - name: Lint JavaScript and TypeScript
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: api-pro-worker/node_modules/.bin/biome lint --error-on-warnings --max-diagnostics=100
 
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -107,7 +111,20 @@ jobs:
       - name: Paid API Worker tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: api-pro-worker
-        run: npm test
+        run: npm test -- --coverage
+
+      - name: Lowest covered file of the paid API Worker
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: api-pro-worker
+        run: |
+          node <<'EOF'
+          const summary = require("./coverage/coverage-summary.json");
+          const [file, share] = Object.entries(summary)
+            .filter(([name]) => name !== "total")
+            .map(([name, part]) => [name, part.lines.pct])
+            .sort((a, b) => a[1] - b[1])[0];
+          console.log(`Lowest line coverage: ${file.replace(process.cwd(), "api-pro-worker")} ${share}%`);
+          EOF
 
       - name: Bundle without install scripts
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}

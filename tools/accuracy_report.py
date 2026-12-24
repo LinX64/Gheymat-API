@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import inspect
 import json
 import os
@@ -9,14 +10,16 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
 import deploy_times
+import split_checks
 from archive_store import write_atomic
-from live_close import _number, _price
+from times import iso
+from values import is_number, is_positive, is_price
 
 OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
@@ -37,7 +40,7 @@ RUN_LIMIT = 5
 QUALITY_RECENT_DAYS = 90
 CRYPTO_JUMP = 0.5
 CRYPTO_USD_GAP_DAYS = 2
-CRYPTO_STABLES = frozenset({"usdt"})
+CRYPTO_STABLES = frozenset({"usdt", "usdc"})
 PEG_TOLERANCE = 0.03
 TOLERANCE_LOW = 0.01
 TOLERANCE_HIGH = 0.03
@@ -126,7 +129,7 @@ def _close(entry):
     except (TypeError, ValueError):
         return None
     price = sell if sell is not None else buy
-    return price if _price(price) else None
+    return price if is_price(price) else None
 
 
 def quality(series: dict, today=None, gap_days=GAP_DAYS, jump=JUMP, run_limit=RUN_LIMIT) -> dict:
@@ -187,7 +190,7 @@ def crypto_quality(code: str, quote: str, points: list, daily: dict, today) -> d
     if stable and quote == "toman":
         for day, (price, _) in series.items():
             rate = crypto_history.usd_close(daily, day)
-            if rate and _number(price) and abs(price / rate - 1) > PEG_TOLERANCE:
+            if rate and is_number(price) and abs(price / rate - 1) > PEG_TOLERANCE:
                 off.append(date.fromisoformat(day))
     cutoff = today - timedelta(days=QUALITY_RECENT_DAYS)
     out["offPeg"] = len(off)
@@ -236,7 +239,7 @@ def cross_check(daily_codes: dict, live: dict) -> dict:
             archive = _close(series.get(day)) if isinstance(series, dict) and day in series else None
             if archive is None or not archive > 0:
                 continue
-            if not isinstance(price, (int, float)) or isinstance(price, bool) or not price > 0:
+            if not is_positive(price):
                 continue
             diff = abs(archive / price - 1)
             compared += 1
@@ -273,15 +276,15 @@ def _track_totals(records: list, keep) -> dict:
             continue
         if not isinstance(entry.get("hit"), bool):
             continue
-        above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
-        below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
+        above = int(is_number(entry.get("actual")) and is_number(entry.get("high")) and entry["actual"] > entry["high"])
+        below = int(is_number(entry.get("actual")) and is_number(entry.get("low")) and entry["actual"] < entry["low"])
         slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0, "above": 0, "below": 0})
         for target in (slot, out):
             target["scored"] += 1
             target["hits"] += entry["hit"]
             target["above"] += above
             target["below"] += below
-        if all(_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
+        if all(is_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
             scores.append(fc.interval_score(entry["low"], entry["high"], entry["actual"]) / entry["actual"])
         if isinstance(date_text, str):
             day = by_date.setdefault(date_text, [0, 0])
@@ -359,7 +362,7 @@ def fetch_daily(env, workdir: str, seconds: int = CLONE_SECONDS):
 def _today(now: float, latest: str | None):
     try:
         import gheymat_ai
-        return gheymat_ai.default_today(datetime.fromtimestamp(now, timezone.utc))
+        return gheymat_ai.default_today(datetime.fromtimestamp(now, UTC))
     except Exception:
         return date.fromisoformat(latest) if latest else date.today()
 
@@ -420,7 +423,7 @@ def _decided(forecast_eval, default_rows: dict, other_rows: dict):
 def _watched_outcomes(forecast_eval, fc, points_by_code: dict, default_rows: dict, clock, started: float):
     watched: dict = {}
     for method in fc.WATCHED:
-        try:
+        with contextlib.suppress(Exception):
             rows: dict = {}
             for code, points in points_by_code.items():
                 if clock() - started >= TOTAL_SECONDS:
@@ -434,8 +437,6 @@ def _watched_outcomes(forecast_eval, fc, points_by_code: dict, default_rows: dic
                 continue
             watched[method] = {"verdict": decided[0], "reason": decided[1],
                                "stats": forecast_eval.switch_stats(paired, rows, since=None)}
-        except Exception:
-            continue
     return watched, False
 
 
@@ -473,11 +474,9 @@ def switch_outcome(daily: dict, codes: list, partial: bool, clock, started: floa
                   "challenger": challenger, "since": since,
                   "stats": forecast_eval.switch_stats(default_rows, challenger_rows, since=fc.CHALLENGER_SINCE),
                   "watched": {}, "watchedPartial": False}
-        try:
+        with contextlib.suppress(Exception):
             result["watched"], result["watchedPartial"] = _watched_outcomes(
                 forecast_eval, fc, points_by_code, default_rows, clock, started)
-        except Exception:
-            pass
         return result
     except Exception:
         return _undecided("NA", challenger, since)
@@ -536,7 +535,7 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
     codes = sorted(daily["codes"])
     latest = _latest_date(daily)
     today = _today(now, latest)
-    generated_at = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    generated_at = iso(datetime.fromtimestamp(now, UTC))
     results: dict = {}
     partial = False
     for code in codes:
@@ -599,6 +598,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     deploys = deploy_times.report(feed_dir, now, log)
+    agreement = split_checks.report(feed_dir, now, log)
     try:
         with tempfile.TemporaryDirectory() as work:
             daily = fetch_daily(env, work)
@@ -617,7 +617,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     body, summary = build(env, daily, now, log, clock, started, feed_dir, crypto)
-    body["deploys"] = deploys
+    body.update(deploys=deploys, agreement=agreement)
     exported = False
     if pub:
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")

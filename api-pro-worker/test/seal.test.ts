@@ -44,10 +44,10 @@ describe("envelope checks", () => {
   });
   it("rejects bad base64", () => {
     const urlSafe = good.sig.replace(/\+/g, "-").replace(/\//g, "_");
-    const cases = [good.sig.replace(/=+$/, ""), good.sig + "A", good.sig.slice(0, 10) + "!" + good.sig.slice(11), " " + good.sig];
+    const cases = [good.sig.replace(/=+$/, ""), `${good.sig}A`, `${good.sig.slice(0, 10)}!${good.sig.slice(11)}`, ` ${good.sig}`];
     if (urlSafe !== good.sig) cases.push(urlSafe);
     for (const bad of cases) expect(() => open({ ...good, sig: bad }, "v1/latest")).toThrow(EnvelopeError);
-    expect(() => open({ ...good, nonce: good.nonce.slice(0, 15) + "-" }, "v1/latest")).toThrow(EnvelopeError);
+    expect(() => open({ ...good, nonce: `${good.nonce.slice(0, 15)}-` }, "v1/latest")).toThrow(EnvelopeError);
   });
   it("rejects wrong versions and lengths", () => {
     expect(() => open({ ...good, v: 1 }, "v1/latest")).toThrow("version");

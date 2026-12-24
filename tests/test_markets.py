@@ -90,7 +90,9 @@ def test_first_run_writes_every_document(tmp_path):
     assert [g["id"] for g in docs[mk.CARS]["groups"]] == ["domestic", "imported"]
     assert group["rows"][0] == {"id": "1", "make": {"en": "Iran Khodro", "fa": "ایران خودرو"},
                                 "name": {"en": "Dena Plus MT6", "fa": "دنا پلاس MT6"}, "market": 3290000000,
-                                "factory": 3015000000, "status": None, "previous": None}
+                                "factory": 3015000000, "status": None, "previous": None, "photo": "dena-plus",
+                                "specs": {"engineL": 1.7, "cylinders": 4, "turbo": False,
+                                          "gearbox": {"type": "manual", "speeds": 6}}}
     assert docs[mk.HISTORY]["rows"]["1"] == [[DAY, 3290000000, 3015000000]]
     energy, metals = docs[mk.MARKETS]["groups"]
     assert (energy["rows"][0]["price"], energy["rows"][0]["previous"], energy["rows"][0]["asOf"]) \
@@ -103,6 +105,14 @@ def test_energy_is_absent_without_a_key(tmp_path):
     docs = {}
     mk.publish(docs.get, docs.__setitem__, tmp_path, {}, Session(failing=("seriesid",)), NOW, lambda line: None)
     assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["metals"]
+
+
+def test_the_log_counts_the_rows_of_each_group(tmp_path):
+    lines = []
+    mk.publish({}.get, {}.__setitem__, tmp_path, {"ENERGY_DATA_KEY": "e"}, Session(), NOW, lines.append)
+    assert "markets: 3 energy, 4 metals" in lines
+    mk.publish({}.get, {}.__setitem__, tmp_path, {"ENERGY_DATA_KEY": "e"}, Session(), NOW + 600, lines.append)
+    assert lines.count("markets: 3 energy, 4 metals") == 1
 
 
 def test_unchanged_sources_write_nothing_again(tmp_path):
@@ -144,7 +154,7 @@ def test_one_wild_price_is_held_and_a_page_of_them_is_refused(tmp_path):
     run(tmp_path, docs, Session())
     run(tmp_path, docs, Session(page({0: "۳۲,۹۰۰,۰۰۰,۰۰۰"})), NOW + 4000)
     assert docs[mk.CARS]["groups"][0]["rows"][0]["market"] == 3290000000
-    wild = page({n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)})
+    wild = page(dict.fromkeys(range(110), "۳۲,۹۰۰,۰۰۰,۰۰۰"))
     assert run(tmp_path, docs, Session(wild), NOW + 8000) == {}
 
 
@@ -257,7 +267,7 @@ def test_a_real_large_move_is_accepted_on_a_later_page(tmp_path):
 
 
 def test_a_page_of_jumps_is_never_accepted_with_time(tmp_path):
-    docs, wild = {}, {n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)}
+    docs, wild = {}, dict.fromkeys(range(110), "۳۲,۹۰۰,۰۰۰,۰۰۰")
     run(tmp_path, docs, Session())
     run(tmp_path, docs, Session(page(wild, stamp=NEXT_DAY)), NOW + 4000)
     run(tmp_path, docs, Session(page(wild, stamp=STAMP.replace("۳۰ آذر", "۳۰ دی"))), NOW + 30 * 86400)
@@ -343,7 +353,7 @@ def test_a_first_page_at_current_levels_is_accepted(group, market, second):
 
 def test_a_correct_page_is_accepted_after_a_refused_first_page(tmp_path):
     docs = {}
-    run(tmp_path, docs, Session(page({n: "۳۲,۹۰۰,۰۰۰,۰۰۰" for n in range(110)})))
+    run(tmp_path, docs, Session(page(dict.fromkeys(range(110), "۳۲,۹۰۰,۰۰۰,۰۰۰"))))
     assert [g["id"] for g in docs[mk.CARS]["groups"]] == ["imported"]
     run(tmp_path, docs, Session(page({}, stamp=NEXT_DAY)), NOW + 4000)
     assert first_row(docs)["market"] == 3290000000

@@ -1,6 +1,7 @@
 import datetime
 
-TEHRAN_OFFSET = datetime.timedelta(hours=3, minutes=30)
+from times import TEHRAN_OFFSET
+
 PEAK, MID, NIGHT = "peak", "mid", "night"
 
 DAY_START = 9
@@ -25,7 +26,7 @@ NIGHT_SLOT_MINUTES = 5
 
 
 def local_time(epoch):
-    return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc) + TEHRAN_OFFSET
+    return datetime.datetime.fromtimestamp(epoch, datetime.UTC) + TEHRAN_OFFSET
 
 
 def tier(epoch):
@@ -76,10 +77,6 @@ def in_night_slot(epoch):
 
 def in_window(epoch):
     return in_day_window(epoch) or in_night_slot(epoch)
-
-
-def iso(moment):
-    return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def next_day_open(epoch, horizon_hours=24 * 8):

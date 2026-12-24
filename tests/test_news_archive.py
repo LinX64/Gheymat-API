@@ -1,13 +1,13 @@
 import pathlib
 import sys
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import gheymat_news as news
 import news_archive as na
 
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 
 
 class Store:
@@ -55,7 +55,7 @@ def test_no_double_count_across_runs():
 
 
 def day(n, hour=12):
-    return datetime(2026, 11, n, hour, 0, tzinfo=timezone.utc)
+    return datetime(2026, 11, n, hour, 0, tzinfo=UTC)
 
 
 def sh(i, shadow, source="A", topics=()):

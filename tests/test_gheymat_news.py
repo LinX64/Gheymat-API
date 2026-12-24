@@ -8,7 +8,7 @@ import threading
 import time
 import types
 from xml.sax.saxutils import escape
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 
 import pytest
@@ -19,7 +19,7 @@ sys.path.insert(0, str(TOOLS))
 import gheymat_ai as ai
 import gheymat_news as news
 
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 FEED = "https://a.example/rss"
 FEED2 = "https://b.example/rss"
 ENV = {"ANTHROPIC_API_KEY": "test-key", "GHEYMAT_AI_SOURCES": json.dumps([{"name": "Source A", "url": FEED, "lang": "en"}])}
@@ -325,8 +325,8 @@ def test_canonical_url_and_dates():
     assert news.canonical_url("http://site.example:8080/") == "http://site.example:8080/"
     for bad in ("ftp://x", "", None, "http://x:99999/", "/relative"):
         assert news.canonical_url(bad) is None
-    assert news.parse_date("Mon, 09 Nov 2026 10:00:00 GMT") == datetime(2026, 11, 9, 10, tzinfo=timezone.utc)
-    assert news.parse_date("2026-11-09T13:30:00+03:30") == datetime(2026, 11, 9, 10, tzinfo=timezone.utc)
+    assert news.parse_date("Mon, 09 Nov 2026 10:00:00 GMT") == datetime(2026, 11, 9, 10, tzinfo=UTC)
+    assert news.parse_date("2026-11-09T13:30:00+03:30") == datetime(2026, 11, 9, 10, tzinfo=UTC)
     for bad in ("2026-11-09", "2026-11-09T10:00:00", "", None, "garbage"):
         assert news.parse_date(bad) is None
 
@@ -1270,7 +1270,7 @@ def health_lines(logs):
 def test_health_line_logged_once_per_tehran_day_after_noon(tmp_path):
     env = health_env(tmp_path)
     feeds = {FEED: rss([entry("Alpha story headline", "1")]), FEED2: Resp(500)}
-    early = datetime(2026, 11, 9, 7, 0, tzinfo=timezone.utc)
+    early = datetime(2026, 11, 9, 7, 0, tzinfo=UTC)
     _, _, logs, _ = run(feeds=feeds, env=env, now=early)
     assert health_lines(logs) == []
     _, _, logs, _ = run(feeds=feeds, env=env, now=NOW)
@@ -1285,7 +1285,7 @@ def test_health_line_has_no_warning_when_every_source_worked_once(tmp_path):
     env = health_env(tmp_path)
     flaky = {FEED: rss([entry("Alpha story headline", "1")]), FEED2: Resp(500)}
     good = {FEED: rss([entry("Alpha story headline", "1")]), FEED2: rss([entry("Beta story headline", "2", host="b.example")])}
-    run(feeds=flaky, env=env, now=datetime(2026, 11, 9, 7, 0, tzinfo=timezone.utc))
+    run(feeds=flaky, env=env, now=datetime(2026, 11, 9, 7, 0, tzinfo=UTC))
     _, _, logs, _ = run(feeds=good, env=env, now=NOW)
     assert health_lines(logs) == ["news: source health: 0 of 2 sources failed every fetch today"]
 

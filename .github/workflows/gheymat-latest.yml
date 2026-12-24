@@ -26,6 +26,7 @@ concurrency:
 jobs:
   publish:
     name: Publish
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:
@@ -110,7 +111,7 @@ jobs:
           GHEYMAT_SERVER_ALERTS: ${{ vars.GHEYMAT_SERVER_ALERTS || 'off' }}
           ALERTS_NOTIFY_URL: ${{ vars.ALERTS_NOTIFY_URL }}
           GHEYMAT_LONG_HISTORY_REBUILD: ${{ vars.GHEYMAT_LONG_HISTORY_REBUILD || 'off' }}
-          TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_ANDROID_LIVE: ${{ vars.TELEGRAM_ANDROID_LIVE }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -135,7 +136,7 @@ jobs:
           PUBLISH_HARD_SECONDS: "239"
 
       - name: Weekly range shadow
-        if: steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master' && vars.GHEYMAT_WEEKLY_SHADOW == 'on'
+        if: steps.window.outputs.open == 'true' && vars.GHEYMAT_WEEKLY_SHADOW == 'on'
         continue-on-error: true
         run: timeout 12 python tools/weekly_shadow.py
         env:
@@ -146,7 +147,7 @@ jobs:
           GHEYMAT_STATE_DIR: .feed-state
 
       - name: Forecast learner
-        if: steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
+        if: steps.window.outputs.open == 'true'
         continue-on-error: true
         run: timeout 12 python tools/forecast_learner.py
         env:
@@ -155,11 +156,11 @@ jobs:
           GHEYMAT_STATE_DIR: .feed-state
 
       - name: Tidy feed state
-        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
+        if: always() && steps.window.outputs.open == 'true'
         run: rm -rf dist/.git
 
       - name: Save feed state
-        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
+        if: always() && steps.window.outputs.open == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -168,7 +169,7 @@ jobs:
           key: feed-state-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save package downloads
-        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master' && steps.packages.outputs.cache-hit != 'true' && hashFiles('tools/wrangler/node_modules/.package-lock.json') != ''
+        if: always() && steps.window.outputs.open == 'true' && steps.packages.outputs.cache-hit != 'true' && hashFiles('tools/wrangler/node_modules/.package-lock.json') != ''
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -176,7 +177,7 @@ jobs:
           key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
 
       - name: Drop old feed state
-        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
+        if: always() && steps.window.outputs.open == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -184,11 +185,12 @@ jobs:
         run: gh cache list --key feed-state- --sort created_at --order desc --limit 100 --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete
 
       - name: Instagram price story
-        if: success() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
+        if: success() && steps.window.outputs.open == 'true'
         continue-on-error: true
         timeout-minutes: 1
         run: |
-          python tools/price_story_post.py && exit 0
+          env -u GH_TOKEN python tools/price_story_post.py && exit 0
+          unset INSTAGRAM_TOKEN
           title="Instagram price story failing"
           open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq length)
           [ "$open" != 0 ] || gh issue create --title "$title" --body "The price story could not be posted. If the Instagram token was revoked, make a new one and update the INSTAGRAM_TOKEN secret. Close this issue when it works again."

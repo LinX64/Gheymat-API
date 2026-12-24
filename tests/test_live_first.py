@@ -3,12 +3,16 @@ import json
 import pathlib
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
+import feed_guard
+import feed_history
+import feed_publish
+import feed_sources
 import gheymat_markets
 import live_guard
 
@@ -27,22 +31,22 @@ HANSHA_ONLY = {"eth", "xrp", "bch", "ltc", "bnb", "usdt"}
 def clean_env(monkeypatch, tmp_path):
     for key in ("GHEYMAT_ORDER", "GHEYMAT_LIVE_FIRST_FROM", "GHEYMAT_SOURCES", "GHEYMAT_LIVE_STATE"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(mod, "INTRADAY_REPAIRS", tmp_path / "no-repairs.json")
-    monkeypatch.setattr(mod, "_LIVE_STATE", live_guard.new_state())
-    monkeypatch.setattr(mod, "_LIVE_RUN", {"outcome": None, "kind": None})
+    monkeypatch.setattr(feed_history, "INTRADAY_REPAIRS", tmp_path / "no-repairs.json")
+    monkeypatch.setattr(feed_sources, "_LIVE_STATE", live_guard.new_state())
+    monkeypatch.setattr(feed_sources, "_LIVE_RUN", {"outcome": None, "kind": None})
 
 
 NOW = time.time()
 
 
 def test_default_mode_order_and_freshness_are_unchanged():
-    assert mod.plan_sources(NOW, live_guard.new_state()) == ["hansha", "bonbast"]
-    assert mod.source_order() == ["hansha", "bonbast"]
+    assert feed_sources.plan_sources(NOW, live_guard.new_state()) == ["hansha", "bonbast"]
+    assert feed_sources.source_order() == ["hansha", "bonbast"]
     assert mod.live_first_active(NOW) is False
     rows = hansha_rows()
     old = iso(20)
     next(r for r in rows if r["ab"] == "eth")["ps"][0]["ts"] = old
-    results = [mod.build_hansha_snapshot(rows, INSTRUMENTS), bonbast_snapshot()]
+    results = [feed_sources.build_hansha_snapshot(rows, INSTRUMENTS), bonbast_snapshot()]
     snap, _, _ = mod.combine_sources(results, INSTRUMENTS)
     assert snap["fetchedAt"] == old
     again, _, _ = mod.combine_sources(results, INSTRUMENTS, live_first=False)
@@ -52,37 +56,37 @@ def test_default_mode_order_and_freshness_are_unchanged():
 def test_live_first_mode_and_primary_only(monkeypatch):
     state = live_guard.new_state()
     monkeypatch.setenv("GHEYMAT_ORDER", "live-first")
-    assert mod.plan_sources(NOW, state) == ["bonbast", "hansha"]
+    assert feed_sources.plan_sources(NOW, state) == ["bonbast", "hansha"]
     assert mod.live_first_active(NOW)
     monkeypatch.setenv("GHEYMAT_ORDER", "primary-only")
-    assert mod.plan_sources(NOW, state) == ["hansha"]
+    assert feed_sources.plan_sources(NOW, state) == ["hansha"]
     assert not mod.live_first_active(NOW)
     monkeypatch.setenv("GHEYMAT_ORDER", "nonsense")
-    assert mod.plan_sources(NOW, state) == ["hansha", "bonbast"]
+    assert feed_sources.plan_sources(NOW, state) == ["hansha", "bonbast"]
 
 
 def test_live_first_from_date(monkeypatch):
     state = live_guard.new_state()
-    past = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    future = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    past = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    future = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     monkeypatch.setenv("GHEYMAT_LIVE_FIRST_FROM", past)
-    assert mod.effective_mode(NOW) == "live-first"
-    assert mod.plan_sources(NOW, state) == ["bonbast", "hansha"]
+    assert feed_sources.effective_mode(NOW) == "live-first"
+    assert feed_sources.plan_sources(NOW, state) == ["bonbast", "hansha"]
     monkeypatch.setenv("GHEYMAT_LIVE_FIRST_FROM", future)
-    assert mod.effective_mode(NOW) == "default"
+    assert feed_sources.effective_mode(NOW) == "default"
     monkeypatch.setenv("GHEYMAT_LIVE_FIRST_FROM", "not a date")
-    assert mod.effective_mode(NOW) == "default"
+    assert feed_sources.effective_mode(NOW) == "default"
     monkeypatch.setenv("GHEYMAT_LIVE_FIRST_FROM", past)
     monkeypatch.setenv("GHEYMAT_ORDER", "primary-only")
-    assert mod.effective_mode(NOW) == "primary-only"
+    assert feed_sources.effective_mode(NOW) == "primary-only"
 
 
 def test_explicit_sources_win(monkeypatch):
     monkeypatch.setenv("GHEYMAT_ORDER", "live-first")
     monkeypatch.setenv("GHEYMAT_SOURCES", "bonbast,hansha")
-    assert mod.plan_sources(NOW, live_guard.new_state()) == ["bonbast", "hansha"]
+    assert feed_sources.plan_sources(NOW, live_guard.new_state()) == ["bonbast", "hansha"]
     monkeypatch.setenv("GHEYMAT_SOURCES", "hansha,bonbast")
-    assert mod.plan_sources(NOW, live_guard.new_state()) == ["hansha", "bonbast"]
+    assert feed_sources.plan_sources(NOW, live_guard.new_state()) == ["hansha", "bonbast"]
     assert mod.live_first_active(NOW) is False
 
 
@@ -124,67 +128,67 @@ def _neutral(e):
 
 
 def test_token_page_403_is_blocked_status():
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.get_token(Session(get=Resp(403)))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.get_token(Session(get=Resp(403)))
     assert ei.value.kind == "status" and ei.value.retry_after is None
     _neutral(ei.value)
 
 
 def test_429_carries_retry_after():
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.get_token(Session(get=Resp(429, headers={"Retry-After": "120"})))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.get_token(Session(get=Resp(429, headers={"Retry-After": "120"})))
     assert (ei.value.kind, ei.value.retry_after) == ("status", 120)
 
 
 def test_challenge_page_and_missing_token():
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.get_token(Session(get=Resp(200, "<html>Just a moment...</html>")))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.get_token(Session(get=Resp(200, "<html>Just a moment...</html>")))
     assert ei.value.kind == "challenge"
     _neutral(ei.value)
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.get_token(Session(get=Resp(200, "<html>nothing here</html>")))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.get_token(Session(get=Resp(200, "<html>nothing here</html>")))
     assert ei.value.kind == "token"
 
 
 def test_server_error_is_a_plain_failure_not_a_block():
-    with pytest.raises(mod.SourceError) as ei:
-        mod.get_token(Session(get=Resp(500)))
-    assert not isinstance(ei.value, mod.SourceBlocked)
+    with pytest.raises(feed_sources.SourceError) as ei:
+        feed_sources.get_token(Session(get=Resp(500)))
+    assert not isinstance(ei.value, feed_sources.SourceBlocked)
     assert str(ei.value) == "live source failed"
 
 
 def test_fetch_raw_format_and_reset(monkeypatch):
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, bad_json=True)))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, bad_json=True)))
     assert ei.value.kind == "format"
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, body=[1, 2])))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, body=[1, 2])))
     assert ei.value.kind == "format"
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, body={"reset": 1})))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, body={"reset": 1})))
     assert ei.value.kind == "token"
-    with pytest.raises(mod.SourceBlocked) as ei:
-        mod.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(403)))
+    with pytest.raises(feed_sources.SourceBlocked) as ei:
+        feed_sources.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(403)))
     assert ei.value.kind == "status"
     _neutral(ei.value)
-    assert mod.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, body={"usd1": "1"}))) == {"usd1": "1"}
+    assert feed_sources.fetch_raw(Session(get=TOKEN_PAGE, post=Resp(200, body={"usd1": "1"}))) == {"usd1": "1"}
 
 
 def test_converter_block_is_recorded_and_returns_none():
-    assert mod.fetch_converter(Session(post=Resp(429, headers={"Retry-After": "60"}))) is None
-    assert live_guard.is_quiet(mod._LIVE_STATE, time.time())
+    assert feed_sources.fetch_converter(Session(post=Resp(429, headers={"Retry-After": "60"}))) is None
+    assert live_guard.is_quiet(feed_sources._LIVE_STATE, time.time())
 
 
 def test_collect_sources_notes_a_live_block_and_continues():
     def fetch(name, session, instruments):
         if name == "bonbast":
-            raise mod.SourceBlocked("challenge")
+            raise feed_sources.SourceBlocked("challenge")
         return {"source": name, "rates": [{"code": "usd"}], "fetchedAt": iso(1)}
-    out = mod.collect_sources(None, INSTRUMENTS, ["bonbast", "hansha"], fetch=fetch)
+    out = feed_sources.collect_sources(None, INSTRUMENTS, ["bonbast", "hansha"], fetch=fetch)
     assert [s["source"] for s in out] == ["hansha"]
-    assert live_guard.is_quiet(mod._LIVE_STATE, time.time())
-    assert mod._LIVE_RUN == {"outcome": "blocked", "kind": "challenge"}
+    assert live_guard.is_quiet(feed_sources._LIVE_STATE, time.time())
+    assert feed_sources._LIVE_RUN == {"outcome": "blocked", "kind": "challenge"}
 
 
 def run_main(monkeypatch, tmp_path, collect, args=(), min_direct=1):
@@ -202,16 +206,16 @@ def run_main(monkeypatch, tmp_path, collect, args=(), min_direct=1):
         calls["fill"].append(list(dates))
         return 0
 
-    monkeypatch.setattr(mod, "collect_sources", fake_collect)
-    monkeypatch.setattr(mod, "fetch_computed_rates", fake_converter)
-    monkeypatch.setattr(mod, "fill_days", fake_fill)
-    monkeypatch.setattr(mod, "recent_missing_dates", lambda daily, days: ["2026-11-01"])
-    monkeypatch.setattr(mod, "backfill_dates", lambda daily, n: ["2026-10-01"])
-    monkeypatch.setattr(mod.crypto_history, "run", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(feed_sources, "collect_sources", fake_collect)
+    monkeypatch.setattr(feed_sources, "fetch_computed_rates", fake_converter)
+    monkeypatch.setattr(feed_history, "fill_days", fake_fill)
+    monkeypatch.setattr(feed_history, "recent_missing_dates", lambda daily, days: ["2026-11-01"])
+    monkeypatch.setattr(feed_history, "backfill_dates", lambda daily, n: ["2026-10-01"])
+    monkeypatch.setattr(feed_history.crypto_history, "run", lambda *args, **kwargs: 0)
     monkeypatch.setattr(gheymat_markets, "publish", lambda *args: None)
-    monkeypatch.setattr(mod, "MIN_DIRECT", min_direct)
+    monkeypatch.setattr(feed_sources, "MIN_DIRECT", min_direct)
     for name in ("SEALER", "PLAIN_ALSO", "_DIST_ROOT"):
-        monkeypatch.setattr(mod, name, getattr(mod, name))
+        monkeypatch.setattr(feed_publish, name, getattr(feed_publish, name))
     for key in ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "GHEYMAT_PLAIN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(mod.sys, "argv", ["gheymat_snapshot.py", "--out", str(tmp_path / "out"), *args])
@@ -227,7 +231,7 @@ def quiet_state_file(tmp_path, monkeypatch):
 
 
 def both(order):
-    by = {"hansha": mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS), "bonbast": bonbast_snapshot()}
+    by = {"hansha": feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS), "bonbast": bonbast_snapshot()}
     return [by[n] for n in order]
 
 
@@ -262,7 +266,7 @@ def test_not_quiet_default_order_and_converter(monkeypatch, tmp_path, capsys):
 
 def test_default_mode_ignores_a_persisted_quiet_state(monkeypatch, tmp_path, capsys):
     quiet_state_file(tmp_path, monkeypatch)
-    assert mod.plan_sources(NOW, mod.live_guard.load_state(str(tmp_path / "state.json"), NOW)) == ["hansha", "bonbast"]
+    assert feed_sources.plan_sources(NOW, mod.live_guard.load_state(str(tmp_path / "state.json"), NOW)) == ["hansha", "bonbast"]
     calls = run_main(monkeypatch, tmp_path, both, args=("--history", "--backfill", "5"))
     assert mod.main() == 0
     assert calls["collect"] == [["hansha", "bonbast"]]
@@ -275,8 +279,8 @@ def test_default_mode_block_is_just_a_skipped_source(monkeypatch, tmp_path, caps
     quiet_state_file(tmp_path, monkeypatch)
 
     def only_primary(order):
-        mod._note_block("status", None)
-        return [mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)]
+        feed_sources._note_block("status", None)
+        return [feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)]
     calls = run_main(monkeypatch, tmp_path, only_primary)
     assert mod.main() == 0
     assert calls["collect"] == [["hansha", "bonbast"]] and calls["converter"] == 1
@@ -304,19 +308,19 @@ def scaled(factor_by_code):
 
 def test_divergence_five_codes_drops_live():
     primary = snap("hansha", BASE_SELLS)
-    live = snap("bonbast", scaled({c: 1.04 for c in list(BASE_SELLS)[:5]}))
-    kept, replaced = mod.check_divergence(live, primary)
+    live = snap("bonbast", scaled(dict.fromkeys(list(BASE_SELLS)[:5], 1.04)))
+    kept, replaced = feed_guard.check_divergence(live, primary)
     assert kept is None and replaced == 0
-    results, _ = mod.apply_live_first_guards([live, primary], NOW)
+    results, _ = feed_guard.apply_live_first_guards([live, primary], NOW)
     assert [s["source"] for s in results] == ["hansha"]
-    assert mod._LIVE_RUN == {"outcome": "blocked", "kind": "diverge"}
-    assert live_guard.is_quiet(mod._LIVE_STATE, time.time())
+    assert feed_sources._LIVE_RUN == {"outcome": "blocked", "kind": "diverge"}
+    assert live_guard.is_quiet(feed_sources._LIVE_STATE, time.time())
 
 
 def test_divergence_one_big_code_takes_primary_row(capsys):
     primary = snap("hansha", BASE_SELLS)
     live = snap("bonbast", scaled({"gbp": 1.06}))
-    results, replaced = mod.apply_live_first_guards([live, primary], NOW)
+    results, replaced = feed_guard.apply_live_first_guards([live, primary], NOW)
     assert replaced == 1
     assert "gbp" not in {r["code"] for r in results[0]["rates"]}
     assert len(results[0]["rates"]) == len(BASE_SELLS) - 1
@@ -325,8 +329,8 @@ def test_divergence_one_big_code_takes_primary_row(capsys):
 
 def test_small_differences_keep_live_untouched():
     primary = snap("hansha", BASE_SELLS)
-    live = snap("bonbast", scaled({c: 1.02 for c in BASE_SELLS}))
-    results, replaced = mod.apply_live_first_guards([live, primary], NOW)
+    live = snap("bonbast", scaled(dict.fromkeys(BASE_SELLS, 1.02)))
+    results, replaced = feed_guard.apply_live_first_guards([live, primary], NOW)
     assert replaced == 0 and results[0] is live
 
 
@@ -335,18 +339,18 @@ def test_frozen_desk_drops_live():
     results = None
     for step in range(4):
         moved = {c: v + step for c, v in BASE_SELLS.items()}
-        results, _ = mod.apply_live_first_guards([live, snap("hansha", moved)], NOW + step * 700)
+        results, _ = feed_guard.apply_live_first_guards([live, snap("hansha", moved)], NOW + step * 700)
     assert [s["source"] for s in results] == ["hansha"]
-    assert mod._LIVE_RUN["kind"] == "frozen"
+    assert feed_sources._LIVE_RUN["kind"] == "frozen"
 
 
 def test_primary_only_codes_ticking_do_not_freeze_the_desk():
     live = snap("bonbast", BASE_SELLS)
     for step in range(4):
-        primary = snap("hansha", {**BASE_SELLS, **{c: 500 + step for c in HANSHA_ONLY}}, f"stamp-{step}")
-        results, _ = mod.apply_live_first_guards([live, primary], NOW + step * 420, INSTRUMENTS)
+        primary = snap("hansha", {**BASE_SELLS, **dict.fromkeys(HANSHA_ONLY, 500 + step)}, f"stamp-{step}")
+        results, _ = feed_guard.apply_live_first_guards([live, primary], NOW + step * 420, INSTRUMENTS)
         assert [s["source"] for s in results] == ["bonbast", "hansha"]
-    assert mod._LIVE_RUN["kind"] is None
+    assert feed_sources._LIVE_RUN["kind"] is None
 
 
 def test_frozen_check_receives_live_fingerprint_and_core_primary_mark(monkeypatch):
@@ -357,9 +361,9 @@ def test_frozen_check_receives_live_fingerprint_and_core_primary_mark(monkeypatc
         return False, state
     monkeypatch.setattr(mod.live_guard, "frozen_check", fake)
     live, primary = snap("bonbast", BASE_SELLS), snap("hansha", BASE_SELLS, "mark-1")
-    mod.apply_live_first_guards([live, primary], NOW)
+    feed_guard.apply_live_first_guards([live, primary], NOW)
     primary_rows = snap("hansha", {**BASE_SELLS, "eth": 7})["rates"]
-    mod.apply_live_first_guards([live, dict(primary, rates=primary_rows)], NOW, INSTRUMENTS)
+    feed_guard.apply_live_first_guards([live, dict(primary, rates=primary_rows)], NOW, INSTRUMENTS)
     assert seen[0] == (mod.rates_fingerprint(live["rates"]), mod.rates_fingerprint(primary["rates"]))
     assert seen[1] == seen[0]
 
@@ -370,7 +374,7 @@ def test_freshness_excludes_primary_only_codes_in_live_first_only():
     for r in rows:
         if isinstance(r, dict) and r["ab"] in HANSHA_ONLY:
             r["ps"][0]["ts"] = old
-    results = [bonbast_snapshot(), mod.build_hansha_snapshot(rows, INSTRUMENTS)]
+    results = [bonbast_snapshot(), feed_sources.build_hansha_snapshot(rows, INSTRUMENTS)]
     assert HANSHA_ONLY & {r["code"] for r in results[1]["rates"]}
     default, _, _ = mod.combine_sources(results, INSTRUMENTS)
     first, _, _ = mod.combine_sources(results, INSTRUMENTS, live_first=True)
@@ -380,7 +384,7 @@ def test_freshness_excludes_primary_only_codes_in_live_first_only():
 
 def test_freshness_falls_back_when_no_core_rows():
     only = {"source": "hansha", "fetchedAt": iso(3), "sourceModified": iso(3),
-            "rates": [r for r in mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)["rates"]
+            "rates": [r for r in feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS)["rates"]
                       if r["code"] in HANSHA_ONLY]}
     out, _, _ = mod.combine_sources([only], INSTRUMENTS, live_first=True)
     assert out["fetchedAt"] == only["fetchedAt"]
@@ -392,14 +396,14 @@ def test_live_line_once_before_exit_2_and_state_saved(monkeypatch, tmp_path, cap
     monkeypatch.setattr(mod.sys, "stderr", sys.stdout)
 
     def blocked(session):
-        raise mod.SourceBlocked("challenge")
+        raise feed_sources.SourceBlocked("challenge")
 
     def gone(session):
-        raise mod.SourceError("down")
+        raise feed_sources.SourceError("down")
 
-    monkeypatch.setattr(mod, "fetch_raw", blocked)
-    monkeypatch.setattr(mod, "fetch_hansha", gone)
-    monkeypatch.setattr(mod, "SEALER", None)
+    monkeypatch.setattr(feed_sources, "fetch_raw", blocked)
+    monkeypatch.setattr(feed_sources, "fetch_hansha", gone)
+    monkeypatch.setattr(feed_publish, "SEALER", None)
     monkeypatch.setattr(mod.sys, "argv", ["gheymat_snapshot.py", "--out", str(tmp_path / "out")])
     assert mod.main() == 2
     out = capsys.readouterr().out
@@ -410,8 +414,8 @@ def test_live_line_once_before_exit_2_and_state_saved(monkeypatch, tmp_path, cap
 
 
 def test_unreachable_live_source_prints_failed(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(mod, "fetch_raw", lambda s: (_ for _ in ()).throw(requests.ConnectionError("x")))
-    monkeypatch.setattr(mod, "fetch_hansha", lambda s: (_ for _ in ()).throw(mod.SourceError("down")))
+    monkeypatch.setattr(feed_sources, "fetch_raw", lambda s: (_ for _ in ()).throw(requests.ConnectionError("x")))
+    monkeypatch.setattr(feed_sources, "fetch_hansha", lambda s: (_ for _ in ()).throw(feed_sources.SourceError("down")))
     monkeypatch.setattr(mod.sys, "argv", ["gheymat_snapshot.py", "--out", str(tmp_path / "out")])
     assert mod.main() == 2
     assert capsys.readouterr().out.count("live: failed") == 1
@@ -426,8 +430,8 @@ def _intraday_snap(ts):
 
 
 def test_intraday_density_guard(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "SEALER", None)
-    t0 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=30)
+    monkeypatch.setattr(feed_publish, "SEALER", None)
+    t0 = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=30)
 
     def stamp(seconds):
         return (t0 + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -442,7 +446,7 @@ def test_intraday_density_guard(tmp_path, monkeypatch):
 
 
 def test_default_mode_keeps_a_point_per_build_for_a_live_filled_row(monkeypatch, tmp_path):
-    t0 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
+    t0 = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=10)
     stamps = iter([t0, t0 + timedelta(seconds=45)])
     current = {}
 
@@ -450,7 +454,7 @@ def test_default_mode_keeps_a_point_per_build_for_a_live_filled_row(monkeypatch,
         stamp = next(stamps).strftime("%Y-%m-%dT%H:%M:%SZ")
         current["stamp"] = stamp
         live = dict(bonbast_snapshot(), fetchedAt=stamp)
-        return [mod.build_hansha_snapshot(hansha_rows(), INSTRUMENTS), live]
+        return [feed_sources.build_hansha_snapshot(hansha_rows(), INSTRUMENTS), live]
 
     run_main(monkeypatch, tmp_path, collect)
     assert mod.main() == 0
@@ -490,9 +494,9 @@ def test_prices_are_published_when_every_extra_step_fails(monkeypatch, tmp_path,
     def broken(*args, **kwargs):
         raise ValueError("broken")
 
-    monkeypatch.setattr(mod, "fetch_computed_rates", broken)
-    monkeypatch.setattr(mod, "changed_rows_line", broken)
-    monkeypatch.setattr(mod.rate_checks, "line", broken)
+    monkeypatch.setattr(feed_sources, "fetch_computed_rates", broken)
+    monkeypatch.setattr(feed_guard, "changed_rows_line", broken)
+    monkeypatch.setattr(feed_guard.rate_checks, "line", broken)
     monkeypatch.setattr("gheymat_markets.publish", broken)
     monkeypatch.setattr("metal_closes.run", broken)
     assert mod.main() == 0

@@ -1,4 +1,18 @@
 {
+  "gheymat_forecast": {
+    "file": "tools/gheymat_forecast.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_forecast.py"
+    ]
+  },
+  "gheymat_blend": {
+    "file": "tools/gheymat_blend.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_blend.py"
+    ]
+  },
   "crypto_markets": {
     "file": "tools/crypto_markets.py",
     "minimum": 100,
@@ -39,19 +53,90 @@
       "tests/test_crypto_history.py"
     ]
   },
-  "history_files": {
-    "file": "tools/gheymat_snapshot.py",
+  "live_guard": {
+    "file": "tools/live_guard.py",
     "minimum": 100,
     "tests": [
-      "tests/test_limits_history.py",
-      "tests/test_archive_closes.py",
-      "tests/test_sources.py"
+      "tests/test_limits_live_guard.py",
+      "tests/test_live_guard.py"
+    ]
+  },
+  "rate_checks": {
+    "file": "tools/rate_checks.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_checks.py",
+      "tests/test_rate_checks.py"
+    ]
+  },
+  "times": {
+    "file": "tools/times.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_times.py"
+    ]
+  },
+  "values": {
+    "file": "tools/values.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_values.py"
+    ]
+  },
+  "usd_ticker": {
+    "file": "tools/usd_ticker.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_usd.py",
+      "tests/test_usd_ticker.py",
+      "tests/test_invalid_values.py",
+      "tests/test_crypto_markets.py"
+    ]
+  },
+  "gheymat_seal": {
+    "file": "tools/gheymat_seal.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_gheymat_seal.py",
+      "tests/test_sealed_vectors.py",
+      "tests/test_limits_seal.py",
+      "tests/test_invalid_values.py"
+    ]
+  },
+  "verify_sealed": {
+    "file": "tools/verify_sealed.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_verify_sealed.py",
+      "tests/test_limits_seal.py",
+      "tests/test_assemble_site.py",
+      "tests/test_invalid_values.py"
+    ]
+  },
+  "window": {
+    "file": "tools/window.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_window_scripts.py"
+    ]
+  },
+  "cadence": {
+    "file": "tools/cadence.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_checks.py",
+      "tests/test_cadence.py"
+    ]
+  },
+  "feed_history": {
+    "file": "tools/feed_history.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_history.py"
     ],
     "names": [
       "ARCHIVE_START",
       "BLOCK_RUN",
-      "_cells",
-      "parse_archive",
       "ARCHIVE_GUARD_DAYS",
       "load_daily",
       "archive_shrank",
@@ -74,99 +159,20 @@
       "history_step"
     ]
   },
-  "live_guard": {
-    "file": "tools/live_guard.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_limits_live_guard.py",
-      "tests/test_live_guard.py",
-      "tests/test_live_first.py",
-      "tests/test_price_guard.py"
-    ]
-  },
-  "rate_checks": {
-    "file": "tools/rate_checks.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_limits_checks.py",
-      "tests/test_rate_checks.py"
-    ]
-  },
-  "usd_ticker": {
-    "file": "tools/usd_ticker.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_limits_usd.py",
-      "tests/test_usd_ticker.py",
-      "tests/test_invalid_values.py",
-      "tests/test_crypto_markets.py"
-    ]
-  },
-  "gheymat_seal": {
-    "file": "tools/gheymat_seal.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_gheymat_seal.py",
-      "tests/test_sealed_vectors.py",
-      "tests/test_limits_seal.py",
-      "tests/test_invalid_values.py",
-      "tests/test_verify_sealed.py"
-    ]
-  },
-  "verify_sealed": {
-    "file": "tools/verify_sealed.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_verify_sealed.py",
-      "tests/test_limits_seal.py",
-      "tests/test_assemble_site.py",
-      "tests/test_invalid_values.py",
-      "tests/test_feed_sync.py"
-    ]
-  },
-  "window": {
-    "file": "tools/window.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_window_scripts.py",
-      "tests/test_window_fixture.py"
-    ]
-  },
-  "cadence": {
-    "file": "tools/cadence.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_limits_checks.py",
-      "tests/test_cadence.py",
-      "tests/test_window_fixture.py",
-      "tests/test_window_scripts.py"
-    ]
-  },
-  "price_holds": {
-    "file": "tools/gheymat_snapshot.py",
+  "feed_sources": {
+    "file": "tools/feed_sources.py",
     "minimum": 100,
     "tests": [
       "tests/test_limits_sources.py",
-      "tests/test_limits_price_guard.py",
-      "tests/test_price_guard.py",
-      "tests/test_live_first.py",
-      "tests/test_gheymat_snapshot.py"
+      "tests/test_limits_history.py",
+      "tests/test_limits_price_guard.py"
     ],
     "names": [
+      "_cells",
+      "parse_archive",
       "_sell_of",
       "_shared_usable",
-      "_wild",
       "_level",
-      "load_guard_state",
-      "save_guard_state",
-      "price_conflicts",
-      "price_holds",
-      "hold_can_end",
-      "note_carried",
-      "WILD_FACTOR",
-      "HOLD_SECONDS",
-      "HOLD_GAP_SECONDS",
-      "STALE_CARRY_SECONDS",
       "parse_converter_table",
       "compute_cross_rates",
       "bonbast_eur_row",
@@ -179,22 +185,6 @@
       "POUND_SECONDS",
       "POUND_MAX_AGE",
       "POUND_RANGE",
-      "_lone_value_passes",
-      "_nearest_source"
-    ]
-  },
-  "price_compare": {
-    "file": "tools/gheymat_snapshot.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_limits_sources.py",
-      "tests/test_limits_price_guard.py",
-      "tests/test_price_guard.py",
-      "tests/test_live_first.py",
-      "tests/test_gheymat_snapshot.py",
-      "tests/test_sources.py"
-    ],
-    "names": [
       "to_int",
       "build_snapshot",
       "normalize_ts",
@@ -206,6 +196,31 @@
       "MIN_DIRECT",
       "STALE_SOURCE_SECONDS",
       "FUTURE_SLACK_SECONDS",
+      "compute_rates",
+      "add_tickers",
+      "quoted_values"
+    ]
+  },
+  "feed_guard": {
+    "file": "tools/feed_guard.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_price_guard.py"
+    ],
+    "names": [
+      "_wild",
+      "load_guard_state",
+      "save_guard_state",
+      "price_conflicts",
+      "price_holds",
+      "hold_can_end",
+      "note_carried",
+      "WILD_FACTOR",
+      "HOLD_SECONDS",
+      "HOLD_GAP_SECONDS",
+      "STALE_CARRY_SECONDS",
+      "_lone_value_passes",
+      "_nearest_source",
       "check_divergence",
       "count_apart",
       "core_fingerprint",
@@ -219,11 +234,40 @@
       "guard_results",
       "drop_conflicts",
       "carry_over",
-      "compute_rates",
-      "guard_computed",
-      "add_tickers",
-      "quoted_values",
+      "guard_computed"
+    ]
+  },
+  "feed_floor": {
+    "file": "tools/gheymat_snapshot.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_sources.py"
+    ],
+    "names": [
       "refusal"
+    ]
+  },
+  "forecast_track": {
+    "file": "tools/forecast_track.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_track.py",
+      "tests/test_forecast_track.py"
+    ]
+  },
+  "day_record": {
+    "file": "tools/day_record.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_record.py",
+      "tests/test_day_record.py"
+    ]
+  },
+  "next_day": {
+    "file": "tools/next_day.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_next_day.py"
     ]
   }
 }

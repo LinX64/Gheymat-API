@@ -19,12 +19,13 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import feed_sources
 import gheymat_ai
 import gheymat_forecast as fc
 import gheymat_reader
 import gheymat_seal
-import gheymat_snapshot
 import headline_log
+from times import parsed
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 DAY = timedelta(days=1)
@@ -35,6 +36,7 @@ METALS = (*fc.COINS, "gram")
 CODES = (*CURRENCIES, *METALS)
 METAL_CLOSE, OPENING = time(20, 45), time(8, 0)
 COMPLETE, METAL_COMPLETE = time(23, 0), time(20, 0)
+LAST_TRY = time(5, 0)
 WRONG_UNIT = math.log(2)
 MAX_REPEATS = 1 - fc.BAND
 HEADLINE_FIELDS = ("id", "first_seen", "category", "model_effect", "model_confidence")
@@ -65,7 +67,7 @@ class GitHub:
 
 
 def local(stamp: str) -> datetime:
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(TEHRAN)
+    return parsed(stamp).astimezone(TEHRAN)
 
 
 def next_opening(day: date) -> datetime:
@@ -126,9 +128,13 @@ def next_day_returns(series: fc.Series, days: list[date], breaks: set[date]) -> 
             if after[a] == b and b not in breaks]
 
 
-def bands_at(series: fc.Series, returns: list[tuple], day: date) -> dict | None:
+def window_of(returns: list[tuple], day: date) -> list[tuple]:
     first = bisect_left(returns, day - timedelta(days=fc.LOOKBACK_DAYS), key=itemgetter(0))
-    window = returns[first:bisect_right(returns, day, key=itemgetter(1))]
+    return returns[first:bisect_right(returns, day, key=itemgetter(1))]
+
+
+def bands_at(series: fc.Series, returns: list[tuple], day: date) -> dict | None:
+    window = window_of(returns, day)
     sigma = series.sigma_at(day)
     follows = fc.band_at(window, day, sigma, fc.DEFAULT_METHOD)
     if follows is None or sum(r == 0 for _, _, r, _ in window) >= MAX_REPEATS * len(window):
@@ -190,6 +196,8 @@ def saved_inputs(day: date, problems: list[str]) -> tuple[dict, dict]:
         raise NotReady("no saved history")
     found = {code: saved(f"v1/intraday/{code}") for code in CODES}
     docs = {code: doc or {} for code, doc in found.items()}
+    if not any(day_points(doc, day) for doc in docs.values()):
+        raise NotReady("no saved points for the day")
     last = {code: max((local(p["ts"]).time() for p in day_points(doc, day)), default=time.min)
             for code, doc in docs.items()}
     if max(last.values()) < COMPLETE:
@@ -224,19 +232,18 @@ def headlines(env, day: date, problems: list[str]) -> list[dict]:
         return []
 
 
-def hourly_points(fetch, day: date, problems: list[str]) -> list[list]:
+def hourly_points(fetch, day: date, problems: list[str]) -> dict[str, list[list]]:
     try:
-        rows = fetch(requests.Session())
-        points = sorted([stamp, p.get("sp"), p.get("bp")]
-                        for row in rows if isinstance(row, dict) and row.get("ab") == TETHER
-                        for p in row.get("ps") or []
-                        if (stamp := gheymat_snapshot.normalize_ts(p.get("ts"))))
-        if not any(local(point[0]).date() == day for point in points):
+        rows = [row for row in fetch(requests.Session()) if isinstance(row, dict) and row.get("ab") in CODES]
+        points = {row["ab"]: sorted(([stamp, p.get("sp"), p.get("bp")] for p in row.get("ps") or []
+                                     if (stamp := feed_sources.normalize_ts(p.get("ts")))), key=itemgetter(0))
+                  for row in rows}
+        if not all(any(local(p[0]).date() == day for p in points.get(code, [])) for code in CODES):
             problems.append("hourly missing")
         return points
     except Exception as e:
         problems.append(f"hourly {type(e).__name__}")
-        return []
+        return {}
 
 
 def build(env, day: date, now: datetime, fetch, records: list[dict], problems: list[str]) -> dict:
@@ -250,14 +257,16 @@ def build(env, day: date, now: datetime, fetch, records: list[dict], problems: l
                  if not closes.get(code) or local(closes[code][1]).time() < METAL_COMPLETE]
     target = next_opening(day)
     hourly = hourly_points(fetch, day, problems)
+    tether = hourly.get(TETHER, [])
     notes: list[str] = []
     return {
         "day": day.isoformat(),
         "made": now.isoformat(),
         "points": {code: day_points(docs[code], day) for code in CODES},
         "closes": {code: {"price": found[0], "ts": found[1]} for code, found in closes.items() if found},
-        "hourly": [p for p in hourly if local(p[0]).date() <= day],
-        "hourlyAfter": [p for p in hourly if local(p[0]).date() > day],
+        "hourly": [p for p in tether if local(p[0]).date() <= day],
+        "hourlyAfter": [p for p in tether if local(p[0]).date() > day],
+        "hourlyAll": hourly,
         "headlines": headlines(env, day, problems),
         "history": {code: changed(known.get(code, {}), history[code]) for code in CODES},
         "forecasts": {"target": target.date().isoformat(), "late": now >= target, "method": fc.METHODS[fc.DEFAULT_METHOD],
@@ -275,9 +284,9 @@ def sealed(body: dict, keys) -> bytes:
     return headline_log.seal(keys, zlib.compress(json.dumps(body, separators=(",", ":")).encode("utf-8")))
 
 
-def opened(raw: bytes, keys) -> dict:
+def opened(raw: bytes, keys, required=REQUIRED) -> dict:
     body = json.loads(zlib.decompress(headline_log.unseal(keys, raw)))
-    if not REQUIRED <= set(body):
+    if not required <= set(body):
         raise ValueError("record shape")
     return body
 
@@ -298,11 +307,11 @@ def made_at(body: dict) -> datetime:
     return datetime.fromisoformat(body["made"])
 
 
-def stored_days(hub: GitHub, keys) -> tuple[dict[str, bytes], list[dict], list[str]]:
+def stored_days(hub: GitHub, keys, artifact=ARTIFACT, required=REQUIRED) -> tuple[dict[str, bytes], list[dict], list[str]]:
     files: dict[str, bytes] = {}
     records: dict[str, dict] = {}
     problems: set[str] = set()
-    items = hub.get("/actions/artifacts", name=ARTIFACT, per_page=100).json()["artifacts"]
+    items = hub.get("/actions/artifacts", name=artifact, per_page=100).json()["artifacts"]
     for item in sorted(items, key=itemgetter("created_at")):
         run = item["workflow_run"]
         if item["expired"] or run["head_repository_id"] != run["repository_id"]:
@@ -318,7 +327,7 @@ def stored_days(hub: GitHub, keys) -> tuple[dict[str, bytes], list[dict], list[s
                 continue
             files.setdefault(match[1], raw)
             try:
-                body = opened(raw, keys)
+                body = opened(raw, keys, required)
             except Exception as e:
                 problems.add(f"unreadable {match[1]} {type(e).__name__}")
                 continue
@@ -332,10 +341,10 @@ def missed(files: dict, day: date) -> list[str]:
     return [d for d in expected if d not in files]
 
 
-def keep(files: dict[str, bytes]) -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
+def keep(files: dict[str, bytes], folder: Path = OUT) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
     for day, raw in files.items():
-        (OUT / f"{day}.bin").write_bytes(raw)
+        (folder / f"{day}.bin").write_bytes(raw)
 
 
 def summary(body: dict) -> str:
@@ -368,6 +377,8 @@ def record(env, log, now: datetime, hub: GitHub, fetch) -> int:
         log(f"day record: {day} is sealed already, earlier files {len(files)}")
         return 0
     body = {**build(env, day, now, fetch, records, problems), "missedDays": gaps}
+    if now.astimezone(TEHRAN).time() < LAST_TRY and any(p.startswith("hourly") for p in body["problems"]):
+        raise NotReady("the hourly prices are missing, a later run tries again")
     keep({**files, day.isoformat(): sealed(body, keys)})
     raw = (OUT / f"{day}.bin").read_bytes()
     log(f"day record: {day} read back, {summary(opened(raw, keys))}, late {body['forecasts']['late']}, "
@@ -379,7 +390,7 @@ def record(env, log, now: datetime, hub: GitHub, fetch) -> int:
 def main(env=None, log=print) -> int:
     env = os.environ if env is None else env
     try:
-        return record(env, log, datetime.now(timezone.utc), GitHub(env), gheymat_snapshot.fetch_hansha)
+        return record(env, log, datetime.now(timezone.utc), GitHub(env), feed_sources.fetch_hansha)
     except NotReady as e:
         log(f"::error::day record: not sealed, {e}")
     except Exception as e:

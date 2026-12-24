@@ -142,7 +142,7 @@ def test_blended_sigma_mixes_the_earlier_mean_square():
 
 
 def test_regimes_rank_each_sigma_among_the_earlier_ones(small):
-    series = series_of([100.0] * 90, [i + i // 6 for i in range(90)])
+    series = series_of([100.0] * 90, [i + i // 6 + 20 * (i // 45) for i in range(90)])
     rng = random.Random(5)
     series.sigma = [rng.randint(1, 5) for _ in range(90)]
     expected = []
@@ -226,7 +226,7 @@ def test_interval_score_charges_misses(actual, score):
     assert fc.interval_score(10, 20, actual) == pytest.approx(score)
 
 
-@pytest.mark.parametrize("q, actual, loss", [(0.1, 10.5, 0.05), (0.1, 9, 0.9), (0.9, 12, 1.8), (0.9, 10, 0)])
+@pytest.mark.parametrize("q, actual, loss", [(0.1, 10.5, 0.05), (0.1, 8, 1.8), (0.9, 12, 1.8), (0.9, 10, 0)])
 def test_pinball_weighs_each_side(q, actual, loss):
     assert fc.pinball(q, 10, actual) == pytest.approx(loss)
 
@@ -440,7 +440,7 @@ POINTS = [{"date": day(i).isoformat(), "price": p} for i, p in enumerate(wander(
 def built(monkeypatch):
     def build(found=None, method="fhs", signal_ctx=None, points=POINTS, band=(0, 0, 0)):
         monkeypatch.setattr(fc, "backtest_problem", lambda weeks: None)
-        monkeypatch.setattr(fc, "latest_band", lambda series, returns, basis, m: band)
+        monkeypatch.setattr(fc, "latest_band", lambda series, returns, basis, m: band if basis == day(39) else None)
         monkeypatch.setattr(fc, "own_forecast", lambda *a: found or FOUND)
         return fc.build_forecast("usd", points, day(40), "now", method=method, signal_ctx=signal_ctx)
     return build
@@ -513,5 +513,5 @@ def test_coin_forecasts_are_written_only_when_switched_on(monkeypatch):
     assert fc.publish_coin_forecasts({"emami": [1]}, written.__setitem__, START, "now") == ([], {})
     monkeypatch.setattr(fc, "COIN_FORECASTS_ENABLED", True)
     assert fc.publish_coin_forecasts({"emami": [1]}, written.__setitem__, START, "now") == (
-        ["emami"], {c: "none" for c in ("azadi", "half", "quarter", "gerami")})
+        ["emami"], dict.fromkeys(("azadi", "half", "quarter", "gerami"), "none"))
     assert written == {"v1/ai/forecast/emami": {"points": [1]}}

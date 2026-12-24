@@ -3,7 +3,7 @@ import json
 import pathlib
 import re
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import requests
@@ -17,7 +17,7 @@ import headline_log
 import weekly_shadow as ws
 
 KEY = base64.b64encode(bytes(range(32))).decode()
-NOW = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
 SUNDAY = NOW - timedelta(days=2)
 BASIS = "2026-12-19"
 TARGET = "2026-12-26"
@@ -155,7 +155,7 @@ def test_the_first_days_wait_for_every_main_code(env):
         assert run(env, http, now=now) == ["weekly: not asked yet, 2 of 5 ready"]
     assert http.posted() == []
     entry = saved(env)[0]["codes"]["usd"]
-    save(env, [{"date": BASIS, "codes": {code: entry for code in ws.MAIN_CODES}}])
+    save(env, [{"date": BASIS, "codes": dict.fromkeys(ws.MAIN_CODES, entry)}])
     daily = {"codes": {code: prices() for code in ws.MAIN_CODES}}
     assert run(env, http, now=SUNDAY, daily=daily) == ["weekly: asked for 5 of 5"]
 
@@ -247,7 +247,7 @@ def test_an_unusable_answer_closes_the_week_without_a_forecast(env, line):
 
 def test_an_answer_that_arrives_on_the_target_day_is_refused():
     record = {"codes": {"usd": {"target": TARGET, "basis": 100.0}}}
-    late = datetime(2026, 12, 26, 8, 0, tzinfo=timezone.utc)
+    late = datetime(2026, 12, 26, 8, 0, tzinfo=UTC)
     made = {"at": NOW}
     assert ws.entry_of(result(), record, made, late) is None
     assert ws.entry_of(result(), record, made, late - timedelta(days=1)) is not None
@@ -332,7 +332,7 @@ def test_published_history_is_read_from_the_built_site(tmp_path, monkeypatch):
 
 def test_the_step_is_off_by_default_bounded_and_cannot_fail_the_run():
     step = PUBLISH.split("- name: Weekly range shadow\n")[1].split("- name: ")[0]
-    assert "vars.GHEYMAT_WEEKLY_SHADOW == 'on'" in step and "github.ref == 'refs/heads/master'" in step
+    assert "vars.GHEYMAT_WEEKLY_SHADOW == 'on'" in step
     assert "continue-on-error: true\n" in step and "run: timeout 12 python tools/weekly_shadow.py\n" in step
     order = [PUBLISH.index(f"- name: {n}\n") for n in ("Run loop", "Weekly range shadow", "Save feed state")]
     assert order == sorted(order)

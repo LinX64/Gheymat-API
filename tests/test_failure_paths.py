@@ -1,5 +1,5 @@
 import base64
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import requests
@@ -9,7 +9,8 @@ import crypto_markets
 import gheymat_signals
 import metal_closes
 import news_icons
-from test_live_first import mod
+import feed_history
+import feed_sources
 from test_verify_sealed import DIRECT, publish, run, snapshot
 
 
@@ -25,7 +26,7 @@ def test_archive_days_before_a_failed_download_are_kept(capsys):
             raise requests.ConnectionError("down")
         return day, page(int(day[-2:]))
 
-    assert mod.fill_days(None, daily, ["2020-01-10", "2020-01-09", "2020-01-08", "2020-01-07"], 0, fetch) == 2
+    assert feed_history.fill_days(None, daily, ["2020-01-10", "2020-01-09", "2020-01-08", "2020-01-07"], 0, fetch) == 2
     assert sorted(daily["codes"]["c0"]) == ["2020-01-09", "2020-01-10"]
     assert "archive 2020-01-08: ConnectionError" in capsys.readouterr().err
 
@@ -33,13 +34,13 @@ def test_archive_days_before_a_failed_download_are_kept(capsys):
 @pytest.mark.parametrize("shown,values", [("2020-01-09", page(1)), ("2020-01-10", dict(list(page(1).items())[:19]))])
 def test_an_archive_page_for_another_day_or_with_few_rows_is_refused(shown, values):
     daily = {"codes": {}}
-    assert mod.fill_days(None, daily, ["2020-01-10"], 0, lambda day: (shown, values)) == 0
+    assert feed_history.fill_days(None, daily, ["2020-01-10"], 0, lambda day: (shown, values)) == 0
     assert daily["codes"] == {}
 
 
 def test_an_archive_row_without_any_price_is_not_stored():
     daily = {"codes": {"a": {"2020-01-01": [1, 2]}}}
-    mod.merge_day(daily, "2020-01-02", {"a": (None, None), "b": (None, 4)})
+    feed_history.merge_day(daily, "2020-01-02", {"a": (None, None), "b": (None, 4)})
     assert daily["codes"] == {"a": {"2020-01-01": [1, 2]}, "b": {"2020-01-02": [None, 4]}}
 
 
@@ -56,14 +57,14 @@ class Page:
 
 def test_a_challenge_page_is_not_read_as_an_empty_archive():
     with pytest.raises(SystemExit):
-        mod.fetch_archive(Page('<script src="/cdn-cgi/challenge-platform"></script>'), "2020-01-10")
-    assert mod.fetch_archive(Page("<p>2020-01-10</p>"), "2020-01-10") == ("2020-01-10", {})
+        feed_sources.fetch_archive(Page('<script src="/cdn-cgi/challenge-platform"></script>'), "2020-01-10")
+    assert feed_sources.fetch_archive(Page("<p>2020-01-10</p>"), "2020-01-10") == ("2020-01-10", {})
 
 
 def test_missing_days_are_the_recent_ones_without_a_close():
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     day = lambda n: (today - timedelta(days=n)).isoformat()
-    assert mod.recent_missing_dates({"codes": {"usd": {day(2): [1, 2]}}}, 3) == [day(1), day(3)]
+    assert feed_history.recent_missing_dates({"codes": {"usd": {day(2): [1, 2]}}}, 3) == [day(1), day(3)]
 
 
 @pytest.mark.parametrize("change,args", [({"rates": {}}, ()), ({}, ("--expect-rates", str(len(DIRECT) + 1)))])
@@ -124,7 +125,7 @@ def test_a_single_coin_spike_is_dropped_without_other_coins_to_compare():
 
 def test_a_failed_icon_download_is_remembered_and_keeps_the_old_icon(tmp_path, monkeypatch):
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", base64.b64encode(bytes(range(32))).decode())
-    now = datetime(2026, 11, 9, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 9, tzinfo=UTC)
     url = "https://a.example/x"
     calls = []
 

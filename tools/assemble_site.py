@@ -5,13 +5,15 @@ import argparse
 import json
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import car_photos
 import site_versions
 import verify_sealed
 from gheymat_seal import EnvelopeError, MAX_STATE_BYTES, Sealer, finite, open_envelope
+from times import iso
 
 ROOT_ONLY = ("health",)
 DROP = (".git", ".nojekyll", "_headers", "versions.json", "archive")
@@ -87,6 +89,7 @@ def assemble(src: Path, out: Path, sealer: Sealer, registry: list[dict] | None =
         raise SystemExit("assemble_site: source contains a symbolic link")
     clear_output(out)
     shutil.copytree(src, out, symlinks=True, ignore=shutil.ignore_patterns(*DROP))
+    car_photos.copy_to(out)
     codes = verify_sealed.all_codes()
     counts: dict[str, int] = {}
     claimed = {Path(sealer.opaque_path(p)).name for p in ROOT_ONLY}
@@ -104,7 +107,7 @@ def assemble(src: Path, out: Path, sealer: Sealer, registry: list[dict] | None =
             raise SystemExit(f"assemble_site: {vid} expects documents but none were written")
     root_d = src / "d"
     orphans = [f for f in root_d.iterdir() if f.is_file() and f.name not in claimed] if root_d.is_dir() else []
-    now_iso = now_iso or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = now_iso or iso(datetime.now(UTC))
     (out / "versions.json").write_text(
         json.dumps(site_versions.registry_document(now_iso, registry), separators=(",", ":")), encoding="utf-8")
     (out / "_headers").write_text(site_versions.headers_text(registry), encoding="utf-8")
@@ -136,7 +139,7 @@ def main() -> int:
     try:
         import price_story
         latest, _ = read_sealed(out / first, f"{first}/latest", sealer)
-        price_story.write(out, latest, datetime.now(timezone.utc))
+        price_story.write(out, latest, datetime.now(UTC))
     except Exception as e:
         print(f"assemble_site: price story skipped ({type(e).__name__})")
     return 0

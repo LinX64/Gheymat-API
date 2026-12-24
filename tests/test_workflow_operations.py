@@ -13,12 +13,12 @@ MASTER = "refs/heads/master"
 
 
 def jobs(text):
-    parts = re.split(r"^  ([a-z-]+):\n", text.split("\njobs:\n")[1], flags=re.M)
+    parts = re.split(r"^  ([a-z-]+):\n", text.split("\njobs:\n")[1], flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
 def condition(body):
-    match = re.search(r"^    if: (?:>-\n((?:      .*\n)+)|(.+)\n)", body, re.M)
+    match = re.search(r"^    if: (?:>-\n((?:      .*\n)+)|(.+)\n)", body, re.MULTILINE)
     return " ".join((match.group(1) or match.group(2)).split()) if match else None
 
 
@@ -37,8 +37,8 @@ def started(event, ref=MASTER, cron=None, inputs=None, enabled=None):
 
 def defaults():
     block = OPERATIONS.split("  workflow_dispatch:\n    inputs:\n")[1].split("\npermissions:")[0]
-    parts = re.split(r"^      (\w+):\n", block, flags=re.M)
-    return {name: re.search(r"^        default: (\S+)$", body, re.M).group(1)
+    parts = re.split(r"^      (\w+):\n", block, flags=re.MULTILINE)
+    return {name: re.search(r"^        default: (\S+)$", body, re.MULTILINE).group(1)
             for name, body in zip(parts[1::2], parts[2::2])}
 
 
@@ -48,7 +48,8 @@ def test_there_are_at_most_three_workflows():
 
 def test_a_dispatch_without_inputs_starts_only_the_report():
     assert "required: true" not in OPERATIONS
-    assert defaults() == {"job": "report", "force_report": "false", "model": "claude-haiku-5-5", "mode": "check"}
+    assert defaults() == {"job": "report", "force_report": "false", "live": "false", "trial": "false",
+                          "model": "claude-haiku-5-5", "mode": "check"}
     for enabled in (None, "true"):
         assert started("workflow_dispatch", inputs=defaults(), enabled=enabled) == {"report"}
         assert started("workflow_dispatch", enabled=enabled) == {"report"}
@@ -57,6 +58,7 @@ def test_a_dispatch_without_inputs_starts_only_the_report():
 @pytest.mark.parametrize("job,enabled,expected", [
     ("report", "true", {"report"}),
     ("day-record", "true", {"day-record"}),
+    ("news-read", "true", {"news-read"}),
     ("news-compare", "true", {"compare"}),
     ("telegram", "true", {"telegram"}),
     ("telegram", None, set()),
@@ -88,9 +90,10 @@ def test_master_only_jobs_stay_off_other_branches():
         assert started("workflow_dispatch", ref="refs/heads/develop", inputs={**defaults(), "job": job}) == set()
 
 
-def test_the_day_record_alone_can_be_started_from_a_feature_branch():
-    inputs = {**defaults(), "job": "day-record"}
-    assert started("workflow_dispatch", ref="refs/heads/feat/day-record", inputs=inputs) == {"day-record"}
+def test_only_the_hand_records_can_be_started_from_a_feature_branch():
+    for job in ("day-record", "news-read"):
+        inputs = {**defaults(), "job": job}
+        assert started("workflow_dispatch", ref="refs/heads/feat/day-record", inputs=inputs) == {job}
 
 
 def test_each_job_has_its_own_group_permissions_and_secrets():
@@ -101,7 +104,7 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
         head = body.split("    steps:\n")[0]
         found[name] = (
             re.search(r"    concurrency:\n      group: (\S+)\n      cancel-in-progress: false\n", head).group(1),
-            re.findall(r"^      (\w+): (read|write)$", head, re.M),
+            re.findall(r"^      (\w+): (read|write)$", head, re.MULTILINE),
             sorted(set(re.findall(r"secrets\.(\w+)", body))),
         )
     read = [("contents", "read")]
@@ -110,6 +113,8 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
         "report": ("gheymat-report", [*read, ("actions", "read")], sorted([*state, "GITHUB_TOKEN"])),
         "day-record": ("gheymat-day-record", [*read, ("actions", "read")],
                        ["GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
+        "news-read": ("gheymat-news-read", [*read, ("actions", "read")],
+                      ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
         "compare": ("gheymat-news-eval", read, sorted([*state, "ANTHROPIC_API_KEY"])),
         "telegram": ("telegram-channel", read, ["TELEGRAM_BOT_TOKEN"]),
         "test": ("deploy-api-pro-worker-test", read, []),
@@ -120,7 +125,7 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
 
 
 def steps(job):
-    parts = re.split(r"^      - name: (.+)\n", jobs(CHECKS)[job], flags=re.M)
+    parts = re.split(r"^      - name: (.+)\n", jobs(CHECKS)[job], flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
@@ -133,15 +138,15 @@ def test_a_pull_request_shows_exactly_three_checks_that_always_report():
         assert condition(jobs(CHECKS)[name]) is None
     assert condition(jobs(CHECKS)["mutation"]) == "github.event_name != 'push'"
     for name, body in jobs(CHECKS).items():
-        assert not re.search(r"^    needs:", body, re.M) and "\n    timeout-minutes: 5\n" in body
+        assert not re.search(r"^    needs:", body, re.MULTILINE) and "\n    timeout-minutes: 5\n" in body
         assert name not in jobs(OPERATIONS)
 
 
 def test_nothing_checked_before_was_dropped():
     commands = {
         "checks": ["ruff check --output-format=concise tools tests", "--cov-fail-under=95", '/actionlint" -color'],
-        "workers": ["node --test scheduler/test/*.test.js", "node --test giveaway/test/*.test.js",
-                    "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test",
+        "workers": ["--test-coverage-lines=80 scheduler/test/*.test.js", "--test-coverage-lines=80 giveaway/test/*.test.js",
+                    "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test", "biome lint --error-on-warnings",
                     "npx --no-install wrangler deploy --dry-run"],
         "mutation": ["python tests/mutation/mutate.py"],
     }
@@ -152,12 +157,13 @@ def test_nothing_checked_before_was_dropped():
 
 @pytest.mark.parametrize("job,names", [
     ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
-    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Typecheck", "Paid API Worker tests",
+    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Lint JavaScript and TypeScript", "Typecheck",
+                 "Paid API Worker tests", "Lowest covered file of the paid API Worker",
                  "Bundle without install scripts"]),
 ])
 def test_every_independent_step_runs_after_an_earlier_failure(job, names):
     for name in names:
-        assert re.search(r"^        if: \$\{\{ !cancelled\(\)", steps(job)[name], re.M), name
+        assert re.search(r"^        if: \$\{\{ !cancelled\(\)", steps(job)[name], re.MULTILINE), name
     assert "continue-on-error" not in jobs(CHECKS)[job]
 
 

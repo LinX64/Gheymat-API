@@ -2,6 +2,9 @@ import json
 
 import pytest
 
+import feed_history
+import feed_publish
+import feed_sources
 from test_live_first import INSTRUMENTS, clean_env, iso, mod, run_main
 from test_assemble_site import CODE, KEY_ENV, MASTER, PUBLIC, SEALER, SIGNING
 from test_gheymat_forecast import NOW, TODAY, walk
@@ -28,17 +31,17 @@ def codes_of(snapshot):
 def test_live_parser_drops_only_the_bad_row(bad):
     raw = {"usd1": bad, "usd2": "5", "eur1": "7", "eur2": bad, "gbp1": "9", "gbp2": "8",
            "emami1": bad, "gol18": bad, "mithqal": "3"}
-    assert codes_of(mod.build_snapshot(raw, INSTRUMENTS)) == {"gbp", "mithqal"}
+    assert codes_of(feed_sources.build_snapshot(raw, INSTRUMENTS)) == {"gbp", "mithqal"}
 
 
 @pytest.mark.parametrize("zero", ["0", 0])
 def test_live_parser_drops_a_row_with_no_usable_value(zero):
     raw = {"usd1": zero, "usd2": zero, "emami1": zero, "gol18": zero, "mithqal": "3"}
-    assert codes_of(mod.build_snapshot(raw, INSTRUMENTS)) == {"mithqal"}
+    assert codes_of(feed_sources.build_snapshot(raw, INSTRUMENTS)) == {"mithqal"}
 
 
 def test_live_parser_keeps_a_row_with_an_absent_side():
-    assert codes_of(mod.build_snapshot({"usd1": "5", "eur2": ""  , "eur1": "7"}, INSTRUMENTS)) == {"usd", "eur"}
+    assert codes_of(feed_sources.build_snapshot({"usd1": "5", "eur2": ""  , "eur1": "7"}, INSTRUMENTS)) == {"usd", "eur"}
 
 
 @pytest.mark.parametrize("bad", BAD)
@@ -46,12 +49,12 @@ def test_primary_parser_drops_only_the_bad_row(bad):
     rows = [{"ab": "jpy", "ps": [{"ts": iso(1), "bp": bad, "sp": bad}]},
             {"ab": "gram", "ps": [{"ts": iso(1), "sp": bad}]},
             {"ab": "eur", "ps": [{"ts": iso(1), "bp": 5, "sp": 6}]}]
-    assert codes_of(mod.build_hansha_snapshot(rows, INSTRUMENTS)) == {"eur"}
+    assert codes_of(feed_sources.build_hansha_snapshot(rows, INSTRUMENTS)) == {"eur"}
 
 
 def test_primary_parser_survives_a_unit_overflow():
     rows = [{"ab": "jpy", "ps": [{"ts": iso(1), "bp": 1e308, "sp": 1e308}]}]
-    assert codes_of(mod.build_hansha_snapshot(rows, INSTRUMENTS)) == set()
+    assert codes_of(feed_sources.build_hansha_snapshot(rows, INSTRUMENTS)) == set()
 
 
 def test_ticker_ignores_huge_numbers():
@@ -79,9 +82,9 @@ def test_loaded_carried_data_is_cleaned(tmp_path):
 
 
 def sealing(monkeypatch, tmp_path):
-    monkeypatch.setattr(mod, "SEALER", SEALER)
-    monkeypatch.setattr(mod, "PLAIN_ALSO", False)
-    monkeypatch.setattr(mod, "_DIST_ROOT", tmp_path)
+    monkeypatch.setattr(feed_publish, "SEALER", SEALER)
+    monkeypatch.setattr(feed_publish, "PLAIN_ALSO", False)
+    monkeypatch.setattr(feed_publish, "_DIST_ROOT", tmp_path)
 
 
 def test_bad_optional_document_is_skipped_and_the_old_one_stays(monkeypatch, tmp_path):
@@ -94,9 +97,9 @@ def test_bad_optional_document_is_skipped_and_the_old_one_stays(monkeypatch, tmp
 
 
 def test_publish_survives_a_non_finite_optional_document(monkeypatch, tmp_path):
-    snap = mod.build_snapshot({"usd1": "5", "usd2": "4", "eur1": "7", "eur2": "6", "last_modified": float("nan")}, INSTRUMENTS)
+    snap = feed_sources.build_snapshot({"usd1": "5", "usd2": "4", "eur1": "7", "eur2": "6", "last_modified": float("nan")}, INSTRUMENTS)
     run_main(monkeypatch, tmp_path, lambda order: [snap])
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda s, stats: {})
+    monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda s, stats: {})
     monkeypatch.setattr(mod.crypto_markets, "build", lambda *a: (_ for _ in ()).throw(OverflowError()))
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY_ENV["GHEYMAT_PAYLOAD_KEY"])
     monkeypatch.setenv("GHEYMAT_SIGNING_KEY", KEY_ENV["GHEYMAT_SIGNING_KEY"])
@@ -133,13 +136,13 @@ def test_verify_refuses_a_non_finite_latest(tmp_path):
 
 
 def test_history_step_failure_does_not_stop_the_publish(monkeypatch, tmp_path):
-    snap = mod.build_snapshot({"usd1": "5", "usd2": "4", "eur1": "7", "eur2": "6"}, INSTRUMENTS)
+    snap = feed_sources.build_snapshot({"usd1": "5", "usd2": "4", "eur1": "7", "eur2": "6"}, INSTRUMENTS)
     run_main(monkeypatch, tmp_path, lambda order: [snap], args=("--history",))
-    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda s, stats: {})
+    monkeypatch.setattr(feed_sources.usd_ticker, "fetch", lambda s, stats: {})
 
     def boom(*a, **k):
         raise OverflowError()
-    monkeypatch.setattr(mod.crypto_history, "run", boom)
+    monkeypatch.setattr(feed_history.crypto_history, "run", boom)
     assert mod.main() == 0
     assert (tmp_path / "out" / "v1" / "latest").exists() and (tmp_path / "out" / "health").exists()
 
@@ -152,8 +155,8 @@ def test_toman_price_overflow_is_left_out():
 
 
 def test_history_files_skip_a_day_without_values(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "SEALER", None)
-    mod.write_history_files(tmp_path, {"codes": {"usd": {"2026-01-01": [None, None], "2026-01-02": [1, 2]}}})
+    monkeypatch.setattr(feed_publish, "SEALER", None)
+    feed_history.write_history_files(tmp_path, {"codes": {"usd": {"2026-01-01": [None, None], "2026-01-02": [1, 2]}}})
     doc = json.loads((tmp_path / "v1" / "history" / "usd").read_text(encoding="utf-8"))
     assert [p["date"] for p in doc["points"]] == ["2026-01-02"]
 
@@ -166,8 +169,8 @@ def closes_with(bad):
 
 
 def history_points(tmp_path, monkeypatch, series):
-    monkeypatch.setattr(mod, "SEALER", None)
-    mod.write_history_files(tmp_path, {"codes": {"usd": series}})
+    monkeypatch.setattr(feed_publish, "SEALER", None)
+    feed_history.write_history_files(tmp_path, {"codes": {"usd": series}})
     return json.loads((tmp_path / "v1" / "history" / "usd").read_text(encoding="utf-8"))["points"]
 
 

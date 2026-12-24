@@ -59,7 +59,7 @@ def test_helper_weekdays_match_names():
 
 def test_helper_is_tehran_local():
     assert at("saturday", "00:00") == int(
-        datetime.datetime(2026, 11, 13, 20, 30, tzinfo=datetime.timezone.utc).timestamp()
+        datetime.datetime(2026, 11, 13, 20, 30, tzinfo=datetime.UTC).timestamp()
     )
 
 
@@ -105,7 +105,7 @@ def test_poll_seconds_unknown_falls_back_to_peak():
 
 
 def test_local_time_offset_is_plus_three_thirty():
-    utc_zero = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
+    utc_zero = datetime.datetime.fromtimestamp(0, datetime.UTC)
     local = c.local_time(0)
     assert local - utc_zero == datetime.timedelta(hours=3, minutes=30)
     assert (local.hour, local.minute) == (3, 30)
@@ -206,8 +206,3 @@ def test_next_night_start_includes_friday_noon():
 
 def test_saturday_evening_slot_is_mid_tier():
     assert c.tier(epoch("saturday", "20:30")) == c.MID
-
-
-def test_iso_writes_any_time_zone_as_utc_seconds():
-    local = datetime.datetime(2026, 11, 14, 2, 15, 9, 987654, tzinfo=datetime.timezone(datetime.timedelta(hours=3.5)))
-    assert c.iso(local) == "2026-11-13T22:45:09Z"

@@ -108,9 +108,11 @@ class Hub:
         return Reply()
 
 
-def rows(_):
-    return [{"ab": "usdt", "ps": [{"ts": stamp(WEDNESDAY, 3), "sp": 5, "bp": 4}, {"ts": None}]},
-            {"ab": "usd", "ps": [{"ts": stamp(WEDNESDAY, 3), "sp": 9}]}, "odd"]
+def every(*points):
+    return lambda _: ["odd", *({"ab": code, "ps": [*points]} for code in (*dr.CODES, "eur"))]
+
+
+rows = every(*({"ts": stamp(day, 3), "sp": 5, "bp": 4} for day in (WEDNESDAY, THURSDAY)), {"ts": None})
 
 
 def seal_day(now, hub=None, fetch=rows):
@@ -127,7 +129,7 @@ def body(day, files=None):
     return dr.opened((files or kept())[f"{day}.bin"], KEYS)
 
 
-NIGHT = tehran(THURSDAY, 1)
+NIGHT, LAST_TRY = tehran(THURSDAY, 1), tehran(THURSDAY, 5)
 
 
 def test_one_sealed_file_holds_the_finished_day():
@@ -275,7 +277,10 @@ def test_unavailable_headlines_and_hourly_points_are_problems_not_failures():
     def down(_):
         raise requests.ConnectionError
 
-    seal_day(NIGHT, fetch=down)
+    with pytest.raises(dr.NotReady, match="hourly"):
+        dr.record(ENV, print, NIGHT, Hub(), down)
+    assert not dr.OUT.exists()
+    seal_day(LAST_TRY, fetch=down)
     assert body(WEDNESDAY)["problems"] == ["hourly ConnectionError", "headlines FileNotFoundError"]
 
 
@@ -286,12 +291,19 @@ def test_without_saved_history_nothing_is_sealed():
     assert not dr.OUT.exists()
 
 
-@pytest.mark.parametrize("hours, last", [((10, 17), "17:00"), ((), "00:00")])
-def test_a_day_whose_evening_never_published_is_sealed_with_the_gap_named(hours, last):
+def test_a_day_whose_evening_never_published_is_sealed_with_the_gap_named():
     for code in dr.CODES:
-        write(f"v1/intraday/{code}", {"points": [point(WEDNESDAY, hour, 1) for hour in hours]})
+        write(f"v1/intraday/{code}", {"points": [point(WEDNESDAY, hour, 1) for hour in (10, 17)]})
     seal_day(NIGHT)
-    assert f"saved points stop at {last}" in body(WEDNESDAY)["problems"]
+    assert "saved points stop at 17:00" in body(WEDNESDAY)["problems"]
+
+
+def test_a_day_with_no_points_is_left_for_a_later_run():
+    for code in dr.CODES:
+        write(f"v1/intraday/{code}", {"points": [point(MONDAY, 10, 1)]})
+    with pytest.raises(dr.NotReady, match="no saved points"):
+        dr.record(ENV, print, NIGHT, Hub(), rows)
+    assert not dr.OUT.exists()
 
 
 def test_sealing_needs_the_state_key():
@@ -334,18 +346,15 @@ def test_a_failure_is_logged_without_its_details(monkeypatch, error, line):
 
 def test_the_job_is_started_by_hand_and_writes_nothing_shared():
     text = (Path(__file__).resolve().parent.parent / ".github/workflows/report.yml").read_text()
-    job = text.split("\n  day-record:\n")[1].split("\n  compare:\n")[0]
+    job = text.split("\n  day-record:\n")[1].split("\n  news-read:\n")[0]
     assert "cache/save" not in job and "write" not in job and "actions/cache/restore@" in job
     assert "GHEYMAT_SIGNING_KEY" not in job and "TELEGRAM" not in job and "CLOUDFLARE" not in job
     assert "retention-days: 90" in job and "name: day-record\n" in job
 
 
 def test_hourly_points_after_the_day_are_left_out():
-    def both(_):
-        return [{"ab": "usdt", "ps": [{"ts": stamp(MONDAY, 3), "sp": 1}, {"ts": stamp(WEDNESDAY, 23, 59), "sp": 2},
-                                      {"ts": stamp(THURSDAY, 0), "sp": 3}]}]
-
-    seal_day(NIGHT, fetch=both)
+    seal_day(NIGHT, fetch=every({"ts": stamp(MONDAY, 3), "sp": 1}, {"ts": stamp(WEDNESDAY, 23, 59), "sp": 2},
+                                {"ts": stamp(THURSDAY, 0), "sp": 3}))
     assert [p[1] for p in body(WEDNESDAY)["hourly"]] == [1, 2]
     assert body(WEDNESDAY)["hourlyAfter"] == [[stamp(THURSDAY, 0), 3, None]]
 
@@ -381,7 +390,7 @@ def test_a_forecast_that_stops_being_published_is_a_problem():
     seal_day(NIGHT)
     night = next_night()
     (dr.DIST / "v1/ai/forecast/gram").unlink()
-    seal_day(night, Hub(kept()), fetch=lambda _: [{"ab": "usdt", "ps": [{"ts": stamp(THURSDAY, 3), "sp": 1}]}])
+    seal_day(night, Hub(kept()), fetch=every({"ts": stamp(THURSDAY, 3), "sp": 1}))
     assert body(THURSDAY)["problems"] == ["forecast missing gram"] and body(THURSDAY)["notes"] == []
 
 
@@ -398,10 +407,30 @@ def test_a_normal_night_has_no_problems():
     assert body(WEDNESDAY)["notes"] == ["forecast missing usdt", "forecast missing gram"]
 
 
-@pytest.mark.parametrize("found", [[], [{"ab": "usd", "ps": [{"ts": "2026-12-23T01:00:00Z"}]}]])
-def test_a_missing_hourly_row_is_a_problem(found):
-    seal_day(NIGHT, fetch=lambda _: found)
+def test_the_hourly_points_of_every_code_are_kept():
+    seal_day(NIGHT, fetch=every({"ts": stamp(THURSDAY, 0), "sp": 7}, {"ts": stamp(WEDNESDAY, 23), "bp": 6},
+                                {"ts": stamp(WEDNESDAY, 23), "sp": 8}))
+    assert body(WEDNESDAY)["hourlyAll"] == dict.fromkeys(dr.CODES, [
+        [stamp(WEDNESDAY, 23), None, 6], [stamp(WEDNESDAY, 23), 8, None], [stamp(THURSDAY, 0), 7, None]])
+
+
+@pytest.mark.parametrize("missing", [dr.CODES, ("usdt",), ("emami",)])
+def test_a_missing_hourly_row_is_a_problem(missing):
+    def partly(_):
+        return [r for r in rows(_) if r == "odd" or r["ab"] not in missing]
+
+    with pytest.raises(dr.NotReady, match="hourly"):
+        dr.record(ENV, print, LAST_TRY - timedelta(minutes=1), Hub(), partly)
+    assert not dr.OUT.exists()
+    seal_day(LAST_TRY, fetch=partly)
     assert body(WEDNESDAY)["problems"] == ["hourly missing"]
+
+
+def test_a_later_run_the_same_night_seals_the_hourly_points_an_earlier_one_missed():
+    with pytest.raises(dr.NotReady, match="hourly"):
+        dr.record(ENV, print, NIGHT, Hub(), lambda _: [])
+    seal_day(tehran(THURSDAY, 3, 30))
+    assert set(body(WEDNESDAY)["hourlyAll"]) == set(dr.CODES) and body(WEDNESDAY)["problems"] == []
 
 
 def test_the_copy_made_first_wins_over_a_later_second_seal():
@@ -419,7 +448,7 @@ def test_an_evening_point_after_the_close_does_not_hide_an_afternoon_close():
 
 
 def test_hourly_points_from_older_days_do_not_hide_a_missing_day():
-    seal_day(NIGHT, fetch=lambda _: [{"ab": "usdt", "ps": [{"ts": stamp(MONDAY, 3), "sp": 1}]}])
+    seal_day(LAST_TRY, fetch=every({"ts": stamp(MONDAY, 3), "sp": 1}))
     assert body(WEDNESDAY)["problems"] == ["hourly missing"]
 
 
