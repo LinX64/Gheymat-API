@@ -56,7 +56,7 @@ GRAM = "gram"
 LIVE_CODES = (GRAM, *fc.COINS)
 TIMING_CODES = ("usd", "eur", *fc.COINS)
 OPENING = (8, 0)
-OWNER_KEY, STUDY_KEY = "GHEYMAT_OWNER_PUBKEY", "STUDY_PUBKEY"
+OWNER_KEY = "GHEYMAT_OWNER_PUBKEY"
 
 
 def at(day: date, clock: tuple[int, int]) -> float:
@@ -477,7 +477,7 @@ def fetch(env, target: Path, log, read=None, http=requests) -> int:
 
 def seal(body: dict, env, folder: Path) -> int:
     payload, sealed = json.dumps(body, default=str).encode("utf-8"), 0
-    for name in (OWNER_KEY, STUDY_KEY):
+    for name in (OWNER_KEY,):
         key = (env.get(name) or "").strip()
         if accuracy_report.valid_public_key(key):
             accuracy_report._write_atomic(folder / name.split("_")[-2].lower() / "result.bin",

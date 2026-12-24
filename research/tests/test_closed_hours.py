@@ -216,9 +216,15 @@ def test_the_log_shows_only_a_status(tmp_path, monkeypatch, strong):
     source, lines = tmp_path / "in.json", []
     source.write_text(json.dumps(strong))
     key = "CQ" + "A" * 41 + "="
-    assert ch.main(["check", str(source)], {ch.STUDY_KEY: key}, lines.append) == 0
+    assert ch.main(["check", str(source)], {ch.OWNER_KEY: key}, lines.append) == 0
     assert lines[0].startswith("study: check sealed 1 seconds ") and len(lines) == 1
-    assert (tmp_path / ".study-out/check/study/result.bin").is_file()
+    assert (tmp_path / ".study-out/check/owner/result.bin").is_file()
     source.write_text("{}")
     assert ch.main(["run", str(source)], {}, lines.append) == 1
     assert lines[1] == "study: failed (KeyError)" and lines[2].startswith("study: run sealed 0 ")
+
+
+def test_the_workflow_is_off_and_seals_to_the_owner_only():
+    text = (ROOT / ".github/workflows/closed-hours.yml").read_text()
+    assert 'REHEARSE: "off"' in text and 'RUN: "off"' in text
+    assert "STUDY_PUBKEY" not in text
