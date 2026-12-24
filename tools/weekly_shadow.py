@@ -176,15 +176,20 @@ def collect(http, key: str, state: dict, batch: dict, week, now: datetime, log) 
     log(f"weekly: recorded {len(record[KEY]) if saved else 0} of {len(lines)}")
 
 
-def step(env, now: datetime, http, load_daily, log) -> None:
+def open_log(env, log) -> tuple[str, str, dict]:
     key, folder = (env.get("ANTHROPIC_API_KEY") or "").strip(), env.get("GHEYMAT_STATE_DIR")
-    if env.get(FLAG) != "on":
-        return
     if not key or not folder:
         raise Stop("no key")
     state = forecast_track.open_state(folder, log, env)
     if state is None:
         raise Stop("no log")
+    return key, folder, state
+
+
+def step(env, now: datetime, http, load_daily, log) -> None:
+    if env.get(FLAG) != "on":
+        return
+    key, folder, state = open_log(env, log)
     today = gheymat_ai.tehran_today(now)
     week = forecast_track._week_of(today.isoformat())
     if any(KEY in r and forecast_track._week_of(d) == week for d, r in state["records"].items()):

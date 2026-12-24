@@ -181,6 +181,32 @@ def implausible_cars(fresh: dict) -> bool:
     return any(prices and not low <= statistics.median(prices) <= high for prices in columns)
 
 
+def car_jumps(fresh: dict, before: dict, history: dict, prices: tuple[str, str]) -> dict:
+    wild = {}
+    for row in fresh["rows"]:
+        for column, key in enumerate(prices, 1):
+            reference = before.get(row["id"], {}).get(key) or last_known(history.get(row["id"], []), column)
+            if far(row[key], reference, 2):
+                wild[(row["id"], key)] = row[key]
+    return wild
+
+
+def hold_jumps(wild: dict, pending: dict, updated_at: str) -> set:
+    held, waiting = set(), {}
+    for (ident, key), value in wild.items():
+        name = f"{ident}:{key}"
+        first = pending.get(name)
+        if first is None or far(value, first[0], 1.1):
+            first = [value, updated_at]
+        elif parsed(updated_at) > parsed(first[1]):
+            continue
+        waiting[name] = first
+        held.add((ident, key))
+    pending.clear()
+    pending.update(waiting)
+    return held
+
+
 def checked_cars(fresh: dict, old: dict | None, history: dict, pending: dict, now: datetime) -> dict:
     stamp = parsed(fresh["updatedAt"])
     if stamp - now > timedelta(days=1):
@@ -193,26 +219,10 @@ def checked_cars(fresh: dict, old: dict | None, history: dict, pending: dict, no
         raise ValueError("older page")
     prices = ("market", fresh["second"])
     before = {r["id"]: r for r in old["rows"]}
-    wild = {}
-    for row in fresh["rows"]:
-        for column, key in enumerate(prices, 1):
-            reference = before.get(row["id"], {}).get(key) or last_known(history.get(row["id"], []), column)
-            if far(row[key], reference, 2):
-                wild[(row["id"], key)] = row[key]
+    wild = car_jumps(fresh, before, history, prices)
     if len({ident for ident, _ in wild}) > len(fresh["rows"]) // 10:
         raise ValueError("too many jumps")
-    held, waiting = set(), {}
-    for (ident, key), value in wild.items():
-        name = f"{ident}:{key}"
-        first = pending.get(name)
-        if first is None or far(value, first[0], 1.1):
-            first = [value, fresh["updatedAt"]]
-        elif stamp > parsed(first[1]):
-            continue
-        waiting[name] = first
-        held.add((ident, key))
-    pending.clear()
-    pending.update(waiting)
+    held = hold_jumps(wild, pending, fresh["updatedAt"])
     return {**fresh, "rows": [{**r, **{k: before.get(r["id"], {}).get(k) for k in prices if (r["id"], k) in held}}
                               for r in fresh["rows"]]}
 

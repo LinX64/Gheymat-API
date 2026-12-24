@@ -449,11 +449,10 @@ def _lone_value_passes(state: dict, code: str, value: float, refs: tuple, hold, 
         and abs(value - hold[0]) <= REPLACE_PCT * hold[0]
     since = hold[1] if steady else now
     state.setdefault(code, {})["hold"] = [value, since, now]
-    if now - since < HOLD_SECONDS:
-        return False
-    if accepted is not None:
+    settled = now - since >= HOLD_SECONDS
+    if settled and accepted is not None:
         accepted.add(code)
-    return True
+    return settled
 
 
 def _nearest_source(levels: dict[str, float], refs: tuple) -> str | None:
