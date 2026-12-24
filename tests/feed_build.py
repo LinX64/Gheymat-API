@@ -143,55 +143,64 @@ def feed():
     return f"<?xml version='1.0'?><rss version='2.0'><channel><title>t</title>{items}</channel></rss>"
 
 
-def reply(method, url, params, data, scale):
+def archive(date):
+    return (HERE / "fixtures" / "archive-2020-03-20.html").read_text(encoding="utf-8").replace("2020-03-20", date)
+
+
+def metal(url):
+    symbols = [row[0] for row in gheymat_markets.METALS.values()] + ["XAU"]
+    symbol = url.rsplit("/", 1)[1]
+    return {"symbol": symbol, "currency": "USD", "price": 30.5 * (1 + symbols.index(symbol)), "updatedAt": stamp(Clock.now)}
+
+
+def summary():
+    text = {"en": "Gold prices rose as the dollar slipped", "fa": "قیمت طلا بالا رفت", "effect": "gold_up", "confidence": "high"}
+    return {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(text)}],
+            "usage": {"input_tokens": 300, "output_tokens": 60}}
+
+
+def dollar_depth():
+    price = level(INSTRUMENTS[0])
+    return {"bids": [[str(price * 0.999), "1"]], "asks": [[str(price), "1"]]}
+
+
+EXACT = {
+    f"{endpoints.RATES_PRIMARY}/archive": lambda ask: archive(ask["data"]["date"]),
+    f"{endpoints.RATES_PRIMARY}/json": lambda ask: live_page(ask["scale"]),
+    f"{endpoints.RATES_PRIMARY}/converter": lambda ask: converter(),
+    f"{endpoints.RATES_SECOND}/latest": lambda ask: primary_page(),
+    endpoints.TICKER_FIRST: lambda ask: {"error": [], "result": {a: {"c": [str(tickers(c))]} for c, (_, a) in usd_ticker.PAIRS.items()}},
+    endpoints.TICKER_SECOND: lambda ask: {"code": "200000", "data": {"ticker": spot()[0]}},
+    endpoints.TICKER_THIRD: lambda ask: spot()[1],
+    endpoints.CANDLES_FIRST: lambda ask: candles(ask["params"]["pair"], ask["params"]["interval"]),
+    endpoints.CANDLES_DEEP: lambda ask: {"code": "200000", "data": []},
+    endpoints.POUND_RATE: lambda ask: [{"date": "2026-12-06", "base": "EUR", "quote": "SYP", "rate": 130.5}],
+    endpoints.CHECK_USD: lambda ask: dollar_depth(),
+    endpoints.AI_MESSAGES: lambda ask: summary(),
+    "https://feed.example/rss": lambda ask: feed(),
+}
+STARTS = {
+    endpoints.RATES_PRIMARY: lambda ask: 'var param = "abc";',
+    endpoints.MACRO_SERIES.split("{")[0]: lambda ask: series(ask["url"]),
+    endpoints.METAL_PRICE.split("{")[0]: lambda ask: metal(ask["url"]),
+    endpoints.LIVE_NOTIFY: lambda ask: {"ok": True},
+}
+
+
+def reply(url, params, data, scale):
     if scale is None and url.startswith(endpoints.RATES_PRIMARY):
         return None
-    if url == f"{endpoints.RATES_PRIMARY}/archive":
-        return (HERE / "fixtures" / "archive-2020-03-20.html").read_text(encoding="utf-8").replace("2020-03-20", data["date"])
-    if url == f"{endpoints.RATES_PRIMARY}/json":
-        return live_page(scale)
-    if url == f"{endpoints.RATES_PRIMARY}/converter":
-        return converter()
-    if url.startswith(endpoints.RATES_PRIMARY) and method == "GET":
-        return 'var param = "abc";'
-    if url == f"{endpoints.RATES_SECOND}/latest":
-        return primary_page()
-    if url == endpoints.TICKER_FIRST:
-        return {"error": [], "result": {alias: {"c": [str(tickers(c))]} for c, (_, alias) in usd_ticker.PAIRS.items()}}
-    if url == endpoints.TICKER_SECOND:
-        return {"code": "200000", "data": {"ticker": spot()[0]}}
-    if url == endpoints.TICKER_THIRD:
-        return spot()[1]
-    if url == endpoints.CANDLES_FIRST:
-        return candles(params["pair"], params["interval"])
-    if url == endpoints.CANDLES_DEEP:
-        return {"code": "200000", "data": []}
-    if url == endpoints.POUND_RATE:
-        return [{"date": "2026-12-06", "base": "EUR", "quote": "SYP", "rate": 130.5}]
-    if url.startswith(endpoints.MACRO_SERIES.split("{")[0]):
-        return series(url)
-    if url == endpoints.CHECK_USD:
-        return {"bids": [[str(level(INSTRUMENTS[0]) * 0.999), "1"]], "asks": [[str(level(INSTRUMENTS[0])), "1"]]}
-    if url.startswith(endpoints.METAL_PRICE.split("{")[0]):
-        symbols = [metal[0] for metal in gheymat_markets.METALS.values()] + ["XAU"]
-        symbol = url.rsplit("/", 1)[1]
-        return {"symbol": symbol, "currency": "USD", "price": 30.5 * (1 + symbols.index(symbol)), "updatedAt": stamp(Clock.now)}
-    if url == endpoints.AI_MESSAGES:
-        text = {"en": "Gold prices rose as the dollar slipped", "fa": "قیمت طلا بالا رفت", "effect": "gold_up", "confidence": "high"}
-        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(text)}],
-                "usage": {"input_tokens": 300, "output_tokens": 60}}
-    if url == "https://feed.example/rss":
-        return feed()
-    if url.startswith(endpoints.LIVE_NOTIFY):
-        return {"ok": True}
-    raise requests.ConnectionError("not recorded")
+    found = EXACT.get(url) or next((make for start, make in STARTS.items() if url.startswith(start)), None)
+    if found is None:
+        raise requests.ConnectionError("not recorded")
+    return found({"url": url, "params": params, "data": data, "scale": scale})
 
 
 def answer(scale):
     def request(self, method, url, params=None, data=None, **rest):
         if rest.get("json") is not None:
             SENT.append([url, rest["json"]])
-        body = reply(method.upper(), url, params, data, scale)
+        body = reply(url, params, data, scale)
         response = requests.Response()
         response.status_code = 200 if body is not None else 403
         response.encoding = "utf-8"
