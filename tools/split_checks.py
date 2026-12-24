@@ -10,6 +10,7 @@ FILE_NAME = "publish-checks.json"
 FLAG = "GHEYMAT_SPLIT_CHECK"
 KEEP_DAYS = 35
 REPORT_DAYS = 30
+DAY_SECONDS = 86400
 FOUND = re.compile(r"^split check: compared=([01]) open=([01])$", re.MULTILINE)
 
 
@@ -55,7 +56,7 @@ def added(text, now, compared, open_split):
 
 def summary(text, now):
     return {day: dict(zip(("publishes", "compared", "open"), counts))
-            for day, counts in load(text, now, REPORT_DAYS).items()}
+            for day, counts in load(text, now - DAY_SECONDS, REPORT_DAYS).items()}
 
 
 def line(days):

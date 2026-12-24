@@ -88,12 +88,12 @@ def test_counts_add_up_by_tehran_day():
     assert json.loads(text) == {"2026-12-19": [2, 2, 1], "2026-12-20": [1, 0, 0]}
 
 
-def test_old_days_are_pruned_and_only_thirty_are_reported():
-    text = json.dumps({"2026-11-19": [1, 1, 0], "2026-11-20": [1, 1, 0], "2026-11-24": [1, 1, 0],
-                       "2026-11-25": [1, 1, 0]})
+def test_old_days_are_pruned_and_only_thirty_full_days_are_reported():
+    text = json.dumps({"2026-11-19": [1, 1, 0], "2026-11-20": [1, 1, 0], "2026-11-23": [1, 1, 0],
+                       "2026-11-24": [1, 1, 0], "2026-12-23": [1, 1, 0], "2026-12-24": [1, 1, 0]})
     assert list(json.loads(sc.added(text, at(24, 10), True, False))) == [
-        "2026-11-20", "2026-11-24", "2026-11-25", "2026-12-24"]
-    assert list(sc.summary(text, at(24, 10))) == ["2026-11-25"]
+        "2026-11-20", "2026-11-23", "2026-11-24", "2026-12-23", "2026-12-24"]
+    assert list(sc.summary(text, at(24, 10))) == ["2026-11-24", "2026-12-23"]
 
 
 @pytest.mark.parametrize("text", ["", "nonsense", "[]", "null", "7", "[" * 100000])
@@ -173,7 +173,7 @@ def test_a_failed_write_never_fails_a_publish():
 def test_the_report_reads_the_feed_state_and_logs_one_line(tmp_path):
     (tmp_path / sc.FILE_NAME).write_text(json.dumps({"2026-12-19": [200, 200, 1]}))
     logs = []
-    assert list(sc.report(tmp_path, at(19, 18), logs.append)) == ["2026-12-19"]
+    assert list(sc.report(tmp_path, at(20, 1), logs.append)) == ["2026-12-19"]
     assert logs == ["report: agreement days=1 publishes=200 compared=200 clean_percent=99.5"]
 
 
