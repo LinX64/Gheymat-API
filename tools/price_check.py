@@ -25,6 +25,9 @@ MAX_FACTOR = 2
 TIMEOUT = (3, 4)
 ROLLING = 20
 MIN_BEFORE = 5
+PURITY = 0.75
+OUNCE_GRAMS = 31.1034768
+CLOSE = 0.02
 
 
 def number(value) -> float | None:
@@ -40,18 +43,32 @@ def usd_price(doc) -> float | None:
     return (bid + ask) / 2 if bid and ask and bid <= ask else None
 
 
-CHECKS = {"usd": (endpoints.CHECK_USD, usd_price)}
+def pure_gram_share(doc) -> float | None:
+    price = number(doc["price"])
+    if price is None or doc["symbol"] != "XAU" or doc["currency"] != "USD":
+        return None
+    age = time.time() - datetime.fromisoformat(doc["updatedAt"].replace("Z", "+00:00")).timestamp()
+    return price * PURITY / OUNCE_GRAMS if abs(age) <= MAX_AGE else None
+
+
+USD = (endpoints.CHECK_USD, usd_price)
+CHECKS = {"usd": (USD,), "gram": (USD, (endpoints.METAL_PRICE.format("XAU"), pure_gram_share))}
 
 
 def fetch(http, code: str, found: dict) -> None:
-    url, read = CHECKS[code]
+    total = 1.0
     try:
-        resp = http.get(url, timeout=TIMEOUT, allow_redirects=False)
-        if resp.status_code != 200:
-            found[code] = ("failed", None)
-            return
-        price = read(resp.json())
-        found[code] = ("bad" if price is None else "ok", price)
+        for url, read in CHECKS[code]:
+            resp = http.get(url, timeout=TIMEOUT, allow_redirects=False)
+            if resp.status_code != 200:
+                found[code] = ("failed", None)
+                return
+            price = read(resp.json())
+            if price is None:
+                found[code] = ("bad", None)
+                return
+            total *= price
+        found[code] = ("ok", total)
     except requests.RequestException:
         found[code] = ("failed", None)
     except Exception:
@@ -125,6 +142,7 @@ def summary(rows: list) -> dict:
     day = [r for r in rows if cadence.in_day_window(r[0])]
     good = [r for r in day if r[1] == "ok"]
     ratios = [r[2] for r in good]
+    usual = median(ratios) if ratios else None
     quarters = quantiles(ratios, n=4) if len(ratios) > 1 else None
     moves = [{"at": good[i][0], "deviation": ratios[i] / median(ratios[max(0, i - ROLLING):i]) - 1}
              for i in range(MIN_BEFORE, len(good))]
@@ -134,7 +152,8 @@ def summary(rows: list) -> dict:
         "outsideHours": len(rows) - len(day),
         "first": good[0][0] if good else None,
         "last": good[-1][0] if good else None,
-        "median": median(ratios) if ratios else None,
+        "median": usual,
+        "closeShare": sum(abs(ratio / usual - 1) <= CLOSE for ratio in ratios) / len(ratios) if ratios else None,
         "spread": quarters[2] - quarters[0] if quarters else None,
         "largest": max(moves, key=lambda m: abs(m["deviation"]), default=None),
         "longestUnchanged": longest_run(r[3] for r in good),

@@ -116,6 +116,48 @@ def test_a_bad_answer_is_named(env, reply, status):
     assert row[1] == status and row[4] == 100.0
 
 
+OUNCE = {"symbol": "XAU", "currency": "USD", "price": 4147.13024}
+
+
+class Pair(Http):
+    def __init__(self, usd=None, **ounce):
+        super().__init__(usd)
+        self.ounce = Resp({**OUNCE, "updatedAt": stamp(time.time()), **ounce})
+
+    def get(self, url, timeout, allow_redirects):
+        reply = super().get(url, timeout, allow_redirects)
+        return reply if url == endpoints.CHECK_USD else self.ounce
+
+
+def gram_row(env, http):
+    env[pc.FLAG] = "gram"
+    check = pc.start(env, http)
+    pc.finish(check, [{"code": "gram", "sell": 8000}], {"gram": stamp(time.time())}, env)
+    return saved(env)["gram"][0]
+
+
+def test_gold_is_compared_with_the_world_price_in_our_money(env):
+    http = Pair()
+    assert gram_row(env, http)[1:] == ["ok", pytest.approx(1.25), pytest.approx(10000), 8000.0]
+    assert [call[0] for call in http.calls] == [endpoints.CHECK_USD, endpoints.METAL_PRICE.format("XAU")]
+
+
+@pytest.mark.parametrize("ounce", [{"price": 0}, {"price": None}, {"symbol": "XAG"}, {"currency": "EUR"},
+                                   {"updatedAt": "2026-01-01T00:00:00Z"}, {"updatedAt": None}])
+def test_a_wrong_or_old_world_price_is_not_used(env, ounce):
+    assert gram_row(env, Pair(**ounce))[1:3] == ["bad", None]
+
+
+def test_gold_is_not_compared_when_its_first_part_is_missing(env):
+    http = Pair(Resp(BOOK, 503))
+    assert gram_row(env, http)[1:3] == ["failed", None] and len(http.calls) == 1
+
+
+def test_the_summary_counts_the_share_close_to_the_usual_ratio():
+    assert pc.summary(rows([1.0] * 7 + [1.019, 0.981, 1.021]))["closeShare"] == pytest.approx(0.9)
+    assert pc.summary([])["closeShare"] is None
+
+
 @pytest.mark.parametrize("ours", [[], rates(usd=0), rates(usd=None), rates(usd=float("inf"))])
 def test_no_usable_price_of_ours_gives_no_ratio(env, ours):
     assert run(env, Http(), ours)["usd"][0][1:3] == ["ours", None]
