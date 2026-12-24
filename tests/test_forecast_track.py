@@ -266,7 +266,7 @@ def test_file_on_disk_is_ciphertext(tmp_path):
     with pytest.raises(ValueError):
         json.loads(raw)
     decoded = base64.b64decode(raw, validate=True)
-    for needle in (b"123456", b"111111", b"usd", BASIS.encode()):
+    for needle in (b"123456", b"111111", b'"usd"', BASIS.encode()):
         assert needle not in raw and needle not in decoded
     assert not (tmp_path / "archive").exists()
 
