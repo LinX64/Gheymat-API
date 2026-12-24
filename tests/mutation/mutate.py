@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import multiprocessing
 import os
@@ -134,11 +135,10 @@ def session(copy: str, tests: list[str]) -> None:
     os.chdir(copy)
     sys.path.insert(0, copy)
     sys.argv = ["pytest"]
-    sys.dont_write_bytecode = True
     for key in [k for k in os.environ if k.startswith("GITHUB_")]:
         del os.environ[key]
     os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-    quiet = os.open(os.devnull, os.O_WRONLY)
+    quiet = os.open(Path(copy) / ".output", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
     os.dup2(quiet, 1)
     os.dup2(quiet, 2)
     import pytest
@@ -157,6 +157,10 @@ def run_tests(copy: Path, tests: list[str], timeout: float) -> int | None:
         process.kill()
     process.join()
     return None
+
+
+def drop_compiled(path: Path) -> None:
+    Path(importlib.util.cache_from_source(str(path))).unlink(missing_ok=True)
 
 
 def outcome(code: int | None) -> str:
@@ -190,7 +194,10 @@ def run(root: Path, file: str, tests: list[str], chosen: list[dict], names=None,
             copy = copies.get()
             try:
                 (copy / file).write_text(mutated_source(source, mutant["index"], names), encoding="utf-8")
-                return dict(mutant, outcome=outcome(run_tests(copy, tests, limit)))
+                drop_compiled(copy / file)
+                code = run_tests(copy, tests, limit)
+                detail = (copy / ".output").read_text(errors="replace")[-600:] if outcome(code) == "error" else ""
+                return dict(mutant, outcome=outcome(code), code=code, detail=detail)
             finally:
                 copies.put(copy)
 
@@ -239,6 +246,7 @@ def judge(results: list[dict], file: str, allow: list[dict], minimum: float, ful
               f"{len(results) - total} equivalent, score {score:.1f}%, minimum {minimum}%"]
     report += [f"{m['outcome']}: {file}:{m['line']}  {m['change']}  | {m['text']}"
                for m in live if m["outcome"] != "killed"]
+    report += [f"exit {m['code']}: {m['detail']}" for m in live if m["outcome"] == "error" and "code" in m]
     return passed, "\n".join(report)
 
 

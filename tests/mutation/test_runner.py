@@ -1,6 +1,5 @@
 import ast
 import json
-import re
 import sys
 from pathlib import Path
 
