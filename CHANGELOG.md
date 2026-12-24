@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 3.0.0 (2026-12-25)
+
+Forecast and quality release. Installed apps keep working. Apps show the new range, car photos and car specs after an update.
+
 - Added a price range for the next trading day, for currencies and coins. It covers about 4 days in 5 on past data and gives no middle price. No range is made over a Friday or from a closed day.
 - Added USD Coin to the crypto prices, with history. It gets no forecast, because its price is tied to the dollar.
 - The publish log says how many energy and metal rows are published.
