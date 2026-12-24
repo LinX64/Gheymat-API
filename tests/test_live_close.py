@@ -1,7 +1,7 @@
 import base64
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,7 +13,7 @@ KEY_TEXT = base64.b64encode(bytes(range(32))).decode()
 OTHER_TEXT = base64.b64encode(bytes(range(1, 33))).decode()
 KEY = lc.derive_key({"GHEYMAT_PAYLOAD_KEY": KEY_TEXT})
 OTHER = lc.derive_key({"GHEYMAT_PAYLOAD_KEY": OTHER_TEXT})
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -148,7 +148,7 @@ def test_hook_needs_state_dir(tmp_path):
 
 def test_hook_records_tehran_day(tmp_path):
     env = {lc.ENV_STATE: str(tmp_path), "GHEYMAT_PAYLOAD_KEY": KEY_TEXT}
-    late = datetime(2026, 11, 9, 21, 0, tzinfo=timezone.utc)
+    late = datetime(2026, 11, 9, 21, 0, tzinfo=UTC)
     assert lc.day_hook(env, late, {"alpha": 1.5}, print)
     import gheymat_ai
     assert list(lc.read(tmp_path, KEY)) == [gheymat_ai.default_today(late).isoformat()]

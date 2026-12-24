@@ -7,7 +7,7 @@ import re
 import statistics
 import threading
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -421,7 +421,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     env = os.environ if env is None else env
     session = session or requests.Session()
     now = time.time() if now is None else now
-    moment = datetime.fromtimestamp(now, timezone.utc)
+    moment = datetime.fromtimestamp(now, UTC)
     path = Path(state_dir) / STATE_FILE if state_dir else None
     state = read_state(path)
 

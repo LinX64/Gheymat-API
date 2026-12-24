@@ -6,7 +6,7 @@ import os
 import re
 import sys
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -55,7 +55,7 @@ def _classify(r) -> None:
 
 
 def utc_now_iso() -> str:
-    return iso(datetime.now(timezone.utc))
+    return iso(datetime.now(UTC))
 
 
 def headers(xhr: bool = False) -> dict:
@@ -149,16 +149,16 @@ def normalize_ts(value) -> str | None:
     except ValueError:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    now = datetime.now(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    now = datetime.now(UTC)
     if dt > now + timedelta(seconds=FUTURE_SLACK_SECONDS):
         return None
     return iso(min(dt, now))
 
 
 def age_seconds(stamp: str) -> float:
-    dt = datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - dt).total_seconds()
+    dt = datetime.strptime(stamp, STAMP).replace(tzinfo=UTC)
+    return (datetime.now(UTC) - dt).total_seconds()
 
 
 def fetch_hansha(session: requests.Session) -> list:
@@ -252,7 +252,7 @@ def effective_mode(now: float) -> str:
             try:
                 start = parsed(raw)
                 if start.tzinfo is None:
-                    start = start.replace(tzinfo=timezone.utc)
+                    start = start.replace(tzinfo=UTC)
                 if now >= start.timestamp():
                     mode = "live-first"
             except (ValueError, OverflowError):
@@ -502,7 +502,7 @@ def pound_rate(state_dir, now: float) -> float | None:
     if not state_dir:
         return None
     _, day, rate = read_pound(Path(state_dir) / POUND_FILE)
-    fresh = day >= datetime.fromtimestamp(now - POUND_MAX_AGE, timezone.utc).date().isoformat()
+    fresh = day >= datetime.fromtimestamp(now - POUND_MAX_AGE, UTC).date().isoformat()
     return rate if fresh and POUND_RANGE[0] <= rate <= POUND_RANGE[1] else None
 
 
@@ -530,14 +530,14 @@ COIN_NAMES = {"azadi": "azadi", "emami": "emami", "\u00bd azadi": "half", "\u00b
 
 def _cells(fragment: str) -> list[str]:
     import html as _html
-    return [_html.unescape(re.sub(r"<[^>]+>", "", c)).strip() for c in re.findall(r"<td.*?</td>", fragment, flags=re.S)]
+    return [_html.unescape(re.sub(r"<[^>]+>", "", c)).strip() for c in re.findall(r"<td.*?</td>", fragment, flags=re.DOTALL)]
 
 
 def parse_archive(page: str) -> tuple[str | None, dict[str, tuple[int | None, int | None]]]:
     shown = re.search(r"\d{4}-\d{2}-\d{2}", page)
     values: dict[str, tuple[int | None, int | None]] = {}
-    for table in re.findall(r"<table.*?</table>", page, flags=re.S):
-        rows = [_cells(tr) for tr in re.findall(r"<tr.*?</tr>", table, flags=re.S)]
+    for table in re.findall(r"<table.*?</table>", page, flags=re.DOTALL):
+        rows = [_cells(tr) for tr in re.findall(r"<tr.*?</tr>", table, flags=re.DOTALL)]
         rows = [r for r in rows if r]
         if not rows:
             continue

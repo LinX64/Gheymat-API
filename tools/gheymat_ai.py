@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import archive_store
 import forecast_confidence
@@ -55,7 +55,7 @@ def tehran_today(now: datetime):
 
 
 def default_today(now: datetime | None = None):
-    return tehran_today(now or datetime.now(timezone.utc))
+    return tehran_today(now or datetime.now(UTC))
 
 
 def points_from_series(series: dict) -> list[dict]:
@@ -197,7 +197,7 @@ def reusable(previous, last: dict, accepted, today) -> bool:
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     started = clock()
     today = default_today(now)
     generated_at = iso(now)
@@ -274,7 +274,7 @@ def run_news(write_doc, load_doc, now: datetime | None = None, log=print, env=No
     except Exception as e:
         log(f"ai: news step failed, forecasts unaffected: {type(e).__name__}")
         try:
-            kept = gheymat_news.reseal(write_doc, load_doc(gheymat_news.LOGICAL), now or datetime.now(timezone.utc))
+            kept = gheymat_news.reseal(write_doc, load_doc(gheymat_news.LOGICAL), now or datetime.now(UTC))
         except Exception:
             kept = None
         return kept["ids"] if kept else []
@@ -316,7 +316,7 @@ def run_step(daily: dict, write_doc, load_doc, now: datetime | None = None, log=
     try:
         import news_days
         news_days.update(write_doc, load_doc, state_dir, load_doc(gheymat_news.LOGICAL),
-                         now or datetime.now(timezone.utc), log, env=env)
+                         now or datetime.now(UTC), log, env=env)
     except Exception as e:
         log(f"ai: news archive skipped: {type(e).__name__}")
     signal_ctx = signal_context(signals_http, archive_root, now, log) if SIGNALS_ENABLED and signals_http is not None else None

@@ -30,7 +30,7 @@ MASTER = bytes(range(7, 39))
 SIGNING = Ed25519PrivateKey.from_private_bytes(bytes(range(60, 92)))
 PUBLIC = {gs.DEFAULT_KID: SIGNING.public_key()}
 SEALER = gs.Sealer(MASTER, SIGNING)
-CODE = sorted(vs.all_codes())[0]
+CODE = min(vs.all_codes())
 START = 1_000_000
 
 
@@ -82,9 +82,7 @@ def write(site, logical, obj, issued, versions=("v1",)):
     targets = []
     if logical == "health" or logical.startswith("v1/"):
         targets.append(site / name(logical))
-    for v in versions:
-        if logical.startswith(v + "/"):
-            targets.append(site / v / name(logical))
+    targets.extend(site / v / name(logical) for v in versions if logical.startswith(v + "/"))
     for t in targets:
         t.parent.mkdir(parents=True, exist_ok=True)
         t.write_text(env, encoding="utf-8")

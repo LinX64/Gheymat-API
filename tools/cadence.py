@@ -26,7 +26,7 @@ NIGHT_SLOT_MINUTES = 5
 
 
 def local_time(epoch):
-    return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc) + TEHRAN_OFFSET
+    return datetime.datetime.fromtimestamp(epoch, datetime.UTC) + TEHRAN_OFFSET
 
 
 def tier(epoch):

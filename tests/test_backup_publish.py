@@ -1,7 +1,7 @@
 import base64
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -143,7 +143,7 @@ def site():
 
 
 def stamp(age):
-    return datetime.fromtimestamp(NOW - age, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.fromtimestamp(NOW - age, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def runs(*rows):
@@ -337,5 +337,5 @@ def test_missing_secrets_are_named_and_refused(site, monkeypatch, capsys, name, 
 
 def test_the_real_session_is_only_made_when_none_is_given(monkeypatch):
     import requests
-    monkeypatch.setattr(requests, "Session", lambda: Site())
+    monkeypatch.setattr(requests, "Session", Site)
     assert bp.main([], env=FakeEnv()) == bp.REFUSED

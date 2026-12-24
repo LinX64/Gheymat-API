@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import endpoints
@@ -123,7 +123,7 @@ def run_alerts(env, dist, read_at, log=print, post=None, load_latest=None) -> bo
                 rows.append({"code": r["code"], "sell": sell})
         payload = {
             "asOf": snapshot["fetchedAt"],
-            "readAt": iso(datetime.fromtimestamp(read_at, timezone.utc)),
+            "readAt": iso(datetime.fromtimestamp(read_at, UTC)),
             "rates": rows,
         }
         if post is None:

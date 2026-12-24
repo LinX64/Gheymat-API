@@ -19,7 +19,7 @@ PUBLISH = (WORKFLOWS / "gheymat-latest.yml").read_text()
 
 
 def job(name):
-    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z-]+:\n|\Z)", TEXT, re.S | re.M)
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z-]+:\n|\Z)", TEXT, re.DOTALL | re.MULTILINE)
     assert match
     return match.group(1)
 
@@ -47,10 +47,10 @@ def test_report_has_no_lead_secret():
 
 def test_publish_workflow_has_no_idle_report_or_self_start():
     for name in ("idle", "report"):
-        assert not re.search(rf"^  {name}:", PUBLISH, re.M)
+        assert not re.search(rf"^  {name}:", PUBLISH, re.MULTILINE)
     assert "idle.py" not in PUBLISH and "force_report" not in PUBLISH
     assert not (WORKFLOWS / "watchdog.yml").exists()
-    assert not re.search(r"^  gate:", PUBLISH, re.M) and "needs" not in PUBLISH and "publish:" in PUBLISH
+    assert not re.search(r"^  gate:", PUBLISH, re.MULTILINE) and "needs" not in PUBLISH and "publish:" in PUBLISH
 
 
 def test_publish_step_gets_the_extra_sources_secret_and_deploy_steps_do_not():
@@ -65,7 +65,7 @@ def test_every_publish_step_after_the_window_check_needs_an_open_window():
     later = steps[ids[0] + 1:]
     assert later
     for body in later:
-        condition = re.search(r"^        if: (.+)$", body, re.M)
+        condition = re.search(r"^        if: (.+)$", body, re.MULTILINE)
         assert condition and "steps.window.outputs.open == 'true'" in condition.group(1), body
         assert "||" not in condition.group(1), body
 

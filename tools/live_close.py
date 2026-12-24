@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -52,7 +53,7 @@ def _load(path: Path, key: bytes, log) -> tuple[dict | None, bool]:
     try:
         data = _decrypt(key, raw)
     except Exception:
-        pass
+        data = None
     else:
         try:
             older = _decrypt(key, backup.read_bytes())
@@ -116,10 +117,8 @@ def record(directory, day, prices, key, log=print) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(path, _encrypt(key, data), fsync=True)
     if restored:
-        try:
+        with contextlib.suppress(OSError):
             path.with_name(path.name + ".corrupt").unlink(missing_ok=True)
-        except OSError:
-            pass
     return True
 
 
