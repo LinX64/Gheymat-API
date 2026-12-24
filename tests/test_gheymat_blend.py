@@ -90,7 +90,7 @@ def test_noise_signal_stays_out_and_doc_matches_baseline():
     doc, r2 = fc.build_forecast("usd", points, TODAY, NOW, signal_ctx=ctx_for(obs))
     assert r1 is None and r2 is None
     assert doc == base
-    assert doc["signals"] == [] and doc["method"] == fc.METHOD
+    assert doc["signals"] == [] and doc["method"] == fc.METHODS[fc.DEFAULT_METHOD]
 
 
 def test_too_little_history_stays_out():
@@ -170,9 +170,9 @@ def test_signal_entry_text():
 
 
 def test_expected_methods_and_no_context_default():
-    assert gb.expected_methods(None) == {fc.METHOD}
+    assert gb.expected_methods(None) == {fc.METHODS[fc.DEFAULT_METHOD]}
     obs = obs_for()
-    assert gb.expected_methods(ctx_for(obs)) == {fc.METHOD, fc.METHOD + "+usd"}
+    assert gb.expected_methods(ctx_for(obs)) == {fc.METHODS[fc.DEFAULT_METHOD], fc.METHODS[fc.DEFAULT_METHOD] + "+usd"}
 
 
 def test_vol_fit_widens_only_when_shocks_are_wilder():
@@ -253,7 +253,7 @@ def test_a_chosen_variant_replaces_only_its_own_fields(monkeypatch):
     price, base, build = picked(monkeypatch, lambda *a: variant((-0.02, 0.001, 0.03)))
     low, likely, high = (fc.price_digits(price * math.exp(x)) for x in (-0.02, 0.001, 0.03))
     assert build() == {**base, "low": low, "likely": likely, "high": high, "coverage": 0.81, "backtestWeeks": 77,
-                       "error": {"mape": 1.0, "naiveMape": 2.0}, "method": f"{fc.METHOD}+usd",
+                       "error": {"mape": 1.0, "naiveMape": 2.0}, "method": f"{fc.METHODS[fc.DEFAULT_METHOD]}+usd",
                        "signals": [{"key": "x"}]}
 
 

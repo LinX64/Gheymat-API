@@ -246,6 +246,14 @@ def cross_check(daily_codes: dict, live: dict) -> dict:
     return {"compared": compared, "over1": over_low, "over3": over_high, "codes": per_code}
 
 
+def _kept_entries(records: list, keep):
+    for record in records:
+        codes = record.get("codes")
+        for code, entry in codes.items() if isinstance(codes, dict) else ():
+            if keep(code) and isinstance(entry, dict):
+                yield record.get("date"), code, entry
+
+
 def _track_totals(records: list, keep) -> dict:
     out = {"scored": 0, "hits": 0, "rate": None, "codes": {}, "above": 0, "below": 0, "days": 0,
            "lowDays": 0, "score": None, "unscorable": 0}
@@ -257,34 +265,28 @@ def _track_totals(records: list, keep) -> dict:
     grace = timedelta(days=forecast_track.FINAL_AFTER_DAYS)
     by_date: dict = {}
     scores = []
-    for record in records:
-        codes = record.get("codes")
-        if not isinstance(codes, dict):
+    for date_text, code, entry in _kept_entries(records, keep):
+        if entry.get("actual") is None:
+            target = forecast_track._day(entry.get("target"))
+            overdue = target is not None and newest is not None and target + grace < newest
+            out["unscorable"] += bool(entry.get("final") or overdue)
             continue
-        for code, entry in codes.items():
-            if not keep(code) or not isinstance(entry, dict):
-                continue
-            if entry.get("actual") is None:
-                target = forecast_track._day(entry.get("target"))
-                overdue = target is not None and newest is not None and target + grace < newest
-                out["unscorable"] += bool(entry.get("final") or overdue)
-                continue
-            if not isinstance(entry.get("hit"), bool):
-                continue
-            above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
-            below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
-            slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0, "above": 0, "below": 0})
-            for target in (slot, out):
-                target["scored"] += 1
-                target["hits"] += entry["hit"]
-                target["above"] += above
-                target["below"] += below
-            if all(_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
-                scores.append(fc.interval_score(entry["low"], entry["high"], entry["actual"]) / entry["actual"])
-            if isinstance(record.get("date"), str):
-                day = by_date.setdefault(record["date"], [0, 0])
-                day[0] += 1
-                day[1] += entry["hit"]
+        if not isinstance(entry.get("hit"), bool):
+            continue
+        above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
+        below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
+        slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0, "above": 0, "below": 0})
+        for target in (slot, out):
+            target["scored"] += 1
+            target["hits"] += entry["hit"]
+            target["above"] += above
+            target["below"] += below
+        if all(_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
+            scores.append(fc.interval_score(entry["low"], entry["high"], entry["actual"]) / entry["actual"])
+        if isinstance(date_text, str):
+            day = by_date.setdefault(date_text, [0, 0])
+            day[0] += 1
+            day[1] += entry["hit"]
     out["days"] = len(by_date)
     out["lowDays"] = sum(1 for scored, hits in by_date.values() if hits < scored / 2)
     if scores:

@@ -239,59 +239,66 @@ def build_sync(environ, log, include_v2):
     )
 
 
+def is_recent(saved_at, now) -> bool:
+    if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)):
+        return False
+    return 0 <= now - saved_at <= STATE_MAX_AGE
+
+
 class Loop:
+    iteration = 0
+    failures = 0
+    cf_failures = 0
+    gh_failures = 0
+    nothing = 0
+    red = False
+    last_mark = ""
+    hot_until = 0
+    tiers = False
+    hours = False
+    tier_logged = ""
+    last_publish = 0
+    last_gh = 0
+    seeded = False
+    have_dist = False
+    want_fetch = True
+    clean = False
+    fast_retry = True
+    grace = False
+    force = False
+    fast_ok = True
+    date_warned = False
+    cadence = 180
+    last_slow = 0
+    slow_after = 0
+    slow_ok_at = 0
+    slow_alarm = False
+    fresh_restore = True
+    force_slow = False
+    slow_pending = False
+    floor_seconds = 90
+    order = "default"
+    started = 0
+    sync = None
+    configured = False
+    store_mode = "off"
+    pages_mode = "every"
+    include_v2 = True
+    store_failures = 0
+    pages_tried = False
+    hard = None
+    push_timed_out = False
+    save_warned = False
+    site_seconds = 0
+
     def __init__(self, env, environ, poll, python="python", mirror=False, sync_factory=None):
         self.env = env
         self.environ = environ
         self.poll = poll
         self.python = python
         self.mirror = mirror
-        self.iteration = 0
-        self.failures = 0
-        self.cf_failures = 0
-        self.gh_failures = 0
-        self.nothing = 0
-        self.red = False
         self.alerted = set()
-        self.last_mark = ""
-        self.hot_until = 0
-        self.tiers = False
-        self.hours = False
-        self.tier_logged = ""
-        self.last_publish = 0
-        self.last_gh = 0
-        self.seeded = False
-        self.have_dist = False
-        self.want_fetch = True
-        self.clean = False
-        self.fast_retry = True
-        self.grace = False
-        self.force = False
-        self.fast_ok = True
-        self.date_warned = False
-        self.cadence = 180
-        self.last_slow = 0
-        self.slow_after = 0
-        self.slow_ok_at = 0
-        self.slow_alarm = False
-        self.fresh_restore = True
-        self.force_slow = False
-        self.slow_pending = False
-        self.floor_seconds = 90
-        self.order = "default"
-        self.started = 0
         self.sync_factory = sync_factory or build_sync
-        self.sync = None
-        self.configured = False
-        self.store_mode = "off"
-        self.pages_mode = "every"
-        self.include_v2 = True
-        self.store_failures = 0
-        self.pages_tried = False
-        self.hard = None
-        self.push_timed_out = False
-        self.save_warned = False
-        self.site_seconds = 0
 
     def bounded(self, timeout):
         if self.hard is None:
@@ -980,12 +987,7 @@ class Loop:
             return False
         try:
             state = json.loads(self.env.read_text(path))
-            if not isinstance(state, dict):
-                return False
-            saved_at = state.get("saved_at")
-            if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)):
-                return False
-            if not 0 <= (self.started or self.env.now()) - saved_at <= STATE_MAX_AGE:
+            if not isinstance(state, dict) or not is_recent(state.get("saved_at"), self.started or self.env.now()):
                 return False
             intact = (
                 state.get("want_fetch") is False
@@ -1002,7 +1004,7 @@ class Loop:
             if name in STAMP_FIELDS and value > now:
                 continue
             setattr(self, name, value)
-        self.hot_until = max(0, min(self.hot_until, int(saved_at) + cadence.HOT_SECONDS))
+        self.hot_until = max(0, min(self.hot_until, int(state["saved_at"]) + cadence.HOT_SECONDS))
         alerted = state.get("alerted")
         if isinstance(alerted, list) and all(isinstance(item, str) for item in alerted):
             self.alerted = set(alerted)

@@ -1,14 +1,15 @@
 target-version = "py312"
 
 [lint]
-select = ["B", "C901", "E7", "E9", "F", "PLE", "PLR0915", "RUF100"]
+select = ["B", "C901", "E7", "E9", "F", "PLE", "PLR0912", "PLR0915", "RUF100"]
 ignore = ["B905", "E731", "E741"]
 
 [lint.mccabe]
-max-complexity = 15
+max-complexity = 10
 
 [lint.pylint]
-max-statements = 52
+max-branches = 12
+max-statements = 50
 
 [lint.per-file-ignores]
 "tests/test_invalid_values.py" = ["F401"]

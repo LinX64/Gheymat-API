@@ -90,35 +90,28 @@ class FakeEnv:
             raise FileNotFoundError(path)
         return self.files[path]
 
+    def git_kind(self, argv):
+        if "checkout" in argv and "--work-tree=restore" not in argv:
+            return "git"
+        names = {"fetch": "fetch", "checkout": "checkout", "log": "gitlog", "push": "push"}
+        return next((kind for word, kind in names.items() if word in argv), "git")
+
+    def script_kind(self, argv):
+        if argv[1].endswith("assemble_site.py"):
+            return "assemble"
+        if argv[1].endswith("verify_sealed.py"):
+            return "verify_site" if "--site" in argv else "verify"
+        flags = {"--news-only": "news", "--notify": "notify", "--history": "slow"}
+        return next((kind for flag, kind in flags.items() if flag in argv), "prices")
+
     def kind(self, argv):
         if argv[0] == "git":
-            if "fetch" in argv:
-                return "fetch"
-            if "checkout" in argv and "--work-tree=restore" in argv:
-                return "checkout"
-            if "log" in argv:
-                return "gitlog"
-            if "push" in argv:
-                return "push"
-            return "git"
+            return self.git_kind(argv)
         if argv[0] == pl.WRANGLER:
             return "tool" if "--version" in argv else "create" if "create" in argv else "deploy"
-        if argv[0] == "npm":
-            return "npm"
-        if argv[0] == "gh":
-            if "issue" in argv:
-                return "issue_list" if "list" in argv else "issue_create"
-            return "gh"
-        script = argv[1]
-        if script.endswith("assemble_site.py"):
-            return "assemble"
-        if script.endswith("verify_sealed.py"):
-            return "verify_site" if "--site" in argv else "verify"
-        if "--news-only" in argv:
-            return "news"
-        if "--notify" in argv:
-            return "notify"
-        return "slow" if "--history" in argv else "prices"
+        if argv[0] == "gh" and "issue" in argv:
+            return "issue_list" if "list" in argv else "issue_create"
+        return argv[0] if argv[0] in ("npm", "gh") else self.script_kind(argv)
 
     def run(self, argv, env=None, timeout=None, cwd=None):
         kind = self.kind(argv)

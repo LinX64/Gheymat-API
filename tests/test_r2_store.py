@@ -75,8 +75,8 @@ def test_suite_vector_get_vanilla_signature():
     headers = {"host": "example.amazonaws.com", "x-amz-date": FIXED_DATE}
     empty = hashlib.sha256(b"").hexdigest()
     auth = r2_store.authorization_header(
-        "GET", "/", "", headers, empty,
-        "AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", FIXED_DATE, "us-east-1", "service",
+        "GET", "/", "", headers, empty, FIXED_DATE,
+        r2_store.Signer("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "us-east-1", "service"),
     )
     assert "SignedHeaders=host;x-amz-date" in auth
     assert "Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request" in auth
@@ -107,8 +107,8 @@ def test_suite_vector_intermediate_steps():
 
 def test_sign_v4_adds_amz_headers_and_signs_all():
     out = sign_v4(
-        "GET", "example.amazonaws.com", "/", "", {"Host-Extra": "x"}, hashlib.sha256(b"").hexdigest(),
-        "AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", FIXED_DATE, "us-east-1", "service",
+        "GET", "example.amazonaws.com", "/", "", {"Host-Extra": "x"}, hashlib.sha256(b"").hexdigest(), FIXED_DATE,
+        r2_store.Signer("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "us-east-1", "service"),
     )
     assert out["x-amz-date"] == FIXED_DATE
     assert out["x-amz-content-sha256"] == hashlib.sha256(b"").hexdigest()

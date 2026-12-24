@@ -422,15 +422,17 @@ def outcome_of(exc: Exception) -> str:
     return "parse"
 
 
-def fetch_all(make_http, sources: list[dict], now: datetime, clock) -> list[tuple[list[dict] | None, str]]:
-    total = len(sources)
-    slots: list = [None] * total
-    outcomes: list = [None] * total
+def close_quietly(session) -> None:
+    try:
+        session.close()
+    except Exception:
+        pass
+
+
+def start_workers(make_http, total: int, workers: int, stopped, handle) -> list[threading.Thread]:
     todo: queue.Queue = queue.Queue()
     for index in range(total):
         todo.put(index)
-    lock = threading.Lock()
-    closed = []
 
     def work():
         try:
@@ -438,32 +440,41 @@ def fetch_all(make_http, sources: list[dict], now: datetime, clock) -> list[tupl
         except Exception:
             session = None
         try:
-            while not closed:
+            while not stopped():
                 try:
                     index = todo.get_nowait()
                 except queue.Empty:
                     return
-                try:
-                    if session is None:
-                        raise FeedError("status")
-                    got = fetch_source(session, sources[index], now, clock)
-                    outcome = None
-                except Exception as exc:
-                    got, outcome = None, outcome_of(exc)
-                with lock:
-                    if not closed:
-                        slots[index], outcomes[index] = got, outcome
+                handle(session, index)
         finally:
-            close = getattr(session, "close", None)
-            if close:
-                try:
-                    close()
-                except Exception:
-                    pass
+            close_quietly(session)
 
-    threads = [threading.Thread(target=work, daemon=True) for _ in range(min(FETCH_THREADS, total))]
+    threads = [threading.Thread(target=work, daemon=True) for _ in range(min(workers, total))]
     for thread in threads:
         thread.start()
+    return threads
+
+
+def fetch_all(make_http, sources: list[dict], now: datetime, clock) -> list[tuple[list[dict] | None, str]]:
+    total = len(sources)
+    slots: list = [None] * total
+    outcomes: list = [None] * total
+    lock = threading.Lock()
+    closed = []
+
+    def fetch(session, index):
+        try:
+            if session is None:
+                raise FeedError("status")
+            got = fetch_source(session, sources[index], now, clock)
+            outcome = None
+        except Exception as exc:
+            got, outcome = None, outcome_of(exc)
+        with lock:
+            if not closed:
+                slots[index], outcomes[index] = got, outcome
+
+    threads = start_workers(make_http, total, FETCH_THREADS, lambda: closed, fetch)
     deadline = time.monotonic() + FETCH_SECONDS
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
@@ -790,42 +801,21 @@ class Slot:
 
 def start_models(make_http, key: str, pool: list[dict], capture: list | None = None):
     slots = [Slot() for _ in pool]
-    todo: queue.Queue = queue.Queue()
-    for index in range(len(pool)):
-        todo.put(index)
     halt = threading.Event()
 
-    def work():
+    def ask(session, index):
+        slot = slots[index]
         try:
-            session = make_http()
-        except Exception:
-            session = None
-        try:
-            while not halt.is_set():
-                try:
-                    index = todo.get_nowait()
-                except queue.Empty:
-                    return
-                slot = slots[index]
-                try:
-                    if session is None:
-                        raise ApiError("network")
-                    slot.value = summarize(session, key, pool[index], capture)
-                except BaseException as exc:
-                    if isinstance(exc, ApiStop):
-                        halt.set()
-                    slot.error = exc
-                slot.done.set()
-        finally:
-            close = getattr(session, "close", None)
-            if close:
-                try:
-                    close()
-                except Exception:
-                    pass
+            if session is None:
+                raise ApiError("network")
+            slot.value = summarize(session, key, pool[index], capture)
+        except BaseException as exc:
+            if isinstance(exc, ApiStop):
+                halt.set()
+            slot.error = exc
+        slot.done.set()
 
-    for _ in range(min(MODEL_WORKERS, len(pool))):
-        threading.Thread(target=work, daemon=True).start()
+    start_workers(make_http, len(pool), MODEL_WORKERS, halt.is_set, ask)
     return slots, halt
 
 
@@ -894,14 +884,15 @@ def read_slot(slot, stats: dict) -> dict | None:
     return result
 
 
-def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], failed: dict, key: str,
-                      now: datetime, stats: dict, model_deadline: float, out_of_time, clock, log) -> bool:
+def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], stats: dict, ready,
+                      log) -> tuple[bool, list[dict]]:
+    rejected = []
     api_errors = 0
     cut = False
     incomplete = False
     try:
         for cand, slot in zip(pool, slots):
-            if not cut and not slot_ready(slot, model_deadline, out_of_time, clock, log):
+            if not cut and not ready(slot):
                 cut = True
                 incomplete = True
                 halt.set()
@@ -917,7 +908,7 @@ def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], fai
             result = read_slot(slot, stats)
             api_errors = 0
             if result is None:
-                failed[memo_key(key, cand["id"])] = now
+                rejected.append(cand)
             else:
                 kept.append({**cand, **result})
     except ApiStop as stop:
@@ -925,16 +916,29 @@ def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], fai
         log(f"::warning::news: API stopped this run ({stop})")
     finally:
         halt.set()
-    return incomplete
+    return incomplete, rejected
 
 
-def ask_models(make_http, key: str, pool: list[dict], kept: list[dict], failed: dict, now: datetime, stats: dict,
-               out_of_time, clock, log) -> tuple[bool, list[dict]]:
+def ask_models(make_http, key: str, pool: list[dict], kept: list[dict], stats: dict, out_of_time, clock,
+               log) -> tuple[bool, list[dict], list[dict]]:
     capture: list[dict] = []
     model_deadline = clock() + MODEL_SECONDS
     slots, halt = start_models(make_http, key, pool, capture) if pool else ([], threading.Event())
-    stopped = collect_summaries(pool, slots, halt, kept, failed, key, now, stats, model_deadline, out_of_time, clock, log)
-    return stopped, list(capture)
+
+    def ready(slot) -> bool:
+        return slot_ready(slot, model_deadline, out_of_time, clock, log)
+
+    stopped, rejected = collect_summaries(pool, slots, halt, kept, stats, ready, log)
+    return stopped, rejected, list(capture)
+
+
+def usable_sources(env, refresh: bool, log) -> list[dict]:
+    sources, rejected = parse_sources(env)
+    if refresh and (env.get("GHEYMAT_AI_SOURCES") or "").strip():
+        log(f"news: sources {len(sources)} usable ({rejected} rejected)")
+    if refresh and not sources:
+        log("::warning::news: no usable sources configured")
+    return sources
 
 
 def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=None,
@@ -945,13 +949,8 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
     previous = load_doc(LOGICAL)
     kept = previous_items(previous, now)
     key = env.get("ANTHROPIC_API_KEY")
-    sources, rejected = parse_sources(env)
+    sources = usable_sources(env, refresh, log)
     categories = {s["name"]: s["category"] for s in sources}
-    if refresh:
-        if (env.get("GHEYMAT_AI_SOURCES") or "").strip():
-            log(f"news: sources {len(sources)} usable ({rejected} rejected)")
-        if not sources:
-            log("::warning::news: no usable sources configured")
     checked = last_check(previous)
     if not refresh or not key or not sources or (checked and now - checked < MIN_INTERVAL):
         return sealed(write_doc, previous, kept, categories, now)
@@ -974,7 +973,8 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
     fresh = pick_fresh(candidates, kept, failed, key)
     stats = {"new": 0, "dropped": 0, "in": 0, "out": 0}
     pool = choose(fresh, kept)
-    stopped, capture = ask_models(make_http, key, pool, kept, failed, now, stats, out_of_time, clock, log)
+    stopped, rejected, capture = ask_models(make_http, key, pool, kept, stats, out_of_time, clock, log)
+    failed.update({memo_key(key, cand["id"]): now for cand in rejected})
     incomplete = scoring_cut or stopped
     if failed != memo_before:
         save_memo(env, failed, key)
