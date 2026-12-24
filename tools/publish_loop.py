@@ -307,10 +307,10 @@ class Loop:
     def time_left(self):
         return None if self.hard is None else self.usable_end() - self.env.now()
 
-    def capped(self, timeout, cap=INSTALL_CAP):
+    def capped(self, timeout):
         if self.hard is None:
             return timeout
-        return self.bounded(min(timeout, cap))
+        return self.bounded(min(timeout, INSTALL_CAP))
 
     def mask(self, line):
         values = [self.environ.get(name) for name in ("GH_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT", *STORE_SECRETS)]
@@ -671,7 +671,7 @@ class Loop:
             code, output = self.env.run(
                 [WRANGLER, "pages", "deploy", "site", "--project-name", CLOUDFLARE_PROJECT, "--branch", "master"],
                 env=self.child_env(*scrub_deploy, WRANGLER_SEND_METRICS="false"),
-                timeout=self.capped(300, DEPLOY_CAP),
+                timeout=self.bounded(DEPLOY_CAP),
             )
             log.extend(output.splitlines())
             deployed = code == 0

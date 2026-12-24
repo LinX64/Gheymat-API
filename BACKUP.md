@@ -10,7 +10,7 @@ python tools/backup_publish.py --deploy   # build, check and deploy
 ## Before
 
 1. Python 3.12 with `pip install --require-hashes -r requirements.txt`, Node 22, `git`, and `gh` signed in.
-2. Pause the scheduler first. It keeps asking for a new run about every 10 minutes, and each waiting run stops the backup. Then cancel the waiting run, or wait until it is 10 minutes old.
+2. Pause the scheduler first. It keeps asking for a new run about every 10 minutes, and each waiting run stops the backup. Then cancel the waiting run. If GitHub cannot cancel it, it stops blocking the backup after 10 minutes, but it can still start: check the list of runs again right before `--deploy`. A run in progress always stops the backup.
 3. Set these in the environment, with the same names as the repository secrets. Never put them on a command line or in a file in this folder.
    - Always: `GHEYMAT_PAYLOAD_KEY`, `GHEYMAT_SIGNING_KEY`
    - Optional: `GHEYMAT_STATE_KEY`
