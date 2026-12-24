@@ -278,4 +278,4 @@ def test_every_workflow_that_reads_state_gets_the_state_key():
             assert text.count("GHEYMAT_PAYLOAD_KEY: ${{") == text.count(line) >= 1, path.name
         else:
             assert "GHEYMAT_STATE_KEY" not in text, path.name
-    assert sorted(readers) == ["gheymat-latest.yml", "news-eval.yml", "report.yml"]
+    assert sorted(readers) == ["gheymat-latest.yml", "news-eval.yml", "past-weeks.yml", "report.yml"]

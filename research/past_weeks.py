@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import traceback
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import requests
@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import accuracy_report
 import endpoints
 import forecast_track
-import gheymat_ai
 import gheymat_news
 import gheymat_seal
 import headline_log
