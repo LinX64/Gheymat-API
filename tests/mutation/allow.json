@@ -190,5 +190,11 @@
     "line": "if week is None or sealed_at[:10] >= doc[\"target\"]:",
     "change": "10 -> 11",
     "reason": "one extra character never changes the order against a ten character day"
+  },
+  {
+    "file": "tools/day_record.py",
+    "line": "if follows is None or sum(r == 0 for _, _, r, _ in window) >= MAX_REPEATS * len(window):",
+    "change": ">= -> >",
+    "reason": "the limit is never a whole number, so a count cannot equal it"
   }
 ]

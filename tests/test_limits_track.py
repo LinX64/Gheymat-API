@@ -210,6 +210,7 @@ def test_own_rows_are_scored_ones_newest_first():
 def test_a_failure_is_reported_once_and_stops_the_log():
     state, logs = blank(), []
     ft._skip(state, OSError(), logs.append)
+    assert logs == ["ai: track skipped: OSError"]
     ft._skip(state, OSError(), logs.append)
     assert logs == ["ai: track skipped: OSError"] and state["dead"] is True
 
