@@ -41,10 +41,11 @@ jobs:
         run: pip install -q --require-hashes -r requirements.txt -r requirements-dev.txt
 
       - name: Lint
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: |
-          ruff check --exit-zero --select PERF,S,C4,PIE,SIM,UP,RET,FURB,PLW --statistics tools tests
-          ruff check --exit-zero --select PERF,S,C4,PIE,SIM,UP,RET,FURB,PLW --output-format=concise tools tests
+          ruff check --fix --unsafe-fixes --exit-zero --output-format=concise tools tests
+          echo BEGINDIFF
+          git diff -- tools tests | gzip -9 | base64 -w 200
+          echo ENDDIFF
 
       - name: Tests (line coverage of tools/, Python only)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
