@@ -64,5 +64,65 @@
     "line": "for base, dirs, files in os.walk(root, followlinks=False) for n in dirs + files)",
     "change": "False -> True",
     "reason": "a link is rejected while listing its parent, before the walk could follow it"
+  },
+  {
+    "file": "tools/crypto_markets.py",
+    "line": "return float(round(value)) if value >= 1 else float(f\"{value:.6g}\")",
+    "change": ">= -> >",
+    "reason": "both sides give the same number at exactly 1"
+  },
+  {
+    "file": "tools/crypto_history.py",
+    "line": "price = round(close, 2) if close >= 1 else float(f\"{close:.6g}\")",
+    "change": ">= -> >",
+    "reason": "both sides give the same number at exactly 1"
+  },
+  {
+    "file": "tools/crypto_history.py",
+    "line": "if price is not None and price < 1 and point[\"price\"] == round(price, 6):",
+    "change": "< -> <=",
+    "reason": "a price of exactly 1 is replaced by itself"
+  },
+  {
+    "file": "tools/crypto_history.py",
+    "line": "first = start % len(coins) if coins else 0",
+    "change": "0 -> 1",
+    "reason": "with no coins every start gives the same empty list"
+  },
+  {
+    "file": "tools/live_close.py",
+    "line": "path.with_name(path.name + \".corrupt\").unlink(missing_ok=True)",
+    "change": "True -> False",
+    "reason": "the missing file error is caught by the same block"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "if move_in * move_out >= 0 or min(abs(move_in), abs(move_out)) <= SPIKE_MOVE:",
+    "change": ">= -> >",
+    "reason": "a move of zero is rejected by the second condition"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "return not (together * move_in > 0 and abs(together) >= abs(move_in) / 2)",
+    "change": "> -> >=",
+    "reason": "a shared move of zero fails the second condition"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "return not (together * move_in > 0 and abs(together) >= abs(move_in) / 2)",
+    "change": "* -> /",
+    "reason": "only the sign is used, and move_in is never zero here"
+  },
+  {
+    "file": "tools/metal_closes.py",
+    "line": "if not recorded or not older:",
+    "change": "or -> and",
+    "reason": "an empty side has no overlap and returns the same list"
+  },
+  {
+    "file": "tools/gheymat_snapshot.py",
+    "line": "identical_run = 0",
+    "change": "0 -> 1",
+    "reason": "the first day always resets the count"
   }
 ]

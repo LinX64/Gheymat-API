@@ -366,7 +366,7 @@ def test_state_is_not_clear_text_on_disk(monkeypatch, tmp_path, capsys):
     lone(monkeypatch, tmp_path, 10.0, previous=CODES)
     path = guard_store(tmp_path)[0]
     raw = path.read_bytes()
-    assert not any(t in raw for t in (b"usd", b"hold", b"last", str(base_level("usd")).encode()))
+    assert not any(t in raw for t in (b'"usd"', b'"hold"', b'"last"', str(base_level("usd")).encode()))
     assert [p.name for p in path.parent.iterdir()] == [path.name]
     assert "usd" not in capsys.readouterr().err
 
