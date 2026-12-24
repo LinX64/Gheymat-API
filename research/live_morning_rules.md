@@ -25,11 +25,11 @@ All times are Tehran time. A day counts when it is not a Friday and the price of
 - Gain = 1 - (sum of the forecast's absolute errors) / (sum of the no-change absolute errors), errors as logs.
 - **It passes when the gain over the first 24 open days is above zero.**
 - If not, the live condition is not met and gold is not shown. The record runs on to 72 open days. The gain over all 72 then goes to the owner, who decides. There is no other look.
-- What 24 days can tell: if the gain seen on past data is real, about 7 of 10 tries pass. Without any effect about 3 of 10 pass. So this check finds a fault in live use; the proof is the test on past data.
+- What 24 days can tell, from made-up markets built on the learning days: if the gain seen on past data is real, about 7 of 10 tries pass. Without any effect about 4 of 10 pass. Over 72 days it is about 8 and 3 of 10. So this check can only find a clear fault in live use; the proof is the test on past data.
 
 ## Five gold coins
 
-- Made at 08:00 on day R for each coin. Start: the coin's price at 08:00, and the hour when that price first appeared. A coin that has rested for more than 5 days, or whose last change is not in the record, is left out for the day.
+- Made at 08:00 on day R for each coin. Start: the coin's price at 08:00, and the hour when that price first appeared. If a night is missing from the record, that hour is the first recorded one with the price. A coin that has rested for more than 5 days, or that shows no other price before it in the record, is left out for the day.
 - Signal: half the sum of three moves from that hour to 08:00, as logs: 18K gold, world gold and tether. A coin's value can be followed through 18K gold, or through world gold and tether together. The signal is the average of the two.
 - Forecast = start x exp(0.2 x signal). Target: the coin's price at 20:45 on day R.
 - The error of a day is the average over its coins, for the forecast and for "no change". Gain as above.
