@@ -146,7 +146,7 @@ def test_nothing_checked_before_was_dropped():
     commands = {
         "checks": ["ruff check --output-format=concise tools tests", "--cov-fail-under=95", '/actionlint" -color'],
         "workers": ["--test-coverage-lines=80 scheduler/test/*.test.js", "--test-coverage-lines=80 giveaway/test/*.test.js",
-                    "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test",
+                    "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test", "biome lint --error-on-warnings",
                     "npx --no-install wrangler deploy --dry-run"],
         "mutation": ["python tests/mutation/mutate.py"],
     }
@@ -157,7 +157,7 @@ def test_nothing_checked_before_was_dropped():
 
 @pytest.mark.parametrize("job,names", [
     ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
-    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Typecheck",
+    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Lint JavaScript and TypeScript", "Typecheck",
                  "Paid API Worker tests", "Lowest covered file of the paid API Worker",
                  "Bundle without install scripts"]),
 ])

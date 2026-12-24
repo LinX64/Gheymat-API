@@ -99,6 +99,10 @@ jobs:
         working-directory: api-pro-worker
         run: npm ci
 
+      - name: Lint JavaScript and TypeScript
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: api-pro-worker/node_modules/.bin/biome lint --error-on-warnings --max-diagnostics=100
+
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: api-pro-worker

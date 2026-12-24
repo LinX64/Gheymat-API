@@ -1,0 +1,19 @@
+{
+  "files": {
+    "includes": ["**/*.{js,mjs,cjs,ts}", "!**/node_modules", "!**/coverage", "!**/.wrangler"]
+  },
+  "linter": {
+    "rules": { "recommended": true }
+  },
+  "overrides": [
+    {
+      "includes": ["**/test/**"],
+      "linter": {
+        "rules": {
+          "style": { "noNonNullAssertion": "off" },
+          "suspicious": { "noExplicitAny": "off" }
+        }
+      }
+    }
+  ]
+}
