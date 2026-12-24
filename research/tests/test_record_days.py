@@ -90,7 +90,7 @@ def test_the_log_shows_only_a_status(tmp_path, monkeypatch):
     monkeypatch.setattr(rd, "power", lambda days: [])
     lines = []
     for command, days in (("count", made_up()), ("rehearse", season(0.0)), ("run", season(0.0))):
-        assert rd.main([command], {rd.ch.OWNER_KEY: "CQ" + "A" * 41 + "="}, lines.append, lambda env: days) == 0
+        assert rd.main([command], {rd.ch.OWNER_KEY: "CQ" + "A" * 41 + "="}, lines.append, lambda _, d=days: d) == 0
     assert [line.rsplit(" ", 1)[0] for line in lines] == [
         "record: count sealed 1 seconds", "record: rehearse sealed 0 seconds", "record: run sealed 1 seconds"]
 
