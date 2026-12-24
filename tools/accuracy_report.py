@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
 import deploy_times
 from archive_store import write_atomic
-from live_close import _price
+from live_close import _number, _price
 
 OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
@@ -244,10 +244,6 @@ def cross_check(daily_codes: dict, live: dict) -> dict:
             over_high += diff > TOLERANCE_HIGH
             per_code.setdefault(code, {})[day] = diff
     return {"compared": compared, "over1": over_low, "over3": over_high, "codes": per_code}
-
-
-def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _track_totals(records: list, keep) -> dict:

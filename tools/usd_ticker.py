@@ -225,6 +225,15 @@ def fetch(session, stats: tuple[dict, dict] | None = None) -> dict[str, float]:
     return prices
 
 
+def rate_row(ins: dict, **values) -> dict:
+    return {
+        "code": ins["code"], "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
+        "buy": None, "sell": None, "price": None,
+        "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"], "computed": False,
+        "buyRaw": None, "sellRaw": None, **values,
+    }
+
+
 def new_rows(prices: dict[str, float], instruments: list[dict], taken: set[str] | None = None) -> list[dict]:
     rows = []
     for ins in instruments:
@@ -233,12 +242,7 @@ def new_rows(prices: dict[str, float], instruments: list[dict], taken: set[str] 
         if ins["kind"] != "crypto" or ins["quote"] != "usd" or (ins.get("bonbast_key") and not fallback) \
                 or code not in prices:
             continue
-        rows.append({
-            "code": code, "kind": ins["kind"], "unit": ins["unit"], "quote": ins["quote"],
-            "buy": None, "sell": None, "price": prices[code],
-            "en": ins["en"], "fa": ins["fa"], "flag": ins["flag"], "computed": False,
-            "buyRaw": None, "sellRaw": None,
-        })
+        rows.append(rate_row(ins, price=prices[code]))
     return rows
 
 

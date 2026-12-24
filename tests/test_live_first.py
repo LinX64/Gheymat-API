@@ -472,3 +472,32 @@ def test_market_caps_failure_keeps_prices_and_markets(monkeypatch, tmp_path, cap
     assert (tmp_path / "out" / mod.crypto_markets.LOGICAL).exists()
     printed = capsys.readouterr().out
     assert "market-cap: skipped: OSError" in printed and "secret detail" not in printed
+
+
+def test_a_shrunken_archive_stops_the_publish(monkeypatch, tmp_path, capsys):
+    run_main(monkeypatch, tmp_path, both)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "health").write_text(json.dumps({"archiveDays": 4000}), encoding="utf-8")
+    assert mod.main() == 3
+    assert "refusing to publish" in capsys.readouterr().err
+    assert not (out / "v1" / "latest").exists()
+
+
+def test_prices_are_published_when_every_extra_step_fails(monkeypatch, tmp_path, capsys):
+    run_main(monkeypatch, tmp_path, both, args=("--history",))
+
+    def broken(*args, **kwargs):
+        raise ValueError("broken")
+
+    monkeypatch.setattr(mod, "fetch_computed_rates", broken)
+    monkeypatch.setattr(mod, "changed_rows_line", broken)
+    monkeypatch.setattr(mod.rate_checks, "line", broken)
+    monkeypatch.setattr("gheymat_markets.publish", broken)
+    monkeypatch.setattr("metal_closes.run", broken)
+    assert mod.main() == 0
+    rows = json.loads((tmp_path / "out" / "v1" / "latest").read_text(encoding="utf-8"))["rates"]
+    assert "usd" in {r["code"] for r in rows} and not any(r["computed"] for r in rows)
+    out = capsys.readouterr()
+    assert "markets: skipped: ValueError" in out.out and "Changed rows: n/a" in out.out
+    assert "rates check: n/a" in out.out and "error computing cross-rates" in out.err

@@ -424,26 +424,46 @@ def check_rights(mode):
         raise SystemExit(f"{mode} needs the bot as an admin with: {', '.join(NEEDS[mode]) or 'admin status'}")
 
 
+def print_drafts(texts):
+    for name, text in texts.items():
+        if isinstance(text, dict):
+            buttons = " | ".join(b["text"] for row in text["buttons"] for b in row)
+            text = f"{text['text']}\n[{buttons}]"
+        print(f"--- {name} ({len(text)})\n{text}")
+    print(f"--- today: {datetime.date.today()} -> {scheduled_post(datetime.date.today())['text'].splitlines()[0]}")
+
+
+def print_store_status():
+    ios, android = store_releases()
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    for name, r in (("App Store", ios), ("Google Play", android)):
+        print(f"{name}: {r['version']} live since {r['released']:%Y-%m-%d %H:%M} UTC, {len(r['notes'])} Persian note lines")
+    due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})
+    print("due today:", due["version"] if due else "nothing")
+    if due:
+        print(release_post(due)["text"])
+
+
+def announce_release():
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    ios, android = store_releases()
+    print(f"App Store {ios['version']} ({ios['released']:%Y-%m-%d}), Google Play {android['version']} ({android['released']:%Y-%m-%d})")
+    due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})
+    if not due:
+        print("no new version live on both stores in the last day")
+        return
+    message = send(release_post(due))
+    print(f"announced {due['version']} (message {message['message_id']})")
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "post"
     texts = check_lengths()
     if mode == "dry":
-        for name, text in texts.items():
-            if isinstance(text, dict):
-                buttons = " | ".join(b["text"] for row in text["buttons"] for b in row)
-                text = f"{text['text']}\n[{buttons}]"
-            print(f"--- {name} ({len(text)})\n{text}")
-        print(f"--- today: {datetime.date.today()} -> {scheduled_post(datetime.date.today())['text'].splitlines()[0]}")
+        print_drafts(texts)
         return
     if mode == "detect":
-        ios, android = store_releases()
-        today = datetime.datetime.now(datetime.timezone.utc).date()
-        for name, r in (("App Store", ios), ("Google Play", android)):
-            print(f"{name}: {r['version']} live since {r['released']:%Y-%m-%d %H:%M} UTC, {len(r['notes'])} Persian note lines")
-        due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})
-        print("due today:", due["version"] if due else "nothing")
-        if due:
-            print(release_post(due)["text"])
+        print_store_status()
         return
     if mode not in NEEDS:
         raise SystemExit(f"unknown mode {mode}")
@@ -469,15 +489,7 @@ def main():
         message = send_announcement()
         print(f"posted announcement (message {message['message_id']})")
     elif mode == "release":
-        today = datetime.datetime.now(datetime.timezone.utc).date()
-        ios, android = store_releases()
-        print(f"App Store {ios['version']} ({ios['released']:%Y-%m-%d}), Google Play {android['version']} ({android['released']:%Y-%m-%d})")
-        due = due_store_release(today, ios, android, {r["version"] for r in load_releases()})
-        if not due:
-            print("no new version live on both stores in the last day")
-            return
-        message = send(release_post(due))
-        print(f"announced {due['version']} (message {message['message_id']})")
+        announce_release()
 
 
 if __name__ == "__main__":

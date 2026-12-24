@@ -11,7 +11,7 @@ import metal_closes as mc
 import night_export
 import rebuild_long_history as rebuild
 
-KEY = lc.derive_key({lc.ENV_KEY: base64.b64encode(bytes(range(32))).decode()})
+KEY = lc.derive_key({"GHEYMAT_PAYLOAD_KEY": base64.b64encode(bytes(range(32))).decode()})
 quiet = lambda *_: None
 
 

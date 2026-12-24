@@ -71,6 +71,7 @@
     "file": "tools/gheymat_snapshot.py",
     "minimum": 100,
     "tests": [
+      "tests/test_limits_sources.py",
       "tests/test_limits_price_guard.py",
       "tests/test_price_guard.py",
       "tests/test_live_first.py",
@@ -90,19 +91,44 @@
       "WILD_FACTOR",
       "HOLD_SECONDS",
       "HOLD_GAP_SECONDS",
-      "STALE_CARRY_SECONDS"
+      "STALE_CARRY_SECONDS",
+      "parse_converter_table",
+      "compute_cross_rates",
+      "bonbast_eur_row",
+      "cross_rate_pivot",
+      "read_pound",
+      "refresh_pound_rate",
+      "pound_rate",
+      "fetch_computed_rates",
+      "merge_rates",
+      "POUND_SECONDS",
+      "POUND_MAX_AGE",
+      "POUND_RANGE"
     ]
   },
   "price_compare": {
     "file": "tools/gheymat_snapshot.py",
     "minimum": 100,
     "tests": [
+      "tests/test_limits_sources.py",
       "tests/test_limits_price_guard.py",
       "tests/test_price_guard.py",
       "tests/test_live_first.py",
-      "tests/test_gheymat_snapshot.py"
+      "tests/test_gheymat_snapshot.py",
+      "tests/test_sources.py"
     ],
     "names": [
+      "to_int",
+      "build_snapshot",
+      "normalize_ts",
+      "age_seconds",
+      "hansha_mark",
+      "build_hansha_snapshot",
+      "core_codes",
+      "combine_sources",
+      "MIN_DIRECT",
+      "STALE_SOURCE_SECONDS",
+      "FUTURE_SLACK_SECONDS",
       "check_divergence",
       "count_apart",
       "core_fingerprint",
@@ -112,7 +138,13 @@
       "equal_line",
       "DIVERGE_CODES",
       "DIVERGE_PCT",
-      "REPLACE_PCT"
+      "REPLACE_PCT",
+      "guard_results",
+      "drop_conflicts",
+      "carry_over",
+      "compute_rates",
+      "guard_computed",
+      "add_tickers"
     ]
   }
 }

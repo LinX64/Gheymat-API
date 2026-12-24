@@ -47,13 +47,13 @@ def test_hot_period_is_two_minutes():
     assert cadence.HOT_SECONDS == 120
 
 
-def test_next_open_is_the_first_whole_hour_after_now():
-    assert cadence.next_open(at(14, 7, 30)) == at(14, 8)
-    assert cadence.next_open(at(14, 8)) == at(14, 9)
-    assert cadence.next_open(at(14, 8, 30)) == at(14, 9)
-    assert cadence.next_open(at(14, 7, 59, 59)) == at(14, 8)
-    assert cadence.next_open(at(19, 13, 10)) == at(21, 8)
+def test_next_day_open_is_the_first_whole_hour_after_now():
+    assert cadence.next_day_open(at(14, 7, 30)) == at(14, 8)
+    assert cadence.next_day_open(at(14, 8)) == at(14, 9)
+    assert cadence.next_day_open(at(14, 8, 30)) == at(14, 9)
+    assert cadence.next_day_open(at(14, 7, 59, 59)) == at(14, 8)
+    assert cadence.next_day_open(at(19, 13, 10)) == at(21, 8)
 
 
-def test_next_open_gives_up_at_the_horizon():
+def test_next_day_open_gives_up_at_the_horizon():
     assert cadence.next_day_open(at(20, 10), horizon_hours=2) == at(20, 13)

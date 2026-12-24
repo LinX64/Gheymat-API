@@ -19,6 +19,7 @@ import gheymat_ai
 import gheymat_forecast as fc
 import gheymat_news
 import headline_log
+from live_close import _price
 
 KEY = forecast_track.WEEKLY_KEY
 FLAG = "GHEYMAT_WEEKLY_SHADOW"
@@ -63,10 +64,6 @@ SCHEMA = {
 
 class Stop(Exception):
     pass
-
-
-def number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
 def call(http, method: str, url: str, key: str, body=None):
@@ -154,7 +151,7 @@ def entry_of(line: dict, record: dict, batch: dict, now: datetime) -> tuple[str,
         return None
     low, middle, high = (reply.get(k) for k in ("low", "middle", "high"))
     price = default.get("basis")
-    if not all(number(v) for v in (low, middle, high, price)):
+    if not all(_price(v) for v in (low, middle, high, price)):
         return None
     if not price / 2 <= low <= middle <= high <= price * 2 or gheymat_ai.tehran_today(now).isoformat() >= default["target"]:
         return None

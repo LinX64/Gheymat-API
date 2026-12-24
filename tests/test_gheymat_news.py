@@ -707,27 +707,27 @@ def secret(entries):
     return {"GHEYMAT_AI_SOURCES": json.dumps(entries)}
 
 
-def test_load_sources_matrix():
+def test_parse_sources_matrix():
     assert not hasattr(news, "DEFAULT_SOURCES")
     for env in ({}, {"GHEYMAT_AI_SOURCES": ""}, {"GHEYMAT_AI_SOURCES": "  "}, {"GHEYMAT_AI_SOURCES": "not json"},
                 {"GHEYMAT_AI_SOURCES": "{}"}, {"GHEYMAT_AI_SOURCES": '"x"'}):
-        assert news.load_sources(env) == []
+        assert news.parse_sources(env)[0] == []
     defaults = {"category": "general", "max_items": 15, "keywords_only": False, "state_media": False}
     good = {"name": "N", "url": "https://x.example/rss", "lang": "fa"}
     bad = [{"name": "N", "url": "http://x.example/rss"}, {"name": "", "url": "https://x.example"}, {"name": "N", "url": "https://x.example", "lang": "de"},
            {"name": "x" * 41, "url": "https://x.example"}, "str", 5]
-    assert news.load_sources(secret(bad + [good])) == [{**good, **defaults}]
-    parsed = news.load_sources(secret([
+    assert news.parse_sources(secret(bad + [good]))[0] == [{**good, **defaults}]
+    parsed = news.parse_sources(secret([
         {"name": "A", "url": "https://x.example/a", "category": "fx", "max_items": 5, "keywords_only": True},
         {"name": "B", "url": "https://x.example/b", "category": "zzz", "max_items": 99, "keywords_only": "yes", "enabled": "no"},
         {"name": "C", "url": "https://x.example/c", "max_items": True, "enabled": False},
         {"name": "D", "url": "https://X.example/a/"},
-    ]))
+    ]))[0]
     assert parsed == [
         {"name": "A", "url": "https://x.example/a", "lang": None, "category": "fx", "max_items": 5, "keywords_only": True, "state_media": False},
         {"name": "B", "url": "https://x.example/b", "lang": None, **defaults}]
     many = [{"name": f"N{i}", "url": f"https://x.example/{i}"} for i in range(81)]
-    assert len(news.load_sources(secret(many))) == news.MAX_SOURCES == 80
+    assert len(news.parse_sources(secret(many))[0]) == news.MAX_SOURCES == 80
 
 
 def test_config_line_and_zero_source_warning_never_show_names_or_urls():
@@ -908,7 +908,7 @@ def test_the_archive_receives_a_stable_config_version_of_twelve_hex(archive):
     run([entry("Oil prices rise sharply", "1")], env=env)
     versions = [c["config_version"] for c in archive.calls]
     assert re.fullmatch(r"[0-9a-f]{12}", versions[0]) and versions[0] == versions[1]
-    assert news.config_version(news.load_sources(ENV)) != news.config_version(news.load_sources(ENV2))
+    assert news.config_version(news.parse_sources(ENV)[0]) != news.config_version(news.parse_sources(ENV2)[0])
     assert news.config_version(numbered_sources(2)) == news.config_version(numbered_sources(2))
 
 
@@ -1185,10 +1185,10 @@ def test_extra_sources_are_appended_and_deduplicated_by_url():
     main = [{"name": "A", "url": "https://x.example/a"}, {"name": "B", "url": "https://x.example/b"}]
     extra = [{"name": "A2", "url": "https://x.example/a"}, {"name": "C", "url": "https://x.example/c"}]
     env = {"GHEYMAT_AI_SOURCES": json.dumps(main), "GHEYMAT_AI_SOURCES_EXTRA": json.dumps(extra)}
-    assert [s["name"] for s in news.load_sources(env)] == ["A", "B", "C"]
+    assert [s["name"] for s in news.parse_sources(env)[0]] == ["A", "B", "C"]
     for bad in ("not json", "{}", '"x"', ""):
-        assert [s["name"] for s in news.load_sources({**env, "GHEYMAT_AI_SOURCES_EXTRA": bad})] == ["A", "B"]
-    assert news.load_sources({"GHEYMAT_AI_SOURCES_EXTRA": json.dumps(extra)}) == []
+        assert [s["name"] for s in news.parse_sources({**env, "GHEYMAT_AI_SOURCES_EXTRA": bad})[0]] == ["A", "B"]
+    assert news.parse_sources({"GHEYMAT_AI_SOURCES_EXTRA": json.dumps(extra)})[0] == []
 
 
 def test_limits_are_raised():

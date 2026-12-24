@@ -16,6 +16,7 @@ import news_archive
 import news_icons
 import news_summary
 import signal_shadow
+from cadence import iso
 from live_close import _price
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
@@ -56,10 +57,6 @@ def tehran_today(now: datetime):
 
 def default_today(now: datetime | None = None):
     return tehran_today(now or datetime.now(timezone.utc))
-
-
-def iso(now: datetime) -> str:
-    return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def points_from_series(series: dict) -> list[dict]:
