@@ -3,7 +3,7 @@
     "includes": ["**/*.{js,mjs,cjs,ts}", "!**/node_modules", "!**/coverage", "!**/.wrangler"]
   },
   "linter": {
-    "rules": { "recommended": true }
+    "rules": { "preset": "recommended" }
   },
   "overrides": [
     {
