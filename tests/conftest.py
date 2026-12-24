@@ -24,12 +24,12 @@ def no_network(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fresh_feed_state(monkeypatch):
-    starts = {"feed_publish": {"SEALER": None, "PLAIN_ALSO": True, "_DIST_ROOT": None},
-              "feed_sources": {"_LIVE_RUN": {"outcome": None, "kind": None}}}
-    for module, values in starts.items():
-        for name, value in values.items():
-            if module in sys.modules:
-                monkeypatch.setattr(sys.modules[module], name, value)
+    if publish := sys.modules.get("feed_publish"):
+        for name, value in {"SEALER": None, "PLAIN_ALSO": True, "_DIST_ROOT": None}.items():
+            monkeypatch.setattr(publish, name, value)
+    if sources := sys.modules.get("feed_sources"):
+        monkeypatch.setattr(sources, "_LIVE_STATE", sources.live_guard.new_state())
+        monkeypatch.setattr(sources, "_LIVE_RUN", {"outcome": None, "kind": None})
 
 
 def pytest_runtest_logreport(report):
