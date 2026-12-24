@@ -70,9 +70,9 @@ def test_a_live_run_seals_the_answer_with_what_it_saw_before_the_opening():
     assert request["model"] == "claude-opus-5-6" and request["output_config"] == {
         "effort": "max", "format": {"type": "json_schema", "schema": nr.SCHEMA}}
     seen = json.loads(request["messages"][0]["content"])
-    assert seen["headlines"] == [[-9, "c", "words"]] and set(seen["markets"]) == {"dollar", "coins"}
+    assert seen["headlines"] == [[-12, "c", "words"]] and set(seen["markets"]) == {"dollar", "coins"}
     assert len(seen["markets"]["coins"]["recent_daily_moves_percent"]) == nr.MOVES
-    assert seen["closed_hours"] == 11
+    assert seen["closed_hours"] == 8
     found = body(THURSDAY)
     assert found["answer"] == SAID and found["late"] is False and found["basisDay"] == "2026-12-23"
     assert found["request"] == request and found["cost"] == pytest.approx(1000 * 4e-6 + 500 * 20e-6)
@@ -131,6 +131,16 @@ def test_a_day_not_yet_in_the_daily_history_is_scored_later():
     news_at(THURSDAY)
     read(base.tehran(SATURDAY, 1), hub=base.Hub(kept()))
     assert body(SATURDAY)["outcomes"] == {}
+
+
+@pytest.mark.parametrize("hole", ["2026-12-23", "2026-12-24"])
+def test_a_hole_in_the_daily_history_is_scored_once_it_is_filled(hole):
+    read()
+    days = [date(2026, 12, number) for number in (22, 23, 24)]
+    full = {code: {day.isoformat(): 100 + day.day for day in days} for code in ("usd", *nr.fc.COINS)}
+    holed = {code: {day: price for day, price in series.items() if day != hole} for code, series in full.items()}
+    assert nr.outcomes([body(THURSDAY)], holed, days) == {}
+    assert set(nr.outcomes([body(THURSDAY)], full, days)["2026-12-24"]) == {"dollar", "coins"}
 
 
 def test_a_closed_market_day_is_left_out_of_the_score():
@@ -241,7 +251,7 @@ def test_the_request_stays_under_the_size_limit_by_dropping_the_oldest_headlines
     sent = nr.request_body({"headlines": lines})
     assert len(json.dumps(sent, ensure_ascii=False).encode("utf-8")) <= nr.MAX_BYTES
     assert json.loads(sent["messages"][0]["content"])["headlines"][-1] == lines[-1]
-    assert nr.WORST_USD == pytest.approx(0.72)
+    assert nr.WORST_USD == pytest.approx(0.56)
 
 
 def test_the_scoring_rule_is_fixed():
