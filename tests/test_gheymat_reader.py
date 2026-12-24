@@ -9,6 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import accuracy_report
 import gheymat_reader
 import gheymat_seal
+import gheymat_snapshot
+import live_notify
+import telegram_rates
 import verify_sealed
 import weekly_shadow
 
@@ -27,11 +30,11 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(verify_sealed, "PUBLIC_KEY_B64", gheymat_seal.b64(OWNER.public_key().public_bytes_raw()))
 
 
-def put(folder, signer, kid=gheymat_seal.DEFAULT_KID):
+def put(folder, signer, kid=gheymat_seal.DEFAULT_KID, logical="v1/daily.json", doc=DAILY):
     sealer = gheymat_seal.Sealer(PAYLOAD, signer, kid)
-    path = folder / sealer.opaque_path("v1/daily.json")
+    path = folder / sealer.opaque_path(logical)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(sealer.seal("v1/daily.json", DAILY)))
+    path.write_text(json.dumps(sealer.seal(logical, doc)))
 
 
 def clone_of(signer):
@@ -56,6 +59,16 @@ def test_the_report_history_checks_the_pinned_signature(monkeypatch, tmp_path, s
 def test_only_the_current_key_id_is_accepted(tmp_path):
     put(tmp_path / "dist", OWNER, kid=2)
     assert weekly_shadow.published_daily() is None
+
+
+def test_the_message_step_opens_sealed_prices_without_the_signing_key(monkeypatch, tmp_path):
+    latest = {"rates": [{"code": "usd"}], "fetchedAt": "2026-12-09T09:58:00Z"}
+    put(tmp_path, OWNER, logical="v1/latest", doc=latest)
+    seen = []
+    monkeypatch.setattr(live_notify, "run", lambda env, state, rates, *rest, load_doc: seen.append((rates, load_doc("v1/latest"))))
+    monkeypatch.setattr(telegram_rates, "run", lambda env, state, rates, now, observed_at: seen.append((rates, observed_at)))
+    assert gheymat_snapshot.notify(tmp_path) == 0
+    assert seen == [(latest["rates"], latest), (latest["rates"], latest["fetchedAt"])]
 
 
 def test_no_payload_key_means_no_reader(monkeypatch):

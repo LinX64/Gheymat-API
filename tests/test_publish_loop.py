@@ -1582,7 +1582,7 @@ KEYS_OF = {
     "news": NEWS,
     "assemble": SEALING,
     "deploy": {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"},
-    "notify": {*SEALING, "LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN"},
+    "notify": {"GHEYMAT_PAYLOAD_KEY", "LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN"},
 }
 
 
