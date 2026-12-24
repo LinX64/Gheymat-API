@@ -1,0 +1,71 @@
+name: Range study
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'research/**'
+      - '.github/workflows/range-study.yml'
+
+concurrency:
+  group: range-study
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      STEP: check
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Study tests
+        run: |
+          pip install -q --require-hashes -r requirements.txt -r requirements-dev.txt
+          ruff check --output-format=concise research
+          pytest -q -n auto research/tests
+
+      - name: Read the inputs
+        if: env.STEP != 'off'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+        run: python research/next_day_range.py fetch "$RUNNER_TEMP/inputs.json"
+
+      - name: Study
+        if: env.STEP != 'off'
+        env:
+          GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
+          STUDY_PUBKEY: FtWLt5nhb+XGBNUX+nKKAyJbaulHyvLi7atMDAeVuDk=
+        run: python research/next_day_range.py "$STEP" "$RUNNER_TEMP/inputs.json"
+
+      - name: Upload the owner's sealed result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: range-study-owner
+          path: .study-out/*/owner/result.bin
+          retention-days: 90
+          if-no-files-found: ignore
+          include-hidden-files: true
+
+      - name: Upload the study's sealed result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: range-study-study
+          path: .study-out/*/study/result.bin
+          retention-days: 1
+          if-no-files-found: ignore
+          include-hidden-files: true
