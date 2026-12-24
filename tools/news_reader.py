@@ -19,10 +19,10 @@ import gheymat_forecast as fc
 import gheymat_news
 import headline_log
 
-MODEL = "claude-opus-5-6"
+MODEL, EFFORT = "claude-opus-5-6", "high"
 PRICE_IN, PRICE_OUT, CACHE_WRITE = 4 / 1e6, 20 / 1e6, 1.25
 CAP_USD = 5.0
-MAX_BYTES, MAX_TOKENS = 60_000, 6000
+MAX_BYTES, MAX_TOKENS = 60_000, 16_000
 WORST_USD = MAX_BYTES * PRICE_IN + MAX_TOKENS * PRICE_OUT
 NEWS_LINES, NEWS_CHARS, MOVES = 150, 200, 30
 GROUPS = {"dollar": ("usd",), "coins": fc.COINS}
@@ -109,7 +109,7 @@ def request_body(data: dict) -> dict:
     lines = data["headlines"]
     while True:
         body = {"model": MODEL, "max_tokens": MAX_TOKENS, "system": SYSTEM,
-                "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+                "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
                 "messages": [{"role": "user", "content": json.dumps({**data, "headlines": lines}, ensure_ascii=False)}]}
         if len(json.dumps(body, ensure_ascii=False).encode("utf-8")) <= MAX_BYTES or not lines:
             return body
@@ -249,23 +249,24 @@ def described(body: dict, found: dict) -> str:
             f"cost ${body['cost']:.4f}, scored days {len(found['lean'])}, problems {len(body['problems'])}")
 
 
-def record(env, log, now: datetime, hub: dr.GitHub, http, live: bool) -> int:
+def record(env, log, now: datetime, hub: dr.GitHub, http, mode: str) -> int:
+    live, asks = mode == "live", mode != "dry"
     keys = headline_log.state_keys({headline_log.STATE_ENV: env.get(headline_log.STATE_ENV)}, INFO)
     key = (env.get("ANTHROPIC_API_KEY") or "").strip()
-    if not keys or (live and not key):
+    if not keys or (asks and not key):
         raise dr.NotReady("a key is missing")
     day, target, late = window(now)
     files, records, problems = dr.stored_days(hub, keys, ARTIFACT, REQUIRED)
     if live and target.isoformat() in files:
         log(f"news read: {target} is sealed already, earlier files {len(files)}")
         return 0
-    if live and (problems or month_spend(records, now) + WORST_USD > CAP_USD):
+    if asks and (problems or month_spend(records, now) + WORST_USD > CAP_USD):
         raise dr.NotReady("spend cannot be read" if problems else "the monthly cap is reached")
     history, archive, days = saved_history(day, problems)
     data, known = inputs(env, day, now, history, days)
     request = request_body(data)
     happened = outcomes(records, archive, days)
-    reply = ask(http, key, request) if live else {"answer": MADE_UP, "usage": None, "cost": 0.0, "stop": "dry"}
+    reply = ask(http, key, request) if asks else {"answer": MADE_UP, "usage": None, "cost": 0.0, "stop": "dry"}
     body = {"day": target.isoformat(), "made": now.isoformat(), "basisDay": days[-1].isoformat(), "late": late,
             "model": MODEL, "request": request, "odds": known, **reply,
             "headlines": len(data["headlines"]), "outcomes": happened,
@@ -275,7 +276,7 @@ def record(env, log, now: datetime, hub: dr.GitHub, http, live: bool) -> int:
     dr.opened(raw, keys, REQUIRED)
     if live:
         dr.keep({**files, body["day"]: raw}, OUT)
-    log(f"news read: {'live' if live else 'dry run, nothing stored'} {target}, {described(body, found)}")
+    log(f"news read: {mode}{'' if live else ', nothing stored'}, {target}, {described(body, found)}")
     log(f"news read: sealed sha256 {hashlib.sha256(raw).hexdigest()}")
     return 0
 
@@ -283,7 +284,7 @@ def record(env, log, now: datetime, hub: dr.GitHub, http, live: bool) -> int:
 def main(env=None, log=print) -> int:
     env = os.environ if env is None else env
     try:
-        return record(env, log, datetime.now(timezone.utc), dr.GitHub(env), requests, env.get("NEWS_LIVE") == "true")
+        return record(env, log, datetime.now(timezone.utc), dr.GitHub(env), requests, env["NEWS_MODE"])
     except dr.NotReady as e:
         log(f"::error::news read: not sealed, {e}")
     except Exception as e:

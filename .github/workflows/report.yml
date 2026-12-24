@@ -51,6 +51,10 @@ on:
         description: 'news-read: call the model and keep the sealed result'
         type: boolean
         default: false
+      trial:
+        description: 'news-read: call the model once and store nothing'
+        type: boolean
+        default: false
       model:
         description: 'news-compare: model to ask'
         type: choice
@@ -259,10 +263,10 @@ jobs:
       - name: Read the news
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ inputs.live && secrets.ANTHROPIC_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ (inputs.live || inputs.trial) && secrets.ANTHROPIC_API_KEY || '' }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
-          NEWS_LIVE: ${{ inputs.live && 'true' || 'false' }}
+          NEWS_MODE: ${{ inputs.live && 'live' || inputs.trial && 'trial' || 'dry' }}
         run: python tools/news_reader.py
 
       - name: Keep the sealed answers

@@ -33,9 +33,9 @@ class Http:
                 "content": [{"type": "text", "text": json.dumps(self.answer)}]}
 
 
-def read(now=NIGHT, hub=None, http=None, live=True, env=ENV):
+def read(now=NIGHT, hub=None, http=None, mode="live", env=ENV):
     lines, http = [], http or Http()
-    assert nr.record(env, lines.append, now, hub or base.Hub(), http, live) == 0
+    assert nr.record(env, lines.append, now, hub or base.Hub(), http, mode) == 0
     return lines, http
 
 
@@ -48,10 +48,18 @@ def body(day):
 
 
 def test_a_dry_run_calls_nothing_and_stores_nothing():
-    lines, http = read(live=False, env=base.ENV)
+    lines, http = read(mode="dry", env=base.ENV)
     assert not http.calls and not nr.OUT.exists()
-    assert "dry run, nothing stored" in lines[0] and "headlines 1" in lines[0] and "cost $0.0000" in lines[0]
+    assert "dry, nothing stored" in lines[0] and "headlines 1" in lines[0] and "cost $0.0000" in lines[0]
     assert "words" not in str(lines)
+
+
+def test_a_trial_asks_once_and_stores_nothing_even_when_the_day_is_sealed():
+    read()
+    sealed = kept()
+    lines, http = read(mode="trial", hub=base.Hub(sealed))
+    assert len(http.calls) == 1 and kept() == sealed
+    assert "trial, nothing stored" in lines[0] and "out 500" in lines[0] and "words" not in str(lines)
 
 
 def test_a_live_run_seals_the_answer_with_what_it_saw_before_the_opening():
@@ -59,7 +67,8 @@ def test_a_live_run_seals_the_answer_with_what_it_saw_before_the_opening():
     (url, sent), = http.calls
     assert url == nr.endpoints.AI_MESSAGES and sent["headers"]["x-api-key"] == "k"
     request = sent["json"]
-    assert request["model"] == "claude-opus-5-6" and request["output_config"]["format"]["schema"] == nr.SCHEMA
+    assert request["model"] == "claude-opus-5-6" and request["output_config"] == {
+        "effort": "high", "format": {"type": "json_schema", "schema": nr.SCHEMA}}
     seen = json.loads(request["messages"][0]["content"])
     assert seen["headlines"] == [[-9, "c", "words"]] and set(seen["markets"]) == {"dollar", "coins"}
     assert len(seen["markets"]["coins"]["recent_daily_moves_percent"]) == nr.MOVES
@@ -232,7 +241,7 @@ def test_the_request_stays_under_the_size_limit_by_dropping_the_oldest_headlines
     sent = nr.request_body({"headlines": lines})
     assert len(json.dumps(sent, ensure_ascii=False).encode("utf-8")) <= nr.MAX_BYTES
     assert json.loads(sent["messages"][0]["content"])["headlines"][-1] == lines[-1]
-    assert nr.WORST_USD == pytest.approx(0.36)
+    assert nr.WORST_USD == pytest.approx(0.56)
 
 
 def test_the_scoring_rule_is_fixed():
@@ -267,8 +276,8 @@ def test_a_failure_is_logged_without_its_details(monkeypatch, error, line):
     assert lines == [line]
 
 
-def test_the_job_gets_the_model_key_only_for_a_live_run():
+def test_the_job_gets_the_model_key_only_when_it_asks():
     text = (Path(__file__).resolve().parent.parent / ".github/workflows/report.yml").read_text()
     job = text.split("\n  news-read:\n")[1].split("\n  compare:\n")[0]
-    assert "ANTHROPIC_API_KEY: ${{ inputs.live && secrets.ANTHROPIC_API_KEY || '' }}" in job
+    assert "ANTHROPIC_API_KEY: ${{ (inputs.live || inputs.trial) && secrets.ANTHROPIC_API_KEY || '' }}" in job
     assert "cache/save" not in job and "write" not in job and "name: news-read\n" in job

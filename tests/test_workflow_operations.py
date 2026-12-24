@@ -48,7 +48,7 @@ def test_there_are_at_most_three_workflows():
 
 def test_a_dispatch_without_inputs_starts_only_the_report():
     assert "required: true" not in OPERATIONS
-    assert defaults() == {"job": "report", "force_report": "false", "live": "false",
+    assert defaults() == {"job": "report", "force_report": "false", "live": "false", "trial": "false",
                           "model": "claude-haiku-5-5", "mode": "check"}
     for enabled in (None, "true"):
         assert started("workflow_dispatch", inputs=defaults(), enabled=enabled) == {"report"}
