@@ -1,8 +1,9 @@
+import contextlib
 import json
 import pathlib
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,7 +12,7 @@ import telegram_rates as tr
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENV = {"TELEGRAM_BOT_TOKEN": "123:secret-token"}
-NOW = datetime(2026, 12, 9, 10, 5, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 9, 10, 5, tzinfo=UTC)
 RATES = [
     {"code": "usd", "sell": 85200, "buy": 85000, "price": None},
     {"code": "eur", "sell": 99000, "buy": 98800, "price": None},
@@ -144,10 +145,8 @@ def test_send_killed_after_delivery_does_not_repost(tmp_path):
     def killed(post):
         raise SystemExit(1)
 
-    try:
+    with contextlib.suppress(SystemExit):
         go(tmp_path, killed)
-    except SystemExit:
-        pass
     send = Send()
     assert not go(tmp_path, send, now=NOW.replace(hour=17, minute=30))
     assert send.texts == []

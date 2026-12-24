@@ -30,7 +30,7 @@ def full_scan(returns, basis_date, sigma_now, method):
     return tuple(fc.quantile(usable, q) * scale for q in (fc.Q_LOW, fc.Q_MID, fc.Q_HIGH))
 
 
-@pytest.mark.parametrize("method", [sorted(fc.FILTERED_METHODS)[0], sorted(fc.EMPIRICAL_METHODS)[0]])
+@pytest.mark.parametrize("method", [min(fc.FILTERED_METHODS), min(fc.EMPIRICAL_METHODS)])
 def test_band_window_matches_a_full_scan(method):
     returns = gapped_returns()
     first, last = returns[0][0], returns[-1][1]

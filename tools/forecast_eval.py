@@ -126,7 +126,7 @@ def _evaluate_all(daily: dict, codes=None) -> dict:
 
 
 def _wins(outcomes: dict) -> dict:
-    wins = {m: 0 for m in PUBLISHED_METHODS}
+    wins = dict.fromkeys(PUBLISHED_METHODS, 0)
     for o in outcomes.values():
         if o["best"]:
             wins[o["best"]] += 1
@@ -318,7 +318,7 @@ SWITCH_HOLDOUT_WEEKS = 52
 def switch_rows_many(points: list[dict], methods) -> dict:
     closes = fc.clean_series(points)
     if not closes:
-        return {m: None for m in methods}
+        return dict.fromkeys(methods)
     series = fc.Series(closes)
     pcts = {}
     out = {}
@@ -449,8 +449,8 @@ def regimes_report(result: dict) -> list[str]:
             continue
         lines.append(f"{code} regimes weeks={a['weeks']} skipped={a['skipped']} worst={a['worst'] or '-'} "
                      f"gap={_fmt(a['gap'], '.3f')}")
-        for label in ("bins", "early", "late", "holdout", "beforeHoldout"):
-            lines.append(_table_line(code, "all" if label == "bins" else label, a[label]))
+        lines.extend(_table_line(code, "all" if label == "bins" else label, a[label])
+                     for label in ("bins", "early", "late", "holdout", "beforeHoldout"))
         u, n = a["unusual"]["unusual"], a["unusual"]["usual"]
         lines.append(f"{code} unusual n={u['n']} cov={_fmt(u['coverage'], '.3f')} "
                      f"usual n={n['n']} cov={_fmt(n['coverage'], '.3f')}")

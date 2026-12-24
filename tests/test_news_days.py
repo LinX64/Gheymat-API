@@ -2,7 +2,7 @@ import base64
 import json
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,7 +13,7 @@ import gheymat_seal as gs
 import headline_log
 import news_days as nd
 
-NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +78,7 @@ def test_update_accumulates_and_keeps_generated_at(tmp_path):
     news = {"items": [item("a", "2026-11-18T10:00:00Z")]}
     first = nd.update(disk.write, disk.load, str(tmp_path), news, NOW, log=lambda *_: None)
     assert first["generatedAt"] == "2026-11-18T12:00:00Z"
-    later = datetime(2026, 11, 18, 13, 0, tzinfo=timezone.utc)
+    later = datetime(2026, 11, 18, 13, 0, tzinfo=UTC)
     same = nd.update(disk.write, disk.load, str(tmp_path), news, later, log=lambda *_: None)
     assert same["generatedAt"] == "2026-11-18T12:00:00Z"
     news2 = {"items": [item("b", "2026-11-19T10:00:00Z")]}
@@ -124,7 +124,7 @@ def test_real_seal_stays_under_envelope_cap():
         r = item(f"i{n}", f"2026-{1 + n % 12:02d}-{1 + n % 28:02d}T{n % 24:02d}:{n % 60:02d}:00Z")
         r["en"] = r["fa"] = "x" * 1200
         rows.append(r)
-    doc = nd.build(nd.merge({}, rows), datetime(2026, 12, 31, tzinfo=timezone.utc), "g")
+    doc = nd.build(nd.merge({}, rows), datetime(2026, 12, 31, tzinfo=UTC), "g")
     assert nd.MAX_SEALED_BYTES < gs.MAX_ENVELOPE_BYTES
     assert len(json.dumps(sealer.seal(nd.LOGICAL, doc))) <= gs.MAX_ENVELOPE_BYTES
 

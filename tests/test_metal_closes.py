@@ -1,15 +1,15 @@
 import json
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 import archive_store
 import metal_closes as mc
 
-D1 = datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc)
-D1_LATE = datetime(2026, 11, 18, 17, 0, tzinfo=timezone.utc)
-D2 = datetime(2026, 11, 19, 9, 0, tzinfo=timezone.utc)
+D1 = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+D1_LATE = datetime(2026, 11, 18, 17, 0, tzinfo=UTC)
+D2 = datetime(2026, 11, 19, 9, 0, tzinfo=UTC)
 
 
 def rates(gram, azadi_sell):
@@ -62,7 +62,7 @@ def test_next_day_appends_and_absent_codes_have_no_doc(tmp_path):
     disk = Disk()
     run(tmp_path, disk, rates(1000.0, 5000.0), D1)
     run(tmp_path, disk, rates(1300.0, 5600.0), D2)
-    d3 = datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)
+    d3 = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
     run(tmp_path, disk, rates(1400.0, 5700.0), d3)
     assert [p["date"] for p in disk.docs["v1/history/gram"]["points"]] == ["2026-11-18", "2026-11-19"]
     assert "v1/history/mithqal" not in disk.docs and "v1/history/usd" not in disk.docs
@@ -73,7 +73,7 @@ def test_existing_history_points_win_and_are_kept(tmp_path):
     disk = Disk({"v1/history/gram": old})
     run(tmp_path, disk, rates(1000.0, 5000.0), D1)
     run(tmp_path, disk, rates(1300.0, 5600.0), D2)
-    d3 = datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)
+    d3 = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
     run(tmp_path, disk, rates(1400.0, 5700.0), d3)
     pts = disk.docs["v1/history/gram"]["points"]
     assert pts[0]["price"] == 999.0 and [p["date"] for p in pts] == ["2026-11-18", "2026-11-19"]
@@ -205,7 +205,7 @@ def seed_backfill(tmp):
 
 def test_published_history_never_holds_backfilled_points(tmp_path):
     seed_backfill(tmp_path)
-    now = datetime(2026, 2, 15, 9, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 2, 15, 9, 0, tzinfo=UTC)
     disk = Disk()
     run(tmp_path, disk, [], now)
     plain = disk.docs["v1/history/azadi"]

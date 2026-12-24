@@ -2,7 +2,7 @@ import base64
 import json
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -19,7 +19,7 @@ import news_summary
 OLD = base64.b64encode(bytes(range(32))).decode()
 NEW = base64.b64encode(bytes(range(1, 33))).decode()
 THIRD = base64.b64encode(bytes(range(2, 34))).decode()
-NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 ROOT = TOOLS.parent
 
 

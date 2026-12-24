@@ -14,7 +14,7 @@ SHUT = int(datetime.datetime(2026, 11, 13, 19, 0, tzinfo=TEHRAN).timestamp())
 
 
 def stamp(epoch):
-    return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.datetime.fromtimestamp(epoch, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def test_window_writes_open_output(tmp_path):

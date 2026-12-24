@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import ipaddress
 import os
 import socket
 import struct
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
@@ -193,7 +194,7 @@ def refresh(state_dir, urls, now: datetime, fetch=fetch_icon, clock=time.monoton
     hosts = {key_of(u): host_of(u) for u in urls if key_of(u)}
     due = [k for k in hosts if not fresh(raw.get(k), now)][:MAX_NEW_PER_RUN]
     deadline = clock() + RUN_SECONDS
-    stamp = now.astimezone(timezone.utc).isoformat()
+    stamp = now.astimezone(UTC).isoformat()
     for key in due:
         left = deadline - clock()
         if left < HOST_SECONDS:
@@ -207,10 +208,8 @@ def refresh(state_dir, urls, now: datetime, fetch=fetch_icon, clock=time.monoton
     raw = dict(sorted(raw.items(), key=lambda e: e[1]["at"], reverse=True)[:MAX_CACHED])
     keys = headline_log.state_keys(info=INFO)
     if due and keys:
-        try:
+        with contextlib.suppress(OSError):
             headline_log.write_sealed(os.path.join(state_dir, CACHE_FILE), keys, raw)
-        except OSError:
-            pass
     return images(raw)
 
 

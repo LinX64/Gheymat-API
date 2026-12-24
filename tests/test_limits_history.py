@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +8,7 @@ import feed_history
 import feed_sources
 import gheymat_snapshot as mod
 
-AT = datetime(2026, 1, 20, 12, tzinfo=timezone.utc)
+AT = datetime(2026, 1, 20, 12, tzinfo=UTC)
 
 
 class Frozen(datetime):
