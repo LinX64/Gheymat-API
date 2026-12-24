@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import car_photos
 import site_versions
 import verify_sealed
 from gheymat_seal import EnvelopeError, MAX_STATE_BYTES, Sealer, finite, open_envelope
@@ -88,6 +89,7 @@ def assemble(src: Path, out: Path, sealer: Sealer, registry: list[dict] | None =
         raise SystemExit("assemble_site: source contains a symbolic link")
     clear_output(out)
     shutil.copytree(src, out, symlinks=True, ignore=shutil.ignore_patterns(*DROP))
+    car_photos.copy_to(out)
     codes = verify_sealed.all_codes()
     counts: dict[str, int] = {}
     claimed = {Path(sealer.opaque_path(p)).name for p in ROOT_ONLY}
