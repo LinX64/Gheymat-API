@@ -64,7 +64,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           STATE_RUN: ${{ inputs.state_run }}
         run: |
-          gh run download "$STATE_RUN" -n state-copy -D "$RUNNER_TEMP/state-copy"
+          [[ "$STATE_RUN" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GH_REPO/actions/runs/$STATE_RUN/artifacts?name=state-copy" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "master" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          [ -n "$run" ]
+          gh run download "$run" -n state-copy -D "$RUNNER_TEMP/state-copy"
           mkdir -p .feed-state
           target=.feed-state/forecast-log.bin
           if [ -e "$target" ]; then
