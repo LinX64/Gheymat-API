@@ -381,7 +381,7 @@ def test_a_forecast_that_stops_being_published_is_a_problem():
     seal_day(NIGHT)
     night = next_night()
     (dr.DIST / "v1/ai/forecast/gram").unlink()
-    seal_day(night, Hub(kept()))
+    seal_day(night, Hub(kept()), fetch=lambda _: [{"ab": "usdt", "ps": [{"ts": stamp(THURSDAY, 3), "sp": 1}]}])
     assert body(THURSDAY)["problems"] == ["forecast missing gram"] and body(THURSDAY)["notes"] == []
 
 
