@@ -24,17 +24,17 @@ sys.path.insert(0, str(nd.ROOT / "tools"))
 import gheymat_reader
 import gheymat_seal
 import headline_log
+import next_day
 
 fc = nd.fc
 TEHRAN = ZoneInfo("Asia/Tehran")
 API = "https://api.github.com/repos/"
 INFO = b"next-day-ranges"
 ARTIFACT = "next-day-ranges"
-RECORD_START = date(2026, 12, 24)
+RECORD_START, RECORD_END = date(2026, 12, 24), date(2027, 9, 30)
 LOOKS = (24, 100)
 INSIDE = (0.75, 0.85)
 TRIES = 3
-SETTLED = time(23, 25)
 OPENING = time(8, 0)
 DAY = timedelta(days=1)
 
@@ -67,21 +67,6 @@ def published(hub: GitHub):
     return read
 
 
-def evening_prices(doc: dict, after: date) -> dict:
-    out: dict = {}
-    for point in sorted(doc.get("points", []), key=lambda p: p["ts"]):
-        price = next((point[k] for k in ("sell", "buy", "price") if point.get(k)), None)
-        moment = datetime.fromisoformat(point["ts"].replace("Z", "+00:00")).astimezone(TEHRAN)
-        if price and moment.date() > after:
-            out[moment.date()] = (float(price), moment)
-    return out
-
-
-def with_evenings(codes: dict, evenings: dict) -> dict:
-    return {code: {**series, **{d.isoformat(): [None, price] for d, (price, _) in evenings.get(code, {}).items()}}
-            for code, series in codes.items()}
-
-
 def closes_until(codes: dict, last: date) -> dict:
     return {code: {d: p for d, p in fc.clean_series(nd.gheymat_ai.points_from_series(series)) if d <= last}
             for code, series in sorted(codes.items())}
@@ -94,35 +79,10 @@ def next_opening(day: date) -> datetime:
     return datetime.combine(after, OPENING, TEHRAN)
 
 
-def basis_day(days: list[date], archived: date, evenings: dict, now: datetime) -> date | None:
-    day = days[-1]
-    settled = day <= archived or any(
-        found[day][1].timetz().replace(tzinfo=None) >= SETTLED for found in evenings.values() if day in found)
-    return day if settled and now < next_opening(day) else None
-
-
-def ranges(closes: dict, days: list[date]) -> dict:
-    out = {}
-    for code, prices in closes.items():
-        points, breaks = nd.same_unit([(d, prices[d]) for d in days if d in prices])
-        if not points or points[-1][0] != days[-1]:
-            continue
-        series = fc.Series(points)
-        bands = nd.bands_at(series, nd.next_day_returns(series, days, breaks), days[-1])
-        if bands is not None:
-            tail = [p for _, p in points[-3:]]
-            out[code] = {"basis": prices[days[-1]], "bands": bands, "state": series.regime_of(days[-1]),
-                         "still": len(set(tail)) == 1}
-    return out
-
-
-def forecast(codes: dict, evenings: dict, now: datetime, checked: bool = True) -> dict | None:
-    archived = date.fromisoformat(max(max(series) for series in codes.values() if series))
-    closes = closes_until(with_evenings(codes, evenings), now.astimezone(TEHRAN).date())
-    days = nd.open_days(closes)
-    if checked and basis_day(days, archived, evenings, now) is None:
-        return None
-    return {"basis": days[-1].isoformat(), "made": now.isoformat(), "codes": ranges(closes, days)}
+def forecast(daily: dict, docs: dict, now: datetime) -> dict | None:
+    day = next_day.finished_day(now)
+    codes = next_day.made(daily, docs, day) if now < next_opening(day) else {}
+    return {"basis": day.isoformat(), "made": now.isoformat(), "codes": codes} if codes else None
 
 
 def first_of_each_day(sealed: list[dict]) -> list[dict]:
@@ -159,6 +119,7 @@ def looks(rows: list[dict]) -> dict:
 def score(sealed: list[dict], codes: dict, problems: list[dict]) -> dict:
     closes = closes_until(codes, date.max)
     days, rows, used, late, gaps = nd.open_days(closes), [], [], [], []
+    counted = {b for a, b in zip(days, days[1:]) if b - a == DAY and RECORD_START < b <= RECORD_END}
     for doc in first_of_each_day(sealed):
         basis = date.fromisoformat(doc["basis"])
         target = next((d for d in days if d > basis), None)
@@ -175,9 +136,8 @@ def score(sealed: list[dict], codes: dict, problems: list[dict]) -> dict:
                 gaps.append(abs(prices[basis] / made["basis"] - 1))
             if target in prices and abs(moved := math.log(prices[target] / made["basis"])) <= nd.WRONG_UNIT:
                 rows.append({"code": code, "day": target, "moved": moved, "state": made["state"],
-                             "straight": target - basis == DAY and target > RECORD_START,
-                             "still": made["still"], "bands": made["bands"]})
-    expected = [d.isoformat() for d in days if d > RECORD_START]
+                             "still": made["still"], "bands": made["bands"], "straight": target in counted})
+    expected = sorted(d.isoformat() for d in counted)
     without = sorted(set(expected) - {u["target"] for u in used})
     groups = {"all": rows, "coins": [r for r in rows if r["code"] in fc.COINS],
               "currencies": [r for r in rows if r["code"] not in fc.COINS]}
@@ -238,16 +198,16 @@ def earlier_record(hub: GitHub, key, now: datetime) -> tuple[list[dict], list[di
 def live(env, log, now: datetime, checked: bool) -> int:
     hub, key, folder = GitHub(env), headline_log.state_keys(env, INFO), Path(".live-out")
     read = published(hub)
-    codes = read("v1/daily.json")["codes"]
-    archived = date.fromisoformat(max(max(series) for series in codes.values() if series))
-    evenings = {code: evening_prices(read(f"v1/intraday/{code}"), archived) for code in codes}
-    made = forecast(codes, evenings, now, checked)
+    daily = read("v1/daily.json")
+    codes = daily["codes"]
+    made = forecast(daily, {code: read(f"v1/intraday/{code}") or {} for code in codes}, now)
     record, problems, broken = earlier_record(hub, key, now)
     log(f"ranges: earlier record {'has a new problem' if broken else 'has an old problem' if problems else 'ok'}")
     if not checked:
-        docs, _ = unpacked(packed(made, record, problems, key), now.isoformat(), key)
+        empty = {"basis": RECORD_START.isoformat(), "codes": {}}
+        docs, _ = unpacked(packed(made or empty, record, problems, key), now.isoformat(), key)
         score(docs, codes, problems)
-        log("ranges: rehearsal done" if made["codes"] else "ranges: rehearsal empty")
+        log("ranges: rehearsal done" if made else "ranges: rehearsal empty")
         return 0
     if made is None:
         log("ranges: nothing to seal now")

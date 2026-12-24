@@ -13,7 +13,7 @@ import live_ranges as lr
 from test_next_day_range import made_up
 
 nd = lr.nd
-WEDNESDAY, THURSDAY, SATURDAY = (date(2026, 12, d) for d in (16, 17, 19))
+WEDNESDAY, THURSDAY, SATURDAY, SUNDAY, MONDAY = (date(2026, 12, d) for d in (16, 17, 19, 20, 21))
 
 
 def tehran(day, hour, minute=0):
@@ -34,54 +34,56 @@ def until(codes, day):
     return {c: {d: v for d, v in s.items() if d <= day.isoformat()} for c, s in codes.items()}
 
 
-def evenings(codes, day, hour=23, minute=31):
-    return {c: {day: (s[day.isoformat()][1], tehran(day, hour, minute))} for c, s in codes.items()}
+def evenings(codes, *days, minute=31):
+    moments = [tehran(day, *at) for day in days for at in ((20, 30), (23, minute))]
+    return {c: {"points": [{"ts": m.isoformat(), "sell": s[m.date().isoformat()][1]} for m in moments]}
+            for c, s in codes.items()}
 
 
-def test_evening_prices_keep_the_last_price_of_each_local_day():
-    doc = {"points": [{"ts": "2026-12-16T20:01:00Z", "sell": 5, "buy": 4}, {"ts": "2026-12-16T09:00:00Z", "sell": 3},
-                      {"ts": "2026-12-16T20:31:00Z", "sell": None, "buy": None, "price": 7.0},
-                      {"ts": "2026-12-15T09:00:00Z", "sell": 1}]}
-    found = lr.evening_prices(doc, date(2026, 12, 15))
-    assert {d: p for d, (p, _) in found.items()} == {WEDNESDAY: 5.0, THURSDAY: 7.0}
+def night(codes, now=None, minute=31):
+    return lr.forecast({"codes": until(codes, SATURDAY)}, evenings(codes, SATURDAY, SUNDAY, minute=minute),
+                       now or tehran(SUNDAY, 23, 40))
 
 
-@pytest.mark.parametrize("now, minute, sealed", [
-    (tehran(THURSDAY, 23, 40), 31, True), (tehran(SATURDAY, 7, 59), 31, True),
-    (tehran(SATURDAY, 8, 0), 31, False), (tehran(THURSDAY, 23, 40), 2, False)])
-def test_ranges_are_sealed_only_after_the_last_evening_price_and_before_opening(full, now, minute, sealed):
-    made = lr.forecast(until(full, WEDNESDAY), evenings(full, THURSDAY, minute=minute), now)
-    assert (made is not None) is sealed
+@pytest.mark.parametrize("now, sealed", [
+    (tehran(SUNDAY, 23, 40), True), (tehran(MONDAY, 7, 59), True), (tehran(MONDAY, 8), False)])
+def test_ranges_are_sealed_only_before_opening(full, now, sealed):
+    assert (night(full, now) is not None) is sealed
+
+
+def test_nothing_is_sealed_over_a_friday(full):
+    docs = evenings(full, WEDNESDAY, THURSDAY)
+    assert lr.forecast({"codes": until(full, WEDNESDAY)}, docs, tehran(THURSDAY, 23, 40)) is None
 
 
 def test_a_live_range_is_the_range_the_study_would_give(full):
-    made = lr.forecast(until(full, WEDNESDAY), evenings(full, THURSDAY), tehran(THURSDAY, 23, 40))
+    made = night(full)
     closes = nd.closes_of(full)
-    row = next(r for r in nd.code_rows(("usd", closes["usd"], nd.open_days(closes)))["rows"] if r["day"] == SATURDAY)
-    assert made["basis"] == "2026-12-17"
+    row = next(r for r in nd.code_rows(("usd", closes["usd"], nd.open_days(closes)))["rows"] if r["day"] == MONDAY)
+    assert made["basis"] == "2026-12-20"
     assert {k: tuple(v) for k, v in made["codes"]["usd"]["bands"].items()} == row["bands"]
     assert made["codes"]["usd"]["state"] == row["state"] and made["codes"]["usd"]["still"] == row["still"]
 
 
 def sealed_doc(full, stored, basis_shift=1.0):
-    made = lr.forecast(until(full, WEDNESDAY), evenings(full, THURSDAY), tehran(THURSDAY, 23, 40))
+    made = night(full)
     for code in made["codes"].values():
         code["basis"] *= basis_shift
     return {**made, "stored": stored, "sha256": "x"}
 
 
 def test_only_the_first_file_of_a_day_counts_and_late_files_do_not(full):
-    first, second = sealed_doc(full, "2026-12-17T20:10:00Z"), sealed_doc(full, "2026-12-17T20:20:00Z", 3.0)
+    first, second = sealed_doc(full, "2026-12-20T20:10:00Z"), sealed_doc(full, "2026-12-20T20:20:00Z", 3.0)
     out = lr.score([second, first], full, [])
     assert out["all"]["days"] == 1 and out["all"]["codeDays"] == 4
-    assert out["files"][0]["stored"] == first["stored"] and out["files"][0]["target"] == "2026-12-19"
+    assert out["files"][0]["stored"] == first["stored"] and out["files"][0]["target"] == "2026-12-21"
     assert out["basisGap"] == pytest.approx(0)
-    late = lr.score([sealed_doc(full, "2026-12-19T04:30:00Z")], full, [])
-    assert late["late"] == ["2026-12-17"] and late["all"]["days"] == 0
+    late = lr.score([sealed_doc(full, "2026-12-21T04:30:00Z")], full, [])
+    assert late["late"] == ["2026-12-20"] and late["all"]["days"] == 0
 
 
 def test_a_day_without_a_close_waits(full):
-    assert lr.score([sealed_doc(full, "2026-12-17T20:10:00Z")], until(full, THURSDAY), [])["files"] == []
+    assert lr.score([sealed_doc(full, "2026-12-20T20:10:00Z")], until(full, SUNDAY), [])["files"] == []
 
 
 KEY = (b"k" * 32,)
@@ -152,13 +154,13 @@ def test_a_broken_file_is_reported_once_as_new_and_then_kept(monkeypatch):
 
 def test_an_open_day_without_a_forecast_is_counted_in_every_score(full, monkeypatch):
     monkeypatch.setattr(lr, "RECORD_START", WEDNESDAY)
-    out = lr.score([sealed_doc(full, "2026-12-17T20:10:00Z")], full, [{"what": "missing", "file": None}])
-    assert out["openDaysWithoutForecast"] == ["2026-12-17", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23"]
+    out = lr.score([sealed_doc(full, "2026-12-20T20:10:00Z")], full, [{"what": "missing", "file": None}])
+    assert out["openDaysWithoutForecast"] == ["2026-12-17", "2026-12-20", "2026-12-22", "2026-12-23"]
     for name in ("all", "coins", "currencies"):
-        assert (out[name]["days"], out[name]["openDays"], out[name]["openDaysWithoutForecast"]) == (1, 6, 5)
+        assert (out[name]["days"], out[name]["openDays"], out[name]["openDaysWithoutForecast"]) == (1, 5, 4)
     assert out["problems"]
     empty = lr.score([], full, [])
-    assert empty["all"]["openDaysWithoutForecast"] == 6 and empty["all"]["days"] == 0
+    assert empty["all"]["openDaysWithoutForecast"] == 5 and empty["all"]["days"] == 0
 
 
 def test_misses_above_and_below_are_apart():
@@ -176,7 +178,6 @@ def test_a_forecast_is_still_sealed_when_the_record_has_a_problem(tmp_path, monk
     made, lines = {**small("2026-12-24"), "codes": {}}, []
     monkeypatch.setattr(lr, "GitHub", lambda env: Hub(*files))
     monkeypatch.setattr(lr, "published", lambda hub: lambda logical: {"codes": {"usd": {"2026-12-23": [None, 1]}}})
-    monkeypatch.setattr(lr, "evening_prices", lambda doc, after: {})
     monkeypatch.setattr(lr, "forecast", lambda *_: made)
     monkeypatch.setattr(lr.headline_log, "state_keys", lambda env, info: KEY)
     assert lr.live({}, lines.append, now, True) == code
@@ -219,3 +220,13 @@ def test_a_look_fails_outside_the_limits_or_without_a_gain():
 def test_days_after_a_closed_day_do_not_count():
     rows = look_rows(24, 19)
     assert lr.looks([*rows, {**rows[0], "day": date(2026, 12, 26), "straight": False}]) == lr.looks(rows)
+
+
+def test_a_day_counts_only_when_the_market_was_open_the_day_before(full, monkeypatch):
+    monkeypatch.setattr(lr, "RECORD_START", WEDNESDAY)
+    doc = [sealed_doc(full, "2026-12-20T20:10:00Z")]
+    closed = {c: {d: v if d != "2026-12-20" else s["2026-12-19"] for d, v in s.items()} for c, s in full.items()}
+    assert lr.score(doc, full, [])["looks"] == {"countedDays": 1}
+    assert lr.score(doc, closed, [])["looks"] == {"countedDays": 0}
+    monkeypatch.setattr(lr, "RECORD_END", SUNDAY)
+    assert lr.score(doc, full, [])["looks"] == {"countedDays": 0}
