@@ -2,7 +2,9 @@ import ast
 import copy
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
+import conftest
 import pytest
 from conftest import file_shares, source_files, thin_files
 
@@ -173,3 +175,16 @@ def test_new_folders_are_searched_and_installed_packages_are_not(tmp_path):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text("")
     assert source_files(tmp_path) == [tmp_path / "new/deep.py", tmp_path / "top.py"]
+
+
+@pytest.mark.parametrize("missed, status", [(20, pytest.ExitCode.OK), (21, pytest.ExitCode.TESTS_FAILED)])
+def test_the_merge_check_has_its_own_coverage_minimum(monkeypatch, missed, status):
+    class Report:
+        def analysis2(self, file):
+            missing = range(missed) if Path(file) == conftest.MERGE_CHECK else []
+            return file, list(range(100)), [], list(missing), ""
+
+    monkeypatch.setattr(conftest, "measured_coverage", lambda config: Report())
+    session = SimpleNamespace(config=None, exitstatus=pytest.ExitCode.OK)
+    conftest.pytest_sessionfinish(session, session.exitstatus)
+    assert session.exitstatus == status
