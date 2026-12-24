@@ -23,11 +23,13 @@ PLAY_SHORT = "https://play.google.com/store/apps/details?id=com.gheymat.app"
 PLAY_CAMPAIGN = "https://play.google.com/store/apps/details?id=com.gheymat.app&referrer=utm_source%3Dtelegram-channel%26utm_campaign%3Dchannel"
 
 WEBSITE = "https://gheymatapp.com"
+ANNOUNCEMENT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_announcement")
 
 RELEASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_releases.json")
 
 DESCRIPTION_LIMIT = 255
 MESSAGE_LIMIT = 4096
+CAPTION_LIMIT = 1024
 BUTTON_LIMIT = 64
 PLATFORMS = {"ios": ["آیفون", "آیپد", "مک", "اپل واچ"], "android": ["اندروید"]}
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
@@ -132,6 +134,20 @@ def rating_post():
 
 def compare_post():
     return {"text": COMPARE_POST, "buttons": []}
+
+
+def announcement(path=ANNOUNCEMENT):
+    with open(path + ".txt", encoding="utf-8") as handle:
+        caption = handle.read().strip()
+    if not 0 < len(caption) <= CAPTION_LIMIT:
+        raise SystemExit(f"announcement is {len(caption)} characters, limit {CAPTION_LIMIT}")
+    with open(path + ".png", "rb") as handle:
+        return caption, handle.read()
+
+
+def send_announcement():
+    caption, image = announcement()
+    return call("sendPhoto", {"chat_id": CHANNEL, "caption": caption}, {"photo": ("gheymat.png", image)})
 
 
 def load_releases(path=RELEASES):
@@ -392,6 +408,7 @@ NEEDS = {
     "post": ["can_post_messages"],
     "release": ["can_post_messages"],
     "compare": ["can_post_messages"],
+    "announce": ["can_post_messages"],
 }
 
 
@@ -448,6 +465,9 @@ def main():
     elif mode == "compare":
         message = send(compare_post())
         print(f"posted compare (message {message['message_id']})")
+    elif mode == "announce":
+        message = send_announcement()
+        print(f"posted announcement (message {message['message_id']})")
     elif mode == "release":
         today = datetime.datetime.now(datetime.timezone.utc).date()
         ios, android = store_releases()
