@@ -43,7 +43,8 @@ def headline(day, hour, ident):
 
 
 def intraday(code, days, level):
-    points = [point(d, hour, level + d.day * 10 + hour, 0) for d in days for hour in (10, 17, 23)]
+    evening = 20 if code in dr.METALS else 17
+    points = [point(d, hour, level + d.day * 10 + hour, 0) for d in days for hour in (10, evening, 23)]
     write(f"v1/intraday/{code}", {"code": code, "points": points})
 
 
@@ -135,7 +136,7 @@ def test_one_sealed_file_holds_the_finished_day():
     found = body(WEDNESDAY)
     assert {code: len(points) for code, points in found["points"].items()} == dict.fromkeys(dr.CODES, 3)
     assert found["closes"]["usd"]["ts"] == stamp(WEDNESDAY, 23) and found["closes"]["emami"]["ts"] == stamp(
-        WEDNESDAY, 17)
+        WEDNESDAY, 20)
     assert found["hourly"] == [[stamp(WEDNESDAY, 3), 5, 4]]
     assert found["headlines"] == [{"id": "today", "first_seen": stamp(WEDNESDAY, 12), "category": "c",
                                    "model_effect": "up", "model_confidence": 0.9}]
@@ -160,7 +161,8 @@ def next_night():
     for code in dr.CODES:
         doc = dr.saved(f"v1/intraday/{code}")
         price = doc["points"][-1]["price"] + 10
-        write(f"v1/intraday/{code}", {"points": [*doc["points"], point(THURSDAY, 23, price)]})
+        hours = (20, 23) if code in dr.METALS else (23,)
+        write(f"v1/intraday/{code}", {"points": [*doc["points"], *(point(THURSDAY, h, price) for h in hours)]})
     return tehran(date(2026, 12, 25), 1)
 
 
@@ -277,15 +279,19 @@ def test_unavailable_headlines_and_hourly_points_are_problems_not_failures():
     assert body(WEDNESDAY)["problems"] == ["hourly ConnectionError", "headlines FileNotFoundError"]
 
 
-@pytest.mark.parametrize("damage, reason", [
-    (lambda: (dr.DIST / "v1/daily.json").unlink(), "no saved history"),
-    (lambda: [intraday(code, (MONDAY,), 1) for code in dr.CODES], "stop before the end"),
-    (lambda: [write(f"v1/intraday/{code}", {}) for code in dr.CODES], "stop before the end")])
-def test_an_incomplete_saved_state_seals_nothing(damage, reason):
-    damage()
-    with pytest.raises(dr.NotReady, match=reason):
+def test_without_saved_history_nothing_is_sealed():
+    (dr.DIST / "v1/daily.json").unlink()
+    with pytest.raises(dr.NotReady, match="no saved history"):
         dr.record(ENV, print, NIGHT, Hub(), rows)
     assert not dr.OUT.exists()
+
+
+@pytest.mark.parametrize("hours, last", [((10, 17), "17:00"), ((), "00:00")])
+def test_a_day_whose_evening_never_published_is_sealed_with_the_gap_named(hours, last):
+    for code in dr.CODES:
+        write(f"v1/intraday/{code}", {"points": [point(WEDNESDAY, hour, 1) for hour in hours]})
+    seal_day(NIGHT)
+    assert f"saved points stop at {last}" in body(WEDNESDAY)["problems"]
 
 
 def test_sealing_needs_the_state_key():
@@ -353,15 +359,15 @@ def test_a_forecast_generated_after_the_day_is_a_problem():
 def test_a_next_morning_point_does_not_hide_a_failed_evening():
     for code in dr.CODES:
         write(f"v1/intraday/{code}", {"points": [point(WEDNESDAY, 17, 1), point(THURSDAY, 9, 1)]})
-    with pytest.raises(dr.NotReady, match="stop before the end"):
-        dr.record(ENV, print, tehran(THURSDAY, 10), Hub(), rows)
+    seal_day(tehran(THURSDAY, 10))
+    assert body(WEDNESDAY)["problems"][0] == "saved points stop at 17:00"
 
 
 def test_a_code_that_stops_early_is_a_problem():
     doc = dr.saved("v1/intraday/emami")
-    write("v1/intraday/emami", {"points": [p for p in doc["points"] if dr.local(p["ts"]).hour != 23]})
+    write("v1/intraday/emami", {"points": [p for p in doc["points"] if dr.local(p["ts"]).hour < 20]})
     seal_day(NIGHT)
-    assert body(WEDNESDAY)["problems"] == ["points stop early emami"]
+    assert body(WEDNESDAY)["problems"] == ["points stop early emami", "close before the evening emami"]
 
 
 @pytest.mark.parametrize("damage", [Path.unlink, lambda p: p.write_text("{", encoding="utf-8")])
@@ -375,7 +381,7 @@ def test_a_forecast_that_stops_being_published_is_a_problem():
     seal_day(NIGHT)
     night = next_night()
     (dr.DIST / "v1/ai/forecast/gram").unlink()
-    seal_day(night, Hub(kept()))
+    seal_day(night, Hub(kept()), fetch=lambda _: [{"ab": "usdt", "ps": [{"ts": stamp(THURSDAY, 3), "sp": 1}]}])
     assert body(THURSDAY)["problems"] == ["forecast missing gram"] and body(THURSDAY)["notes"] == []
 
 
@@ -387,6 +393,7 @@ def test_a_normal_night_has_no_problems():
     for code in ("usdt", "gram"):
         (dr.DIST / f"v1/ai/forecast/{code}").unlink()
     seal_day(NIGHT)
+    assert body(WEDNESDAY)["closes"]["emami"]["ts"] == stamp(WEDNESDAY, 20, 31)
     assert body(WEDNESDAY)["problems"] == []
     assert body(WEDNESDAY)["notes"] == ["forecast missing usdt", "forecast missing gram"]
 
@@ -403,3 +410,20 @@ def test_the_copy_made_first_wins_over_a_later_second_seal():
     second = dr.sealed({**body(WEDNESDAY), "made": tehran(THURSDAY, 2).isoformat()}, KEYS)
     files, records, _ = dr.stored_days(Hub({"2026-12-23.bin": second}, {"2026-12-23.bin": first}), KEYS)
     assert files == {"2026-12-23": first} and records[0]["made"] == NIGHT.isoformat()
+
+
+def test_an_evening_point_after_the_close_does_not_hide_an_afternoon_close():
+    write("v1/intraday/emami", {"points": [point(WEDNESDAY, hour, 5) for hour in (10, 17, 23)]})
+    seal_day(NIGHT)
+    assert body(WEDNESDAY)["problems"] == ["close before the evening emami"]
+
+
+def test_hourly_points_from_older_days_do_not_hide_a_missing_day():
+    seal_day(NIGHT, fetch=lambda _: [{"ab": "usdt", "ps": [{"ts": stamp(MONDAY, 3), "sp": 1}]}])
+    assert body(WEDNESDAY)["problems"] == ["hourly missing"]
+
+
+def test_a_missing_dollar_forecast_is_a_problem_from_the_first_record():
+    (dr.DIST / "v1/ai/forecast/usd").unlink()
+    seal_day(NIGHT)
+    assert body(WEDNESDAY)["problems"] == ["forecast missing usd"] and body(WEDNESDAY)["notes"] == []
