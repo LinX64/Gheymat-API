@@ -37,6 +37,34 @@ def test_the_limits_do_not_drift():
     assert (mod.INTRADAY_DAYS, mod.INTRADAY_MIN_GAP) == (7, 150)
 
 
+def test_the_daily_record_is_read_or_started(disk, tmp_path):
+    empty = {"start": "2012-10-09", "codes": {}}
+    disk["v1/daily.json"] = {"start": "2020-01-01", "codes": {"usd": {}}}
+    assert mod.load_daily(tmp_path) == {"start": "2020-01-01", "codes": {"usd": {}}}
+    for broken in (None, {"start": 5, "codes": {}}, {"start": "2020-01-01", "codes": []}):
+        disk["v1/daily.json"] = broken
+        assert mod.load_daily(tmp_path) == empty
+
+
+def test_a_day_needs_one_side():
+    daily = {"codes": {}}
+    mod.merge_day(daily, "d", {"usd": (None, None), "eur": (None, 5), "gbp": (4, None)})
+    assert daily == {"codes": {"eur": {"d": [None, 5]}, "gbp": {"d": [4, None]}}}
+
+
+def test_history_files_are_counted(disk, tmp_path):
+    codes = {"usd": {"b": [1, 2], "a": [3, None]}, "eur": {"a": [1, 1]}, "gbp": {"a": [None, 0]}}
+    assert mod.write_history_files(tmp_path / "out", {"codes": codes}) == 2
+    assert disk["v1/history/usd"] == {"code": "usd", "days": 2, "points": [
+        {"date": "a", "price": 3.0, "buy": 3, "sell": None}, {"date": "b", "price": 2.0, "buy": 1, "sell": 2}]}
+    assert set(disk) == {"v1/history/usd", "v1/history/eur"}
+
+
+def test_older_days_stop_at_the_start():
+    daily = {"start": "2026-01-03", "codes": {"usd": {"2026-01-05": [1, 1]}}}
+    assert mod.backfill_dates(daily, 9) == ["2026-01-04", "2026-01-03"]
+
+
 def table(*rows):
     return "<table>" + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows) + "</table>"
 
@@ -102,6 +130,12 @@ def test_archive_days_are_paced(archive):
     assert waits[-1] == 0.0
 
 
+@pytest.mark.parametrize("shown, count, fetched", [("d", 20, 1), ("d", 19, 0), ("other", 20, 0)])
+def test_a_page_must_show_its_day_and_twenty_values(archive, shown, count, fetched):
+    page = (shown, {str(n): (1, 1) for n in range(count)})
+    assert mod.fill_days(None, {"codes": {}}, ["d"], 0, lambda day: page) == fetched
+
+
 def test_five_identical_days_are_thrown_away(archive, capsys):
     fill, _, _ = archive
     assert fill([1, 2, 2, 2, 2]) == (5, [f"2026-01-0{n}" for n in range(1, 6)])
@@ -128,6 +162,19 @@ def test_long_history_needs_ten_prices(disk, tmp_path, monkeypatch):
     assert got["eur"]["points"][:2] == [{"date": "2016-01-01", "price": 40.0}, {"date": days[0], "price": 30.0}]
     assert got["eur"]["days"] == 12 and got["gbp"]["points"] == [] and set(got) == {"usd", "eur", "gbp", "chf"}
     assert got["chf"]["points"] == [{"date": "2018-01-01", "price": 5.0}]
+
+
+def test_a_rebuilt_long_history_lists_gaps_over_all_points(disk, tmp_path, monkeypatch):
+    rebuild = mod.rebuild_long_history
+    points = [{"date": f"2020-01-{n}", "price": 1} for n in range(10, 20)]
+    monkeypatch.setattr(rebuild, "enabled", lambda: True)
+    monkeypatch.setattr(rebuild, "observed_points", lambda *a: points)
+    monkeypatch.setattr(rebuild, "derived_points", lambda *a: ["derived"])
+    monkeypatch.setattr(rebuild, "gaps", lambda code, all_points: all_points)
+    source = tmp_path / "all.json"
+    source.write_text(json.dumps([item("usd", ["2020-01-10"])]))
+    assert mod.write_long_history(tmp_path / "out", source) == 1
+    assert disk["v1/longhistory/usd"]["gaps"] == [*points, "derived"]
 
 
 def test_long_history_without_a_readable_archive(tmp_path):

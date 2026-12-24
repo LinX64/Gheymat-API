@@ -35,13 +35,15 @@ def context(monkeypatch):
     return build, calls
 
 
-def test_a_context_keeps_known_filled_signals(context):
+def test_a_context_keeps_known_filled_signals(context, monkeypatch):
     build, _ = context
     ctx = build()
     assert ctx.obs == {"oil": [1]} and ctx.lags == {"oil": 2}
     assert [ctx.has(s) for s in ("oil", "usd", "other", "news")] == [True, False, False, True]
     assert build(marked=103).has("news") is False
     assert gb.Context(None, START).obs == {}
+    monkeypatch.setattr(gb.na, "latest_by_date", lambda records: dict(enumerate(records)))
+    assert gb.Context(None, START, ["record"]).news_list == ["record"]
 
 
 def test_a_feature_is_read_once(context):
@@ -167,6 +169,15 @@ def test_a_drift_fit(monkeypatch, slope):
     assert gb._fit_drift(table_of(xs, ys), range(9)) is None
 
 
+def test_a_drift_at_the_strength_limit_counts(monkeypatch):
+    monkeypatch.setattr(gb, "MIN_FIT_SAMPLES", 4)
+    monkeypatch.setattr(fc, "HORIZON_DAYS", 4)
+    table = table_of([-1, -1, 1, 1], [-3, -5, 4, 4])
+    for limit, fit in ((4.0, (4.0, 0.0)), (4.01, None)):
+        monkeypatch.setattr(gb, "DRIFT_MIN_T", limit)
+        assert gb._fit_drift(table, range(4)) == fit
+
+
 def test_a_drift_fit_needs_spread_and_noise(monkeypatch):
     monkeypatch.setattr(gb, "MIN_FIT_SAMPLES", 4)
     monkeypatch.setattr(gb, "DRIFT_MIN_T", 0.0)
@@ -224,6 +235,7 @@ def test_weeks_are_compared_on_shared_days():
     assert gb._aligned(rows(1, 2, 3), rows(2, 3, 4)) == (rows(2, 3), rows(2, 3))
 
 
+LONG = (day(0), day(3000))
 BASELINE = {"name": "baseline", "spec": None}
 
 
@@ -231,7 +243,7 @@ BASELINE = {"name": "baseline", "spec": None}
 def variants(monkeypatch):
     seen = {"bands": []}
 
-    def build(scores, method="fhs", dates=(day(0), day(3000)), has=lambda s: True, weeks=None):
+    def build(scores, method="fhs", dates=LONG, has=lambda s: True, weeks=None):
         def backtest(series, returns, m, band_fn=None):
             if band_fn is None:
                 return rows(1, 2)
@@ -293,6 +305,11 @@ def test_a_signal_entry(change, shown, trend, word, fa):
     assert news["reason"]["en"] == f"News tilt {word} toward a higher dollar"
     size, side = fa.split("٪ ")
     assert news["reason"]["fa"] == f"تمایل خبرها {size}٪ به سمت {side} دلار"
+
+
+def test_a_tiny_fall_is_shown_as_plain_zero():
+    got = gb.signal_entry(OIL, -0.04)
+    assert str(got["change"]) == "0.0" and got["reason"]["en"] == "Brent +0.0% this week"
 
 
 def chosen(monkeypatch, band=((1, 2, 3), True, 1.26), spec=OIL):

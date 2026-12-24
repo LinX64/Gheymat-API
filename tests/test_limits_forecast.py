@@ -268,7 +268,7 @@ def test_backtest_walks_back_week_by_week():
 
 
 def test_backtest_edges():
-    flat = series_of([5.0] * 16)
+    flat = series_of([5.0] * 15)
     assert [w["inside"] for w in fc.backtest(flat, [], band_fn=lambda *a: (0.0, 0.0, 0.0))] == [True]
     assert [w["inside"] for w in fc.backtest(flat, [], band_fn=lambda *a: (0.1, 0.1, 0.1))] == [False]
     assert fc.backtest(flat, [], band_fn=lambda *a: None) == []
@@ -415,9 +415,10 @@ def test_the_latest_band_follows_the_method(small):
 def test_own_forecast_numbers():
     weeks = [week(err=0.01, naive=0.02), week(False, 0.03, 0.04), week(err=0.02, naive=0.05)]
     got = fc.own_forecast((-0.1, 0.01, 0.2), 50.0, weeks, "eq")
+    assert got.pop("signals") == []
     assert got == pytest.approx({
         "low": 50 * math.exp(-0.1), "likely": 50 * math.exp(0.01), "high": 50 * math.exp(0.2), "mape": 2.0,
-        "naive": 4.0, "method": "empirical-quantile-v1", "signals": [], "coverage": 2 / 3, "weeks": 3})
+        "naive": 4.0, "method": "empirical-quantile-v1", "coverage": 2 / 3, "weeks": 3})
 
 
 FOUND = {"low": 98.7654, "likely": 100.1234, "high": 104.5678, "mape": 1.23456, "naive": 2.34567,

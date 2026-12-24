@@ -200,6 +200,14 @@ def test_recording_a_close(tmp_path, monkeypatch):
     assert lc._current(folder / "none", KEY) is False
 
 
+def test_old_days_make_room_for_the_new_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(lc, "MAX_DAYS", 1)
+    data = {"a": {}, "b": {}}
+    assert lc._trim(data, "a") is False
+    assert lc._trim(data, "b") is True and data == {"b": {}}
+    assert lc.read(tmp_path, KEY) == {}
+
+
 def test_the_missing_key_warning_starts_unsent():
     spec = importlib.util.spec_from_file_location("fresh_live_close", lc.__file__)
     module = importlib.util.module_from_spec(spec)
