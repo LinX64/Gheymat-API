@@ -127,7 +127,7 @@ def test_put_request_shape_and_signature_verifies():
     assert call["timeout"] == (5, 30)
     headers = call["headers"]
     payload_hash = hashlib.sha256(body).hexdigest()
-    assert set(k.lower() for k in headers) == {
+    assert {k.lower() for k in headers} == {
         "content-type", "cache-control", "host", "x-amz-content-sha256", "x-amz-date", "authorization",
     }
     assert headers["host"] == f"{ACCOUNT}.r2.cloudflarestorage.com"
@@ -260,9 +260,8 @@ def assert_clean(text):
 )
 def test_no_sensitive_text_in_any_failure_path(script, caplog, capsys):
     store, _, _ = make_store(script)
-    with caplog.at_level(logging.DEBUG):
-        with pytest.raises(StoreError) as info:
-            store.put("k.json", b"x")
+    with caplog.at_level(logging.DEBUG), pytest.raises(StoreError) as info:
+        store.put("k.json", b"x")
     assert_clean(str(info.value))
     assert_clean(repr(info.value))
     assert_clean(repr(info.value.args))

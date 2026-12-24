@@ -3,7 +3,7 @@ import importlib.util
 import json
 import pathlib
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -17,7 +17,7 @@ tf = importlib.util.module_from_spec(FSPEC)
 FSPEC.loader.exec_module(tf)
 import headline_log
 
-NOW = datetime(2026, 11, 9, 2, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 2, 30, tzinfo=UTC)
 
 
 def daily_from(points_by_code):
@@ -99,13 +99,13 @@ def test_run_step_never_raises(capsys):
 
 
 def test_tehran_day_rolls_over_at_2030_utc():
-    assert ai.tehran_today(datetime(2026, 11, 8, 20, 29, tzinfo=timezone.utc)).isoformat() == "2026-11-08"
-    assert ai.tehran_today(datetime(2026, 11, 8, 20, 31, tzinfo=timezone.utc)).isoformat() == "2026-11-09"
+    assert ai.tehran_today(datetime(2026, 11, 8, 20, 29, tzinfo=UTC)).isoformat() == "2026-11-08"
+    assert ai.tehran_today(datetime(2026, 11, 8, 20, 31, tzinfo=UTC)).isoformat() == "2026-11-09"
 
 
 def test_default_today_uses_the_tehran_trading_day():
-    assert ai.default_today(datetime(2026, 11, 8, 20, 29, tzinfo=timezone.utc)).isoformat() == "2026-11-08"
-    assert ai.default_today(datetime(2026, 11, 8, 20, 31, tzinfo=timezone.utc)).isoformat() == "2026-11-09"
+    assert ai.default_today(datetime(2026, 11, 8, 20, 29, tzinfo=UTC)).isoformat() == "2026-11-08"
+    assert ai.default_today(datetime(2026, 11, 8, 20, 31, tzinfo=UTC)).isoformat() == "2026-11-09"
 
 
 def test_run_step_passes_refresh_news_through(monkeypatch):
@@ -183,10 +183,7 @@ def key_env(monkeypatch):
 
 
 def stub_points(end, start=date(2026, 11, 1)):
-    out = []
-    for i in range((end - start).days + 1):
-        out.append({"date": (start + timedelta(days=i)).isoformat(), "price": float(100 + i)})
-    return out
+    return [{"date": (start + timedelta(days=i)).isoformat(), "price": float(100 + i)} for i in range((end - start).days + 1)]
 
 
 def stub_build(low_factor=0.95, high_factor=1.05, withhold=()):

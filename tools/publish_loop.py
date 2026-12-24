@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import json
 import os
@@ -158,10 +159,8 @@ class Env:
         return Path(path).exists()
 
     def remove(self, path):
-        try:
+        with contextlib.suppress(OSError):
             Path(path).unlink()
-        except OSError:
-            pass
 
     def clear_top(self, path, keep):
         for entry in Path(path).iterdir():
@@ -492,7 +491,7 @@ class Loop:
             moment = datetime.datetime.strptime(text, STAMP)
         except ValueError:
             return 0
-        return int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())
+        return int(moment.replace(tzinfo=datetime.UTC).timestamp())
 
     def is_live_first(self, now):
         if self.order == "live-first":
@@ -525,9 +524,7 @@ class Loop:
                 self.say(f"Cadence: {name}")
         due = False
         moved = False
-        if since >= self.cadence:
-            due = True
-        elif self.force and since >= 45:
+        if since >= self.cadence or (self.force and since >= 45):
             due = True
         elif since >= 45 and mark and mark != self.last_mark:
             due = True

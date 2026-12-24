@@ -62,8 +62,8 @@ def test_header_layout_is_canonical():
     assert h == (b"gheymat-seal" + bytes([2, 3]) + (9).to_bytes(2, "big") + b"v1/latest"
                  + (1792051212).to_bytes(8, "big") + nonce)
     assert gs.header("v1/latest", 1, nonce) != gs.header("v1/latest", 1, nonce, kid=2)
-    for bad in (dict(logical=""), dict(logical="x" * 70000), dict(kid=256), dict(issued=-1), dict(nonce=b"\0" * 11)):
-        args = dict(logical="v1/latest", issued=1, nonce=nonce)
+    for bad in ({"logical": ""}, {"logical": "x" * 70000}, {"kid": 256}, {"issued": -1}, {"nonce": b"\0" * 11}):
+        args = {"logical": "v1/latest", "issued": 1, "nonce": nonce}
         args.update(bad)
         with pytest.raises(ValueError):
             gs.header(args["logical"], args["issued"], args["nonce"], args.get("kid", 1))

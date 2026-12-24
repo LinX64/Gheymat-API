@@ -13,12 +13,12 @@ MASTER = "refs/heads/master"
 
 
 def jobs(text):
-    parts = re.split(r"^  ([a-z-]+):\n", text.split("\njobs:\n")[1], flags=re.M)
+    parts = re.split(r"^  ([a-z-]+):\n", text.split("\njobs:\n")[1], flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
 def condition(body):
-    match = re.search(r"^    if: (?:>-\n((?:      .*\n)+)|(.+)\n)", body, re.M)
+    match = re.search(r"^    if: (?:>-\n((?:      .*\n)+)|(.+)\n)", body, re.MULTILINE)
     return " ".join((match.group(1) or match.group(2)).split()) if match else None
 
 
@@ -37,8 +37,8 @@ def started(event, ref=MASTER, cron=None, inputs=None, enabled=None):
 
 def defaults():
     block = OPERATIONS.split("  workflow_dispatch:\n    inputs:\n")[1].split("\npermissions:")[0]
-    parts = re.split(r"^      (\w+):\n", block, flags=re.M)
-    return {name: re.search(r"^        default: (\S+)$", body, re.M).group(1)
+    parts = re.split(r"^      (\w+):\n", block, flags=re.MULTILINE)
+    return {name: re.search(r"^        default: (\S+)$", body, re.MULTILINE).group(1)
             for name, body in zip(parts[1::2], parts[2::2])}
 
 
@@ -104,7 +104,7 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
         head = body.split("    steps:\n")[0]
         found[name] = (
             re.search(r"    concurrency:\n      group: (\S+)\n      cancel-in-progress: false\n", head).group(1),
-            re.findall(r"^      (\w+): (read|write)$", head, re.M),
+            re.findall(r"^      (\w+): (read|write)$", head, re.MULTILINE),
             sorted(set(re.findall(r"secrets\.(\w+)", body))),
         )
     read = [("contents", "read")]
@@ -125,7 +125,7 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
 
 
 def steps(job):
-    parts = re.split(r"^      - name: (.+)\n", jobs(CHECKS)[job], flags=re.M)
+    parts = re.split(r"^      - name: (.+)\n", jobs(CHECKS)[job], flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
@@ -138,7 +138,7 @@ def test_a_pull_request_shows_exactly_three_checks_that_always_report():
         assert condition(jobs(CHECKS)[name]) is None
     assert condition(jobs(CHECKS)["mutation"]) == "github.event_name != 'push'"
     for name, body in jobs(CHECKS).items():
-        assert not re.search(r"^    needs:", body, re.M) and "\n    timeout-minutes: 5\n" in body
+        assert not re.search(r"^    needs:", body, re.MULTILINE) and "\n    timeout-minutes: 5\n" in body
         assert name not in jobs(OPERATIONS)
 
 
@@ -163,7 +163,7 @@ def test_nothing_checked_before_was_dropped():
 ])
 def test_every_independent_step_runs_after_an_earlier_failure(job, names):
     for name in names:
-        assert re.search(r"^        if: \$\{\{ !cancelled\(\)", steps(job)[name], re.M), name
+        assert re.search(r"^        if: \$\{\{ !cancelled\(\)", steps(job)[name], re.MULTILINE), name
     assert "continue-on-error" not in jobs(CHECKS)[job]
 
 

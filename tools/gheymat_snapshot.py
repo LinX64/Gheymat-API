@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
@@ -53,14 +54,14 @@ def enrich_news(out: Path, result, deadline: float) -> None:
     if deadline - time.monotonic() > NEWS_ICON_SECONDS:
         try:
             doc, top = read_top()
-            cache = news_icons.refresh(state_dir, [i["url"] for i in top], datetime.now(timezone.utc))
+            cache = news_icons.refresh(state_dir, [i["url"] for i in top], datetime.now(UTC))
             if doc.get("items"):
                 write(out / gheymat_news.LOGICAL, gheymat_news.with_icons(doc, cache))
         except Exception as e:
             print(f"news: icons skipped ({type(e).__name__})")
     if deadline - time.monotonic() > NEWS_SUMMARY_SECONDS:
         try:
-            news_summary.update(state_dir, read_top()[1], datetime.now(timezone.utc), os.environ)
+            news_summary.update(state_dir, read_top()[1], datetime.now(UTC), os.environ)
         except Exception as e:
             print(f"news: summary skipped ({type(e).__name__})")
 
@@ -90,19 +91,15 @@ def notify(out: Path) -> int:
     feed_publish.SEALER = Sealer.from_env()
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
     snapshot = load_published(out, "v1/latest", feed_publish.SEALER)
-    try:
+    with contextlib.suppress(Exception):
         import live_notify
         live_notify.run(os.environ, state_dir, snapshot["rates"], load_daily(out),
                         gheymat_ai.default_today().isoformat(), snapshot["fetchedAt"],
                         load_doc=lambda logical: load_published(out, logical, feed_publish.SEALER))
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         import telegram_rates
-        telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(timezone.utc),
+        telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(UTC),
                            observed_at=snapshot["fetchedAt"])
-    except Exception:
-        pass
     return 0
 
 
@@ -163,11 +160,9 @@ def ai_step(out: Path, daily: dict, sampled: dict, snapshot: dict, instruments: 
                         live_prices={**crypto_prices_for(snapshot["rates"]), **live_prices},
                         crypto_codes=[i["code"] for i in instruments if i["kind"] == "crypto"])
     if os.environ.get("GHEYMAT_STATE_DIR"):
-        try:
+        with contextlib.suppress(Exception):
             import live_close
-            live_close.day_hook(os.environ, datetime.now(timezone.utc), live_prices, print)
-        except Exception:
-            pass
+            live_close.day_hook(os.environ, datetime.now(UTC), live_prices, print)
 
 
 def markets_step(out: Path, state_dir: str | None) -> None:
@@ -179,12 +174,10 @@ def markets_step(out: Path, state_dir: str | None) -> None:
 
 
 def metals_step(out: Path, state_dir: str | None, sampled: dict, daily: dict) -> None:
-    try:
+    with contextlib.suppress(Exception):
         import metal_closes
-        metal_closes.run(state_dir, sampled["rates"], datetime.now(timezone.utc), _reader(out), _writer(out),
+        metal_closes.run(state_dir, sampled["rates"], datetime.now(UTC), _reader(out), _writer(out),
                          known=set(daily["codes"]))
-    except Exception:
-        pass
 
 
 def write_health(out: Path, snapshot: dict, counts: dict, fingerprint: str, daily: dict, computed: bool) -> None:

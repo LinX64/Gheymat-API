@@ -34,7 +34,7 @@ All times are Tehran time.
 
 - A short run is a 5-minute slot. Inside a slot the Worker dispatches the publish workflow like it does in the day window, and the run serves its normal few minutes. Slots are the `NIGHT_SLOTS` and `FRIDAY_SLOTS` constants in `index.js` and `tools/cadence.py`.
 - At 01:00 and 02:00 (the first minute of each hour) the Worker dispatches the report workflow named by `REPORT_WORKFLOW` (default `report.yml`) on the same ref with the same token, and returns `report-dispatched`. It does this whatever the publish window says. The report is named after the trading day that just ended (the Tehran date 8 hours earlier), so both attempts share one name and the second is a safety net. The report workflow keeps its own crons as a backup.
-- At 01:30, 03:30 and 05:30 the Worker dispatches the same workflow with the input `job: day-record` on `RECORD_REF`, and returns `record-dispatched`. A day that is sealed already is left alone, so the retries only matter when the first run failed. A day without a record before 08:00 is lost, which is why there are two retries. `RECORD_REF` must be a branch whose `report.yml` has the `day-record` job.
+- At 01:30, 03:30 and 05:30 the Worker dispatches the same workflow with the input `job: day-record` on `RECORD_REF`, and returns `record-dispatched`. A day that is sealed already is left alone, so the retries only matter when the first run failed. After 08:00 the day can still be sealed by hand until midnight, but its forecast is marked late. `RECORD_REF` must be a branch whose `report.yml` has the `day-record` job.
 - The report judges only the day window and skips when a short-run slot is active or starts within 15 minutes.
 
 ## Behaviour

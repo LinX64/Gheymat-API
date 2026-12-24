@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -260,10 +261,8 @@ class FeedSync:
             self.guard()
         except Exception:
             result.failed += 1
-        try:
+        with contextlib.suppress(Exception):
             self._log(f"feed sync: uploaded {result.uploaded}, skipped {result.skipped}, failed {result.failed}")
-        except Exception:
-            pass
         return result
 
     def projected_monthly_puts(self) -> int | None:

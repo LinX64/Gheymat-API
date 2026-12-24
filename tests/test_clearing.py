@@ -2,14 +2,14 @@ import copy
 import json
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import gheymat_clearing as gc
 import verify_sealed
 
-NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 SOURCE = json.loads(gc.SOURCE.read_text(encoding="utf-8"))
 KEYS = {"version", "generatedAt", "tz", "normal", "short", "shortWeekdays", "closedWeekdays", "holidays"}
 

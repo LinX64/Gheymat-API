@@ -54,9 +54,8 @@ def test_release_goes_out_on_first_slot_once():
     posted = []
     day = datetime.date(2026, 12, 1)
     while day < datetime.date(2027, 1, 1):
-        if day.weekday() in channel.SLOT_BY_WEEKDAY:
-            if channel.RELEASE_TAG in channel.scheduled_post(day, releases)["text"]:
-                posted.append(day)
+        if day.weekday() in channel.SLOT_BY_WEEKDAY and channel.RELEASE_TAG in channel.scheduled_post(day, releases)["text"]:
+            posted.append(day)
         day += datetime.timedelta(days=1)
     assert posted == [datetime.date(2026, 12, 7)]
 
@@ -142,7 +141,7 @@ IOS_NOTES = (
 
 
 def utc(*args):
-    return datetime.datetime(*args, tzinfo=datetime.timezone.utc)
+    return datetime.datetime(*args, tzinfo=datetime.UTC)
 
 
 def store(version, released, notes=("نکته",)):
@@ -185,7 +184,7 @@ def test_parse_play_page():
     }]
     r = channel.parse_play(play_page(app))
     assert r["version"] == "1.9.0"
-    assert r["released"] == datetime.datetime.fromtimestamp(1796475783, datetime.timezone.utc)
+    assert r["released"] == datetime.datetime.fromtimestamp(1796475783, datetime.UTC)
     assert r["notes"] == ["خلاصهٔ امروز", "پیش‌بینی هفته"]
 
 

@@ -96,7 +96,7 @@ def test_price_only_row_is_guarded(monkeypatch, tmp_path, mode):
 
 @MODES
 def test_five_wild_codes_do_not_block_the_live_source(monkeypatch, tmp_path, mode):
-    wild = {c: 0.1 for c in CODES[:6]}
+    wild = dict.fromkeys(CODES[:6], 0.1)
     rates = publish(monkeypatch, tmp_path, {"jpy": 1.01}, wild, mode=mode)
     assert [level(rates, c) for c in CODES[:6]] == [base_level(c) for c in CODES[:6]]
     if mode == "live-first":
@@ -118,9 +118,9 @@ def test_no_previous_value_omits_the_code(monkeypatch, tmp_path, mode, previous)
     assert "usd" not in rates and level(rates, "eur") == base_level("eur")
 
 
-@pytest.mark.parametrize("primary", [{}, {c: 10.0 for c in CODES[:5]}])
+@pytest.mark.parametrize("primary", [{}, dict.fromkeys(CODES[:5], 10.0)])
 def test_live_wrong_on_many_codes_is_blocked_as_a_whole(monkeypatch, tmp_path, primary):
-    live = {c: 100.0 for c in CODES[:5]} | {"gram": 0.1}
+    live = dict.fromkeys(CODES[:5], 100.0) | {"gram": 0.1}
     rates = publish(monkeypatch, tmp_path, live, primary, codes=CODES + ["gram"], primary_codes=CODES)
     assert feed_sources._LIVE_RUN["kind"] == "diverge"
     assert "gram" not in rates
@@ -129,14 +129,14 @@ def test_live_wrong_on_many_codes_is_blocked_as_a_whole(monkeypatch, tmp_path, p
 
 @pytest.mark.parametrize("previous", [None, CODES[5:]])
 def test_unproven_live_rows_without_a_previous_value_block_the_source(monkeypatch, tmp_path, previous):
-    rates = publish(monkeypatch, tmp_path, {c: 0.1 for c in CODES[:5]} | {"jpy": 1.01}, {}, previous=previous)
+    rates = publish(monkeypatch, tmp_path, dict.fromkeys(CODES[:5], 0.1) | {"jpy": 1.01}, {}, previous=previous)
     assert feed_sources._LIVE_RUN["kind"] == "diverge"
     assert not set(CODES[:5]) & set(rates)
     assert level(rates, "jpy") == base_level("jpy")
 
 
 def test_dropped_live_source_does_not_let_the_wild_primary_row_through(monkeypatch, tmp_path):
-    moved = {c: 1.04 for c in CODES[1:6]}
+    moved = dict.fromkeys(CODES[1:6], 1.04)
     rates = publish(monkeypatch, tmp_path, moved, {"usd": 0.1})
     assert feed_sources._LIVE_RUN["kind"] == "diverge"
     assert rates["usd"] == row("usd")
@@ -228,7 +228,7 @@ def test_live_wild_while_primary_is_missing_keeps_the_last_row_then_recovers(mon
 
 @MODES
 def test_all_live_codes_wild_while_primary_is_missing_keep_the_last_rows_then_recover(monkeypatch, tmp_path, mode):
-    live = {c: 10.0 for c in CODES}
+    live = dict.fromkeys(CODES, 10.0)
     rates = publish(monkeypatch, tmp_path, live, None, mode=mode)
     assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
     assert json.loads((tmp_path / "out" / "v1" / "latest").read_text(encoding="utf-8"))["source"] == "hansha"
@@ -240,7 +240,7 @@ def test_all_live_codes_wild_while_primary_is_missing_keep_the_last_rows_then_re
 def test_primary_wild_for_two_iterations_after_a_divergence_block_keeps_the_last_row(monkeypatch, tmp_path):
     monkeypatch.setenv("GHEYMAT_LIVE_STATE", str(tmp_path / "live-state.json"))
     calls = []
-    publish(monkeypatch, tmp_path, {c: 100.0 for c in CODES[:5]}, {}, calls=calls)
+    publish(monkeypatch, tmp_path, dict.fromkeys(CODES[:5], 100.0), {}, calls=calls)
     assert feed_sources._LIVE_RUN["kind"] == "diverge"
     for _ in range(2):
         rates = publish(monkeypatch, tmp_path, {}, {"usd": 0.1}, previous=None, calls=calls)
@@ -619,7 +619,7 @@ def test_lagging_source_publishes_the_old_level_until_both_move(monkeypatch, tmp
 
 @MODES
 def test_five_far_codes_get_no_hold(monkeypatch, tmp_path, mode):
-    wrong = {c: 1.1 for c in CODES[:5]}
+    wrong = dict.fromkeys(CODES[:5], 1.1)
     rates = paired(monkeypatch, tmp_path, wrong, {}, mode, previous=CODES)
     assert [level(rates, c) for c in CODES[:5]] == [round(base_level(c) * 1.1) for c in CODES[:5]]
     if mode == "live-first":
@@ -628,7 +628,7 @@ def test_five_far_codes_get_no_hold(monkeypatch, tmp_path, mode):
 
 @MODES
 def test_four_far_codes_are_held(monkeypatch, tmp_path, mode):
-    rates = paired(monkeypatch, tmp_path, {c: 1.1 for c in CODES[:4]}, {}, mode, previous=CODES)
+    rates = paired(monkeypatch, tmp_path, dict.fromkeys(CODES[:4], 1.1), {}, mode, previous=CODES)
     assert [level(rates, c) for c in CODES] == [base_level(c) for c in CODES]
 
 

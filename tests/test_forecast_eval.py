@@ -536,8 +536,7 @@ def _small_inside(i):
 def _outcomes(n=300, cand=None):
     default = {c: _rows(n, 1.0, _default_inside) for c in "wxyz"}
     cand_out = {c: _rows(n, 0.8, _cand_inside) for c in "wxyz"}
-    for c, rows in (cand or {}).items():
-        cand_out[c] = rows
+    cand_out.update(cand or {})
     return default, cand_out
 
 
