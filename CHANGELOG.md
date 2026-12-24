@@ -6,6 +6,7 @@
 - Cars can carry confirmed specs. The car document adds only the values an open source states, with a credit list for the sources.
 - Cars can carry a photo. The car document lists each photo once with its author, licence and source, and the images are served from the feed host with a one year cache.
 - The Telegram bot can post a picture announcement.
+- The message step no longer receives the signing key. It only opens documents.
 - Workflows are combined into three files and pull requests show three checks. Scheduled and manual channel jobs now need the repository variable `TELEGRAM_CHANNEL_ENABLED`.
 
 ## 1.16.1 (2026-12-24)
