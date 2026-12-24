@@ -178,10 +178,10 @@ def test_the_whole_run_seals_its_numbers_and_logs_none(tmp_path, monkeypatch, cl
     source.write_text(json.dumps({c: [{"date": d.isoformat(), "price": p} for d, p in r] for c, r in closes.items()}))
     public = night_export.keygen(tmp_path / "private")
     lines = []
-    assert fs.run({"STUDY_PUBKEY": public}, source, tmp_path / "out", lines.append) == 0
+    assert fs.run({"GHEYMAT_OWNER_PUBKEY": public}, source, tmp_path / "out", lines.append) == 0
     assert len(lines) == 1 and lines[0].startswith("study: sealed=1 seconds=")
     body = json.loads(night_export.decrypt_report((tmp_path / "private").read_bytes(),
-                                                  (tmp_path / "out" / "study-1.bin").read_bytes()))
+                                                  (tmp_path / "out" / "study.bin").read_bytes()))
     assert body["codes"] == 3 and body["final"]["weeks"] == 10 and set(body["passes"]) == set(fs.MODELS)
     assert body["walk"]["rows"] == 3 * body["walk"]["weeks"]
 
@@ -191,6 +191,6 @@ def test_a_failure_is_named_in_the_log_and_explained_only_in_the_seal(tmp_path, 
     source = tmp_path / "history.json"
     source.write_text("private words")
     lines = []
-    assert fs.run({"STUDY_PUBKEY": night_export.keygen(tmp_path / "private")}, source, tmp_path / "out",
+    assert fs.run({"GHEYMAT_OWNER_PUBKEY": night_export.keygen(tmp_path / "private")}, source, tmp_path / "out",
                   lines.append) == 1
     assert "private" not in " ".join(lines) and lines[0] == "study: failed (JSONDecodeError)"

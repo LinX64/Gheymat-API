@@ -293,14 +293,12 @@ def study(points_by_code: dict, mapper=map) -> dict:
 def seal(body: dict, env, folder: Path) -> int:
     import accuracy_report
     folder.mkdir(parents=True, exist_ok=True)
-    count = 0
-    for name in ("STUDY_PUBKEY", "GHEYMAT_OWNER_PUBKEY"):
-        key = (env.get(name) or "").strip()
-        if accuracy_report.valid_public_key(key):
-            count += 1
-            (folder / f"study-{count}.bin").write_bytes(
-                accuracy_report.encrypt_report(key, json.dumps(body, default=str).encode("utf-8")))
-    return count
+    key = (env.get("GHEYMAT_OWNER_PUBKEY") or "").strip()
+    if not accuracy_report.valid_public_key(key):
+        return 0
+    (folder / "study.bin").write_bytes(
+        accuracy_report.encrypt_report(key, json.dumps(body, default=str).encode("utf-8")))
+    return 1
 
 
 def run(env, source: Path, folder: Path, log, clock=time.monotonic) -> int:

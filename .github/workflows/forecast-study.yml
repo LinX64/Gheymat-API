@@ -7,9 +7,10 @@ on:
       - 'research/**'
       - 'requirements-research.txt'
       - '.github/workflows/forecast-study.yml'
+  workflow_dispatch:
 
 concurrency:
-  group: forecast-study-${{ github.event.pull_request.number }}
+  group: forecast-study-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -17,7 +18,7 @@ permissions:
 
 jobs:
   study:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
@@ -39,19 +40,20 @@ jobs:
         run: pytest -q -n auto research/tests
 
       - name: Read the history
+        if: github.event_name == 'workflow_dispatch'
         env:
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_SIGNING_KEY: ${{ secrets.GHEYMAT_SIGNING_KEY }}
         run: python research/forecast_study.py fetch --history "$RUNNER_TEMP/history.json"
 
       - name: Study
+        if: github.event_name == 'workflow_dispatch'
         env:
-          STUDY_PUBKEY: J3j76p6rlO1oQxEXoG3cGmBqcSEEnUWvVJI+oEZ4EjI=
           GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
         run: python research/forecast_study.py run --history "$RUNNER_TEMP/history.json" --out .study-out
 
       - name: Upload sealed result
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: forecast-study

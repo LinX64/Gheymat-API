@@ -10,9 +10,21 @@ def step(name):
 
 
 def test_the_study_runs_only_on_this_repository_and_ends_soon():
-    assert "if: github.event.pull_request.head.repo.full_name == github.repository\n" in TEXT
+    assert ("if: github.event_name == 'workflow_dispatch' || "
+            "github.event.pull_request.head.repo.full_name == github.repository\n") in TEXT
     assert "timeout-minutes: 5\n" in TEXT and "contents: read\n" in TEXT and "write" not in TEXT
     assert "pull_request_target" not in TEXT
+
+
+def test_a_pull_request_runs_only_the_study_tests():
+    assert "workflow_dispatch" not in step("Study tests")
+    for name in ("Read the history", "Study", "Upload sealed result"):
+        assert re.search(r"^        if: .*github\.event_name == 'workflow_dispatch'", step(name), re.M), name
+
+
+def test_results_are_sealed_only_to_the_owner_key():
+    assert re.findall(r"(\w*PUBKEY): (.+)", TEXT) == [("GHEYMAT_OWNER_PUBKEY", "${{ secrets.GHEYMAT_OWNER_PUBKEY }}")]
+    assert "STUDY_PUBKEY" not in (ROOT / "research/forecast_study.py").read_text()
 
 
 def test_the_training_library_never_shares_a_step_with_a_key():
