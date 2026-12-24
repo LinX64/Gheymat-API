@@ -296,3 +296,32 @@ def test_compare_post_links_both_languages_and_fits():
     assert len(post["text"]) <= channel.MESSAGE_LIMIT
     assert not set("<>&") & set(post["text"])
     assert channel.NEEDS["compare"] == ["can_post_messages"]
+
+
+def test_announcement_sends_the_picture_with_its_caption(monkeypatch):
+    calls = []
+    monkeypatch.setattr(channel, "call", lambda *args: calls.append(args) or {"message_id": 1})
+    assert channel.send_announcement() == {"message_id": 1}
+    method, fields, files = calls[0]
+    assert method == "sendPhoto"
+    assert fields["chat_id"] == channel.CHANNEL
+    assert "https://gheymatapp.com/fa" in fields["caption"]
+    assert files["photo"][1].startswith(b"\x89PNG")
+    assert channel.NEEDS["announce"] == ["can_post_messages"]
+
+
+def test_announcement_with_a_long_caption_is_refused(tmp_path):
+    (tmp_path / "a.txt").write_text("x" * (channel.CAPTION_LIMIT + 1))
+    try:
+        channel.announcement(str(tmp_path / "a"))
+    except SystemExit as error:
+        assert "limit 1024" in str(error)
+    else:
+        raise AssertionError("long caption was accepted")
+
+
+def test_workflow_offers_the_announcement_and_checks_out_its_files():
+    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
+    assert "announce]" in text
+    assert "tools/telegram_announcement.png" in text
+    assert "tools/telegram_announcement.txt" in text

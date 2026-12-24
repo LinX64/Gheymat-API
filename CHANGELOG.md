@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Telegram bot can post a picture announcement.
+
 ## 1.16.0 (2026-12-24)
 
 Coverage and reliability release. No client changes needed.
