@@ -103,7 +103,7 @@ def fetch_bonbast_prices(ua: str, cookies: dict, *, source_error, blocked_error,
                 raise blocked_error(kind, retry_after) from None
             raise source_error("live source failed") from None
         if isinstance(cause, requests.RequestException):
-            raise cause
+            raise cause from None
         if cause is None and "token" in str(e):
             raise blocked_error("token") from None
         raise source_error("live source failed") from None

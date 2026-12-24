@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import telegram_channel
-from archive_store import write_atomic
+from archive_store import read_object, write_atomic
 
 STATE_FILE = "telegram-rates.json"
 MIN_GAP_SECONDS = 2 * 60 * 60
@@ -20,14 +20,6 @@ PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 def _write_atomic(path: Path, text: str) -> None:
     write_atomic(path, text.encode("utf-8"))
-
-
-def _load(path):
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 def _value(rate):
@@ -106,7 +98,7 @@ def run(env, state_dir, rates, now, log=print, send=None, observed_at=None) -> b
         if values is None:
             return False
         path = Path(state_dir) / STATE_FILE if state_dir else None
-        last = _load(path) if path is not None else {}
+        last = read_object(path) if path is not None else {}
         if not _changed(last.get("values"), values):
             return False
         at = last.get("at")

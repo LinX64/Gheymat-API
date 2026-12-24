@@ -7,6 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 
+from live_close import _price
+
 NAME = "metal_closes"
 CODES = ("gram", "mithqal", "ounce", "emami", "azadi", "half", "quarter", "gerami")
 KINDS = ("gold", "coin")
@@ -22,10 +24,6 @@ SPIKE_MOVE = 0.10
 SPIKE_RUN = 3
 JOIN_MIN_OVERLAP = 14
 JOIN_SEAM_DAYS = 7
-
-
-def _price(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
 
 
 def tehran_day(now: datetime) -> str:

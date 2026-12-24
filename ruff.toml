@@ -1,0 +1,15 @@
+target-version = "py312"
+
+[lint]
+select = ["B", "E7", "E9", "F", "PLE", "PLR0915", "RUF100"]
+ignore = ["B905", "E731", "E741"]
+
+[lint.pylint]
+max-statements = 55
+
+[lint.per-file-ignores]
+"tools/gheymat_ai.py" = ["PLR0915"]
+"tools/gheymat_forecast.py" = ["PLR0915"]
+"tests/test_invalid_values.py" = ["F401"]
+"tests/test_limits_price_guard.py" = ["F401"]
+"tests/test_price_guard.py" = ["F401"]

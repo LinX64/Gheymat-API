@@ -3,11 +3,12 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
 import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+
+from live_close import _price
 
 ARCHIVE = Path(__file__).resolve().parent.parent / "archive"
 SWITCH_ENV = "GHEYMAT_LONG_HISTORY_REBUILD"
@@ -44,15 +45,11 @@ def enabled() -> bool:
     return os.environ.get(SWITCH_ENV, "").strip().lower() == "on"
 
 
-def _positive(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
-
-
 def _raw_points(item: dict) -> dict[str, float]:
     points = {}
     for p in item.get("ps", []):
         price = p.get("sp") or p.get("bp")
-        if p.get("ts") and _positive(price):
+        if p.get("ts") and _price(price):
             points[p["ts"][:10]] = float(price)
     return points
 
@@ -74,7 +71,7 @@ def _nearest(rates: dict, day: str) -> tuple[str, float] | None:
     start = date.fromisoformat(day)
     for back in range(LOOKBACK_DAYS + 1):
         key = (start - timedelta(days=back)).isoformat()
-        if _positive(rates.get(key)):
+        if _price(rates.get(key)):
             return key, float(rates[key])
     return None
 
