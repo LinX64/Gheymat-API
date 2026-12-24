@@ -108,6 +108,14 @@ def test_assemble_legacy_untouched_and_v1_identical(src, tmp_path):
     assert result["orphans"] == 1
 
 
+def test_photos_are_copied_to_the_site_and_not_to_the_source(src, tmp_path):
+    out = tmp_path / "site"
+    asm.assemble(src, out, SEALER, log=lambda *_: None)
+    photos = asm.car_photos.FOLDER
+    assert snapshot_tree(out / "photos" / "cars") == snapshot_tree(photos)
+    assert not (src / "photos").exists()
+
+
 def test_v2_docs_bind_to_their_logical_path(src, tmp_path):
     out = tmp_path / "site"
     asm.assemble(src, out, SEALER, log=lambda *_: None)
