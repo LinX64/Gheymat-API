@@ -7,7 +7,6 @@ from pathlib import Path
 from archive_store import write_atomic
 
 FILE_NAME = "live-close.bin"
-ENV_KEY = "GHEYMAT_PAYLOAD_KEY"
 ENV_STATE = "GHEYMAT_STATE_DIR"
 INFO = b"live-close"
 MAX_DAYS = 1096
