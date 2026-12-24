@@ -39,7 +39,7 @@ def made_up(beta, days=1100, seed=1):
         day = first + timedelta(days=i)
         if day.weekday() != fc.FRIDAY:
             if last:
-                moved = world.move(ch.at(last, ch.CLOSE_TIME), ch.at(day, ch.FORECAST_TIME))
+                moved = world.move(ch.at(last, ch.CURRENCY_CLOSE), ch.at(day, ch.FORECAST_TIME))
                 for code in series:
                     price[code] *= math.exp(beta * moved + rng.gauss(0, 0.002))
             last = day
@@ -83,8 +83,27 @@ def test_the_move_spans_the_whole_closure():
     prices = {date(2026, 12, 10): 100.0, date(2026, 12, 12): 110.0}
     start, end = stamp(2026, 12, 1), stamp(2026, 12, 14)
     candles = [(t, 2000.0 if t < stamp(2026, 12, 11, 12) else 2200.0) for t, _ in flat_candles(start, end)]
-    pair, = ch.daily_pairs(prices, sorted(prices), ch.World(candles))
+    pair, = ch.daily_pairs(prices, sorted(prices), ch.World(candles), ch.COIN_CLOSE)
     assert pair["world"] == pytest.approx(math.log(1.1)) and pair["local"] == pytest.approx(math.log(1.1))
+
+
+def test_a_price_that_moves_on_a_closed_day_is_the_newer_close():
+    thursday, friday, saturday = (date(2026, 12, d) for d in (10, 11, 12))
+    sessions = [thursday, saturday]
+    assert ch.last_close({thursday: 1.0, friday: 1.0, saturday: 2.0}, sessions, saturday) == thursday
+    assert ch.last_close({thursday: 1.0, friday: 1.5, saturday: 2.0}, sessions, saturday) == friday
+    assert ch.last_close({thursday: 1.0}, sessions, thursday) is None
+
+
+def test_the_live_start_is_the_last_known_price():
+    thursday, saturday = date(2026, 12, 10), date(2026, 12, 12)
+    late, friday = ch.at(thursday, (23, 30)), ch.at(date(2026, 12, 11), (12, 0))
+    moment = ch.at(saturday, ch.FORECAST_TIME)
+    points = [(late, 5.0), (friday, 5.0), (moment + 1, 9.0)]
+    assert ch.live_basis(points, "gram", thursday, moment) == (late, 5.0)
+    assert ch.live_basis(points, "emami", thursday, moment) == (ch.at(thursday, ch.COIN_CLOSE), 5.0)
+    assert ch.live_basis([(late, 5.0), (friday, 6.0)], "gram", thursday, moment) == (friday, 6.0)
+    assert ch.live_basis([(friday, 6.0)], "gram", thursday, moment) is None
 
 
 def test_beta_uses_earlier_days_only_and_is_shrunk():
@@ -101,12 +120,13 @@ def test_beta_uses_earlier_days_only_and_is_shrunk():
 
 def forecasts(data, day):
     codes, world = data["codes"], ch.World(data["world"])
-    sessions = ch.session_days(codes)
+    sessions = ch.session_days({c: codes[c] for c in fc.COINS})
     closes = fc.clean_series(ch.gheymat_ai.points_from_series(codes["emami"]))
-    pairs = ch.daily_pairs(dict(closes), sessions, world)
+    pairs = ch.daily_pairs(dict(closes), sessions, world, ch.COIN_CLOSE)
     betas = ch.Betas(pairs)
     daily = next(r for r in ch.next_day_rows("emami", pairs, betas) if r["day"] == day)
-    weekly = next(r for r in ch.weekly_rows("emami", fc.Series(closes), sessions, world, betas) if r["week"] == day)
+    weekly = next(r for r in ch.weekly_rows("emami", fc.Series(closes), sessions, world, betas, ch.COIN_CLOSE)
+                  if r["week"] == day)
     return daily["basis"], daily["beta"], daily["bands"], weekly["basis"], weekly["beta"], weekly["bands"]
 
 

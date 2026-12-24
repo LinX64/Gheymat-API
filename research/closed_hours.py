@@ -37,7 +37,7 @@ SNAPSHOTS = ("ef51550608097a3a3e92aa7c1257aa17d0d354f7",
 HISTORY_END = date(2026, 12, 23)
 LIVE_SINCE = date(2026, 11, 12)
 CANDLES_FROM = datetime(2021, 11, 1, tzinfo=ZoneInfo("UTC"))
-CLOSE_TIME = (24, 0)
+COIN_CLOSE, CURRENCY_CLOSE = (20, 30), (24, 0)
 FORECAST_TIME = (3, 30)
 HOUR = 3600
 PAGE = 1500
@@ -100,12 +100,24 @@ def session_days(codes: dict) -> list[date]:
     return out
 
 
-def daily_pairs(prices: dict, sessions: list[date], world: World) -> list[dict]:
+def last_close(prices: dict, sessions: list[date], day: date) -> date | None:
+    i = bisect_left(sessions, day) - 1
+    if i < 0 or sessions[i] not in prices or (day - sessions[i]).days > MAX_CLOSED_DAYS:
+        return None
+    last = later = sessions[i]
+    while (later := later + timedelta(days=1)) < day:
+        if prices.get(later, prices[last]) != prices[last]:
+            last = later
+    return last
+
+
+def daily_pairs(prices: dict, sessions: list[date], world: World, clock: tuple[int, int]) -> list[dict]:
     out = []
-    for last, day in zip(sessions, sessions[1:]):
-        if last not in prices or day not in prices or (day - last).days > MAX_CLOSED_DAYS:
+    for day in sessions:
+        last = last_close(prices, sessions, day)
+        if last is None or day not in prices:
             continue
-        moved = world.move(at(last, CLOSE_TIME), at(day, FORECAST_TIME))
+        moved = world.move(at(last, clock), at(day, FORECAST_TIME))
         if moved is None:
             continue
         out.append({"day": day, "last": last, "basis": prices[last], "actual": prices[day], "world": moved,
@@ -141,19 +153,21 @@ def next_day_rows(code: str, pairs: list[dict], betas: Betas) -> list[dict]:
     return out
 
 
-def weekly_rows(code: str, series: fc.Series, sessions: list[date], world: World, betas: Betas) -> list[dict]:
+def weekly_rows(code: str, series: fc.Series, sessions: list[date], world: World, betas: Betas,
+                clock: tuple[int, int]) -> list[dict]:
+    prices = dict(zip(series.dates, series.prices))
     out, day = [], week_of(series.dates[0]) + timedelta(days=7)
     slack = timedelta(days=fc.TARGET_SLACK_DAYS)
     while day <= HISTORY_END:
         saturday, day = day, day + timedelta(days=7)
         eve = saturday - timedelta(days=1)
         basis = series.close_on_or_before(eve, eve - slack)
-        i, beta = bisect_left(sessions, saturday) - 1, betas.before(saturday)
-        if basis is None or i < 0 or beta is None:
+        last, beta = last_close(prices, sessions, saturday), betas.before(saturday)
+        if basis is None or last is None or beta is None:
             continue
         target = basis[0] + timedelta(days=fc.HORIZON_DAYS)
         actual = series.close_on_or_before(target, target - slack)
-        moved = world.move(at(sessions[i], CLOSE_TIME), at(saturday, FORECAST_TIME))
+        moved = world.move(at(last, clock), at(saturday, FORECAST_TIME))
         band = fc.method_band(series, basis[0], fc.DEFAULT_METHOD)
         flat = forecast_learner.no_change_band(series, basis[0])
         if target > HISTORY_END or actual is None or actual[0] <= basis[0] or None in (moved, band, flat):
@@ -246,19 +260,36 @@ def by_local_day(points: list) -> dict:
     return out
 
 
+def live_basis(points: list, code: str, last: date, moment: float) -> tuple[float, float] | None:
+    known = [p for p in points if p[0] <= moment]
+    settled = [p for p in known if p[0] < at(last, (24, 0))]
+    if not settled or settled[-1][0] < at(last, (0, 0)):
+        return None
+    since, price = settled[-1]
+    if code in fc.COINS:
+        since = min(since, at(last, COIN_CLOSE))
+    for stamp, later in known[len(settled):]:
+        if later != price:
+            since, price = stamp, later
+    return since, price
+
+
 def live_check(live: dict, sessions: list[date], world: World, betas: dict) -> dict:
     found = {}
     for code in LIVE_CODES:
-        days, rows, carried = by_local_day(live.get(code, [])), [], 0
+        points = sorted(live.get(code, []))
+        days, rows, carried = by_local_day(points), [], 0
         for last, day in zip(sessions, sessions[1:]):
             opened = [p for p in days.get(day, []) if p[0] >= at(day, OPENING)]
-            if last < LIVE_SINCE or last not in days or not opened:
+            moment = at(day, FORECAST_TIME)
+            start = live_basis(points, code, last, moment)
+            if last < LIVE_SINCE or start is None or not opened:
                 continue
             known = [betas[c].before(day) for c in ((code,) if code in betas else betas)]
-            since, basis = days[last][-1]
-            moved = world.move(since, at(day, FORECAST_TIME))
+            moved = world.move(start[0], moment)
             if moved is None or not known or None in known:
                 continue
+            basis = start[1]
             carried += opened[0][1] == basis
             shifted = basis * math.exp(fmean(known) * moved)
             rows.append({"day": day.isoformat(), "closedDays": (day - last).days - 1, "world": moved,
@@ -272,28 +303,38 @@ def live_check(live: dict, sessions: list[date], world: World, betas: dict) -> d
     return found
 
 
+def usable(codes: dict) -> dict:
+    closes = {code: [c for c in fc.clean_series(gheymat_ai.points_from_series(series)) if c[0] <= HISTORY_END]
+              for code, series in sorted(codes.items())}
+    return {code: rows for code, rows in closes.items() if len(rows) >= MIN_CLOSES}
+
+
+def group_rows(closes: dict, sessions: list[date], world: World, clock: tuple[int, int]):
+    next_day, weekly, betas, jumps = [], [], {}, {}
+    for code, rows in closes.items():
+        pairs = daily_pairs(dict(rows), sessions, world, clock)
+        betas[code] = Betas(pairs)
+        jumps[code] = sum(abs(p["local"]) > MAX_MOVE for p in pairs)
+        next_day += next_day_rows(code, pairs, betas[code])
+        weekly += weekly_rows(code, fc.Series(rows), sessions, world, betas[code], clock)
+    return next_day, weekly, betas, jumps
+
+
 def study(data: dict) -> dict:
     codes, world = data["codes"], World(data["world"])
-    sessions = session_days(codes)
-    next_day, weekly, betas, left_out, jumps = [], [], {}, [], {}
-    for code in sorted(codes):
-        closes = [c for c in fc.clean_series(gheymat_ai.points_from_series(codes[code])) if c[0] <= HISTORY_END]
-        if len(closes) < MIN_CLOSES:
-            left_out.append(code)
-            continue
-        pairs = daily_pairs(dict(closes), sessions, world)
-        found = Betas(pairs)
-        jumps[code] = sum(abs(p["local"]) > MAX_MOVE for p in pairs)
-        if code in fc.COINS:
-            betas[code] = found
-        next_day += next_day_rows(code, pairs, found)
-        weekly += weekly_rows(code, fc.Series(closes), sessions, world, found)
-    out = {"closeTime": CLOSE_TIME, "sessions": len(sessions), "leftOut": left_out, "jumpsLeftOut": jumps}
-    for group, chosen in (("primary", True), ("currencies", False)):
-        a, b = ([r for r in rows if (r["code"] in fc.COINS) == chosen] for rows in (next_day, weekly))
-        out[group] = {"nextDay": judge(a, ("noChange",), ("middle",)),
-                      "weekly": judge(b, ("default", "noChange"), ("middle", "range"))}
-    out["live"] = live_check(data["live"], sessions, world, betas)
+    closes, any_change = usable(codes), session_days(codes)
+    out = {"leftOut": sorted(set(codes) - set(closes)), "daysWithAnyChange": len(any_change)}
+    for group, coins, clock in (("primary", True, COIN_CLOSE), ("currencies", False, CURRENCY_CLOSE)):
+        sessions = session_days({c: s for c, s in codes.items() if (c in fc.COINS) == coins})
+        chosen = {c: rows for c, rows in closes.items() if (c in fc.COINS) == coins}
+        next_day, weekly, betas, jumps = group_rows(chosen, sessions, world, clock)
+        out[group] = {"sessions": len(sessions), "jumpsLeftOut": jumps,
+                      "nextDay": judge(next_day, ("noChange",), ("middle",)),
+                      "weekly": judge(weekly, ("default", "noChange"), ("middle", "range"))}
+        if coins:
+            repeated, _, _, _ = group_rows(chosen, any_change, world, clock)
+            out[group]["nextDayWithRepeatedDays"] = judge(repeated, ("noChange",), ("middle",))
+            out["live"] = live_check(data["live"], sessions, world, betas)
     return out
 
 

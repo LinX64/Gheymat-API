@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
-      CHECK: "on"
+      CHECK: "off"
       RUN: "off"
     steps:
       - name: Checkout
