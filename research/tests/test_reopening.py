@@ -22,10 +22,10 @@ def fewer_draws(monkeypatch):
 def made(link=0.5, clock=24):
     rng = np.random.default_rng(1)
     span = pd.date_range("2020-10-01", "2025-12-31")
-    hours = pd.date_range("2020-09-28", "2026-01-05", freq="h", tz="UTC")
-    world = pd.Series(np.exp(rng.normal(0, 0.005, len(hours)).cumsum()), hours)
+    halves = pd.date_range("2020-09-28", "2026-01-05", freq="30min", tz="UTC")
+    world = pd.Series(np.exp(rng.normal(0, 0.003, len(halves)).cumsum()), halves)
     tether = pd.Series(rng.normal(0, 0.01, len(span)).cumsum(), span)
-    rests = (span.weekday == study.FRIDAY) | (rng.random(len(span)) < 0.04)
+    rests = (span.day_of_week == study.FRIDAY) | (rng.random(len(span)) < 0.04)
     level, last, levels = 0.0, 0, []
     for i, closed in enumerate(rests):
         if not closed:
@@ -111,7 +111,7 @@ def test_a_quiet_saturday_counts_only_when_every_saturday_does():
     inputs, _ = made()
     closes, tether = inputs["closes"], inputs["daily"].usdt
     opened = study.changed(closes[study.COINS])
-    saturdays = pd.Series(closes.index.weekday == 5, closes.index)
+    saturdays = pd.Series(closes.index.day_of_week == 5, closes.index)
     quiet = set(closes.index[saturdays & ~opened & (closes.index >= study.FIRST) & (closes.index <= study.LAST)])
     assert quiet
     assert not quiet & set(study.reopenings(closes, tether, opened).day)

@@ -35,7 +35,7 @@ CLOCK_HOURS, LATE_HOUR, NEAR, LATE_RATIO, YEAR_DATES = (18, 29), 33, 0.005, 1.5,
 MAX_AGE, OVERLAP_SHARE, OVERLAP_DATES = 3 * HOUR, 0.9, 60
 MIN_REOPENINGS, MIN_MOVING = 120, 0.8
 EXPECTED = 0
-PAGE = 1500 * HOUR
+PAGE = 750 * HOUR
 KEYS = {"owner": "GHEYMAT_OWNER_PUBKEY", "study": "STUDY_PUBKEY"}
 
 
@@ -67,9 +67,9 @@ def world_bitcoin() -> pd.Series:
     http, closes = session(), {}
     for start in pd.date_range((FIRST - DAY).tz_localize(ZONE), (LAST + 3 * DAY).tz_localize(ZONE), freq=PAGE):
         span = {"startAt": int(start.timestamp()), "endAt": int((start + PAGE).timestamp())}
-        reply = http.get(endpoints.CANDLES_DEEP, params={"type": "1hour", "symbol": "BTC-USDT", **span}, timeout=20)
+        reply = http.get(endpoints.CANDLES_DEEP, params={"type": "30min", "symbol": "BTC-USDT", **span}, timeout=20)
         reply.raise_for_status()
-        closes |= {int(row[0]) + 3600: float(row[2]) for row in reply.json()["data"]}
+        closes |= {int(row[0]) + 1800: float(row[2]) for row in reply.json()["data"]}
     prices = pd.Series(closes).sort_index()
     prices.index = pd.to_datetime(prices.index, unit="s", utc=True)
     return prices
@@ -89,7 +89,7 @@ def moved(closes: pd.DataFrame) -> pd.DataFrame:
 
 
 def changed(closes: pd.DataFrame) -> pd.Series:
-    return moved(closes).any(axis=1) & (closes.index.weekday != FRIDAY)
+    return moved(closes).any(axis=1) & (closes.index.day_of_week != FRIDAY)
 
 
 def currencies(closes: pd.DataFrame) -> list[str]:
@@ -99,7 +99,7 @@ def currencies(closes: pd.DataFrame) -> list[str]:
 
 
 def reopenings(closes: pd.DataFrame, tether: pd.Series, opened: pd.Series, codes: list[str] = COINS) -> pd.DataFrame:
-    known, days, rows = closes[COINS].notna().any(axis=1) | (closes.index.weekday == FRIDAY), closes.index[opened], []
+    known, days, rows = closes[COINS].notna().any(axis=1) | (closes.index.day_of_week == FRIDAY), closes.index[opened], []
     for left, day in zip(days, days[1:]):
         if day - left < 2 * DAY or not FIRST <= day <= LAST or not known[left:day].all():
             continue
@@ -112,7 +112,7 @@ def reopenings(closes: pd.DataFrame, tether: pd.Series, opened: pd.Series, codes
             rows.append({"day": day, "code": code, "closed": (day - left).days - 1,
                          "move": np.log(prices.iloc[-1] / before.iloc[-1]),
                          "signal": np.log(tether.get(day - DAY, np.nan) / tether.get(start, np.nan))})
-    found = pd.DataFrame(rows)
+    found = pd.DataFrame(rows, columns=["day", "code", "closed", "move", "signal"])
     return found[(found.move.abs() <= MAX_MOVE) & (found.signal.abs() <= MAX_MOVE)]
 
 
@@ -136,7 +136,7 @@ def clock_check(daily: pd.DataFrame, world: pd.Series) -> dict:
         for hour in range(37)
     })
     years = {str(year): part for year, part in distance.groupby(distance.index.year) if len(part) >= YEAR_DATES}
-    parts = {"all": distance, "fridays": distance[distance.index.weekday == FRIDAY], **years}
+    parts = {"all": distance, "fridays": distance[distance.index.day_of_week == FRIDAY], **years}
     found = {}
     for name, part in parts.items():
         middle = part.median()
@@ -197,7 +197,7 @@ def readings(closes: pd.DataFrame, tether: pd.Series, rows: pd.DataFrame, opened
 def study(closes: pd.DataFrame, tether: pd.Series) -> dict:
     opened = changed(closes[COINS])
     any_change = changed(closes[COINS + currencies(closes)])
-    after_friday = opened | (pd.Series(closes.index.weekday, closes.index).shift() == FRIDAY)
+    after_friday = opened | (pd.Series(closes.index.day_of_week, closes.index).shift() == FRIDAY)
     rows = reopenings(closes, tether, opened)
     days = rows.day.drop_duplicates().sort_values()
     middle = days.iloc[len(days) // 2]
@@ -227,7 +227,7 @@ def made_up(inputs: dict, world: pd.Series) -> dict:
     saved = prices.reindex(index=daily.index, columns=daily.columns)
     saved["usdt"] = tether
     saved["btc"] = saved.usdt * midnight
-    dates = (points.index - pd.Timedelta("1min")).tz_convert(ZONE).normalize().tz_localize(None)
+    dates = (points.index - pd.Timedelta("1min")).tz_convert(ZONE).tz_localize(None).normalize()
     return {"closes": prices.where(closes.notna()), "daily": saved.where(daily.notna()),
             "points": pd.Series(tether.reindex(dates).to_numpy(), points.index)}
 
