@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.17.0 (2026-12-24)
+
+Accuracy release. No client changes needed.
+
+- A forecast's middle price is used only when it beat "no change" over the whole test and over the last year.
+- Added a private learner that scores the forecast methods each week. It does not change published forecasts.
+- Added private price checks for the dollar and gold, and a private weekly range test. All are switched off by default.
+- First car and metal values must be plausible, and large metal moves are confirmed over later days.
+- Shorter gaps between publish runs, and a command that publishes once from another machine.
+- Added a linter and split the longest functions.
+
 ## 1.16.0 (2026-12-24)
 
 Coverage and reliability release. No client changes needed.
