@@ -48,7 +48,8 @@ def test_there_are_at_most_three_workflows():
 
 def test_a_dispatch_without_inputs_starts_only_the_report():
     assert "required: true" not in OPERATIONS
-    assert defaults() == {"job": "report", "force_report": "false", "model": "claude-haiku-5-5", "mode": "check"}
+    assert defaults() == {"job": "report", "force_report": "false", "live": "false",
+                          "model": "claude-haiku-5-5", "mode": "check"}
     for enabled in (None, "true"):
         assert started("workflow_dispatch", inputs=defaults(), enabled=enabled) == {"report"}
         assert started("workflow_dispatch", enabled=enabled) == {"report"}
@@ -57,6 +58,7 @@ def test_a_dispatch_without_inputs_starts_only_the_report():
 @pytest.mark.parametrize("job,enabled,expected", [
     ("report", "true", {"report"}),
     ("day-record", "true", {"day-record"}),
+    ("news-read", "true", {"news-read"}),
     ("news-compare", "true", {"compare"}),
     ("telegram", "true", {"telegram"}),
     ("telegram", None, set()),
@@ -88,9 +90,10 @@ def test_master_only_jobs_stay_off_other_branches():
         assert started("workflow_dispatch", ref="refs/heads/develop", inputs={**defaults(), "job": job}) == set()
 
 
-def test_the_day_record_alone_can_be_started_from_a_feature_branch():
-    inputs = {**defaults(), "job": "day-record"}
-    assert started("workflow_dispatch", ref="refs/heads/feat/day-record", inputs=inputs) == {"day-record"}
+def test_only_the_hand_records_can_be_started_from_a_feature_branch():
+    for job in ("day-record", "news-read"):
+        inputs = {**defaults(), "job": job}
+        assert started("workflow_dispatch", ref="refs/heads/feat/day-record", inputs=inputs) == {job}
 
 
 def test_each_job_has_its_own_group_permissions_and_secrets():
@@ -110,6 +113,8 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
         "report": ("gheymat-report", [*read, ("actions", "read")], sorted([*state, "GITHUB_TOKEN"])),
         "day-record": ("gheymat-day-record", [*read, ("actions", "read")],
                        ["GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
+        "news-read": ("gheymat-news-read", [*read, ("actions", "read")],
+                      ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
         "compare": ("gheymat-news-eval", read, sorted([*state, "ANTHROPIC_API_KEY"])),
         "telegram": ("telegram-channel", read, ["TELEGRAM_BOT_TOKEN"]),
         "test": ("deploy-api-pro-worker-test", read, []),

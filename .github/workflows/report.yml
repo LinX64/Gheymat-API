@@ -42,9 +42,13 @@ on:
         description: 'What to start'
         type: choice
         default: report
-        options: [report, day-record, news-compare, telegram, deploy-api-pro-worker]
+        options: [report, day-record, news-read, news-compare, telegram, deploy-api-pro-worker]
       force_report:
         description: 'report: build the accuracy report even if today already has one (window must be closed)'
+        type: boolean
+        default: false
+      live:
+        description: 'news-read: call the model and keep the sealed result'
         type: boolean
         default: false
       model:
@@ -219,6 +223,54 @@ jobs:
         with:
           name: day-record
           path: .day-out/*.bin
+          retention-days: 90
+          if-no-files-found: ignore
+          include-hidden-files: true
+
+  news-read:
+    name: News read
+    if: github.event_name == 'workflow_dispatch' && inputs.job == 'news-read'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: gheymat-news-read
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Restore feed state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            dist
+            .feed-state
+          key: feed-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: feed-state-
+
+      - name: Read the news
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ inputs.live && secrets.ANTHROPIC_API_KEY || '' }}
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
+          NEWS_LIVE: ${{ inputs.live && 'true' || 'false' }}
+        run: python tools/news_reader.py
+
+      - name: Keep the sealed answers
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: news-read
+          path: .read-out/*.bin
           retention-days: 90
           if-no-files-found: ignore
           include-hidden-files: true
