@@ -2,11 +2,16 @@
 
 ## Unreleased
 
+- Publish runs install the deploy tool from the saved downloads first, so a slow package registry delays them less.
+- Security problems can be reported privately. See `SECURITY.md`.
+- The scheduler reports an error when the public feed is more than 10 minutes old in open hours. It takes effect with the next scheduler deploy.
+- The scheduler waits 2 minutes instead of 10 after a single failed run. It takes effect with the next scheduler deploy.
 - The scheduler starts the nightly day record, with two retries. It takes effect with the next scheduler deploy.
 - The nightly report says which share of publishes in open hours had the price sources in agreement, over up to 30 days.
 - Cars can carry confirmed specs. The car document adds only the values an open source states, with a credit list for the sources.
 - Cars can carry a photo. The car document lists each photo once with its author, licence and source, and the images are served from the feed host with a one year cache.
 - The Telegram bot can post a picture announcement.
+- The message step no longer receives the signing key. It only opens documents.
 - Weekly forecasts are stricter: some codes now show today's price as the middle.
 - Added private accuracy checks. They change no published price or forecast.
 - First car and metal values must be plausible, and large metal moves are confirmed first.

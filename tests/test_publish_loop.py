@@ -589,7 +589,8 @@ def test_wrangler_setup_success():
     assert loop.start() is True
     assert loop.mirror is True
     npm = [c for c in env.calls if c[0] == "npm"]
-    assert len(npm) == 1 and npm[0][1] == ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", "tools/wrangler"]
+    assert len(npm) == 1 and npm[0][1] == ["npm", "ci", "--prefer-offline", "--ignore-scripts", "--loglevel=error", "--prefix",
+                                              "tools/wrangler"]
     assert npm[0][3] == 300
     for key in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GH_TOKEN", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY", "ENERGY_DATA_KEY", *STORE_KEYS):
         assert key not in npm[0][2]
@@ -1582,7 +1583,7 @@ KEYS_OF = {
     "news": NEWS,
     "assemble": SEALING,
     "deploy": {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"},
-    "notify": {*SEALING, "LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN"},
+    "notify": {"GHEYMAT_PAYLOAD_KEY", "LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN"},
 }
 
 
