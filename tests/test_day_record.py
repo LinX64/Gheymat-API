@@ -47,6 +47,11 @@ def intraday(code, days, level):
     write(f"v1/intraday/{code}", {"code": code, "points": points})
 
 
+def forecast_doc(generated):
+    return {"method": "m", "basis": {"date": "2026-12-23", "price": 1}, "target": "t", "generatedAt": generated,
+            "low": 1, "likely": 2, "high": 3, "track": []}
+
+
 @pytest.fixture(autouse=True)
 def saved_state(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -64,8 +69,8 @@ def saved_state(tmp_path, monkeypatch):
     for code in dr.CODES:
         intraday(code, (MONDAY, MONDAY + timedelta(days=1), WEDNESDAY), series.get(code, series["usd"])
                  ["2026-12-20"][1])
-    write("v1/ai/forecast/usd", {"method": "m", "basis": {"date": "2026-12-23", "price": 1}, "target": "t",
-                                 "generatedAt": "g", "low": 1, "likely": 2, "high": 3, "track": []})
+    for code in dr.CODES:
+        write(f"v1/ai/forecast/{code}", forecast_doc(stamp(WEDNESDAY, 20)))
     headline(WEDNESDAY, 12, "today")
     headline(MONDAY, 12, "before")
 
@@ -139,7 +144,7 @@ def test_one_sealed_file_holds_the_finished_day():
     assert set(found["forecasts"]["codes"]) == {"usd", *dr.fc.COINS}
     assert set(found["forecasts"]["codes"]["usd"]["bands"]) == {"follows", "fixed", "even"}
     assert found["published"]["usd"] == {"method": "m", "basis": {"date": "2026-12-23", "price": 1}, "target": "t",
-                                         "generatedAt": "g", "low": 1, "likely": 2, "high": 3}
+                                         "generatedAt": stamp(WEDNESDAY, 20), "low": 1, "likely": 2, "high": 3}
     assert found["noHistory"] == ["usdt", "gram"] and not found["problems"] and not found["missedDays"]
     digest = hashlib.sha256(kept()["2026-12-23.bin"]).hexdigest()
     assert lines[-1] == f"day record: sealed sha256 {digest}"
@@ -327,3 +332,55 @@ def test_the_job_is_started_by_hand_and_writes_nothing_shared():
     assert "cache/save" not in job and "write" not in job and "actions/cache/restore@" in job
     assert "GHEYMAT_SIGNING_KEY" not in job and "TELEGRAM" not in job and "CLOUDFLARE" not in job
     assert "retention-days: 90" in job and "name: day-record\n" in job
+
+
+def test_hourly_points_after_the_day_are_left_out():
+    def both(_):
+        return [{"ab": "usdt", "ps": [{"ts": stamp(MONDAY, 3), "sp": 1}, {"ts": stamp(WEDNESDAY, 23, 59), "sp": 2},
+                                      {"ts": stamp(THURSDAY, 0), "sp": 3}]}]
+
+    seal_day(NIGHT, fetch=both)
+    assert [p[1] for p in body(WEDNESDAY)["hourly"]] == [1, 2]
+
+
+def test_a_forecast_generated_after_the_day_is_a_problem():
+    write("v1/ai/forecast/usd", forecast_doc(stamp(THURSDAY, 0)))
+    seal_day(NIGHT)
+    assert body(WEDNESDAY)["problems"] == ["forecast after day usd"]
+
+
+def test_a_next_morning_point_does_not_hide_a_failed_evening():
+    for code in dr.CODES:
+        write(f"v1/intraday/{code}", {"points": [point(WEDNESDAY, 17, 1), point(THURSDAY, 9, 1)]})
+    with pytest.raises(dr.NotReady, match="stop before the end"):
+        dr.record(ENV, print, tehran(THURSDAY, 10), Hub(), rows)
+
+
+def test_a_code_that_stops_early_is_a_problem():
+    doc = dr.saved("v1/intraday/emami")
+    write("v1/intraday/emami", {"points": [p for p in doc["points"] if dr.local(p["ts"]).hour != 23]})
+    seal_day(NIGHT)
+    assert body(WEDNESDAY)["problems"] == ["points stop early emami"]
+
+
+@pytest.mark.parametrize("path, what", [
+    ("v1/intraday/usd", "intraday missing usd"), ("v1/ai/forecast/gram", "forecast missing gram")])
+@pytest.mark.parametrize("damage", [Path.unlink, lambda p: p.write_text("{", encoding="utf-8")])
+def test_a_missing_or_unreadable_document_is_a_problem(path, what, damage):
+    damage(dr.DIST / path)
+    seal_day(NIGHT)
+    assert body(WEDNESDAY)["problems"] == [what]
+
+
+@pytest.mark.parametrize("found", [[], [{"ab": "usd", "ps": [{"ts": "2026-12-23T01:00:00Z"}]}]])
+def test_a_missing_hourly_row_is_a_problem(found):
+    seal_day(NIGHT, fetch=lambda _: found)
+    assert body(WEDNESDAY)["problems"] == ["hourly missing"]
+
+
+def test_the_copy_made_first_wins_over_a_later_second_seal():
+    seal_day(NIGHT)
+    first = kept()["2026-12-23.bin"]
+    second = dr.sealed({**body(WEDNESDAY), "made": tehran(THURSDAY, 2).isoformat()}, KEYS)
+    files, records, _ = dr.stored_days(Hub({"2026-12-23.bin": second}, {"2026-12-23.bin": first}), KEYS)
+    assert files == {"2026-12-23": first} and records[0]["made"] == NIGHT.isoformat()
