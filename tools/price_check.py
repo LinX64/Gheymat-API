@@ -51,6 +51,11 @@ def pure_gram_share(doc) -> float | None:
     return price * PURITY / OUNCE_GRAMS if abs(age) <= MAX_AGE else None
 
 
+def world_gold_open(at: float) -> bool:
+    now = time.gmtime(at)
+    return not 4 * 24 + 21 <= now.tm_wday * 24 + now.tm_hour < 6 * 24 + 23
+
+
 USD = (endpoints.CHECK_USD, usd_price)
 CHECKS = {"usd": (USD,), "gram": (USD, (endpoints.METAL_PRICE.format("XAU"), pure_gram_share))}
 
@@ -84,8 +89,9 @@ def start(env, http=requests, log=print) -> dict | None:
         if not wanted or not env.get("GHEYMAT_STATE_DIR") or not headline_log.state_keys(env, INFO):
             log("price check: not started")
             return None
-        found: dict = {}
         at = time.time()
+        wanted = [code for code in wanted if code != "gram" or world_gold_open(at)]
+        found: dict = {}
         for code in wanted:
             threading.Thread(target=fetch, args=(http, code, found), daemon=True).start()
         return {"at": at, "wanted": wanted, "found": found}

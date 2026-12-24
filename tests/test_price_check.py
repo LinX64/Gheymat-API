@@ -1,4 +1,5 @@
 import base64
+import calendar
 import pathlib
 import sys
 import time
@@ -17,6 +18,7 @@ from test_live_first import both, mod, quiet_state_file, run_main
 
 KEY = base64.b64encode(bytes(range(32))).decode()
 NOON = 1798016400
+WORLD_GOLD_OPEN = pc.world_gold_open
 BOOK = {"bids": [["99", "1"]], "asks": [["101", "1"]]}
 WORKFLOW = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows" / "gheymat-latest.yml"
 
@@ -129,6 +131,11 @@ class Pair(Http):
         return reply if url == endpoints.CHECK_USD else self.ounce
 
 
+@pytest.fixture(autouse=True)
+def gold_always_open(monkeypatch):
+    monkeypatch.setattr(pc, "world_gold_open", lambda at: True)
+
+
 def gram_row(env, http):
     env[pc.FLAG] = "gram"
     check = pc.start(env, http)
@@ -146,6 +153,21 @@ def test_gold_is_compared_with_the_world_price_in_our_money(env):
                                    {"updatedAt": "2026-01-01T00:00:00Z"}, {"updatedAt": None}])
 def test_a_wrong_or_old_world_price_is_not_used(env, ounce):
     assert gram_row(env, Pair(**ounce))[1:3] == ["bad", None]
+
+
+@pytest.mark.parametrize("moment, is_open", [
+    ("2026-12-25T20:59:00Z", True), ("2026-12-25T21:00:00Z", False), ("2026-12-26T10:00:00Z", False),
+    ("2026-12-27T22:59:00Z", False), ("2026-12-27T23:00:00Z", True), ("2026-12-28T10:00:00Z", True)])
+def test_world_gold_is_closed_at_the_weekend(moment, is_open):
+    at = calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ"))
+    assert WORLD_GOLD_OPEN(at) is is_open
+
+
+def test_gold_is_not_asked_for_while_its_market_is_closed(env, monkeypatch):
+    monkeypatch.setattr(pc, "world_gold_open", lambda at: False)
+    env[pc.FLAG] = "usd,gram"
+    http = Pair()
+    assert set(run(env, http)) == {"usd"} and len(http.calls) == 1
 
 
 def test_gold_is_not_compared_when_its_first_part_is_missing(env):
