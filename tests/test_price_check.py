@@ -13,7 +13,7 @@ import accuracy_report as ar
 import endpoints
 import headline_log
 import price_check as pc
-from test_live_first import both, mod, run_main
+from test_live_first import both, mod, quiet_state_file, run_main
 
 KEY = base64.b64encode(bytes(range(32))).decode()
 NOON = 1798016400
@@ -87,15 +87,16 @@ def saved(env):
 @pytest.mark.parametrize("change", [{pc.FLAG: "off"}, {pc.FLAG: ""}, {pc.FLAG: "on"}, {"GHEYMAT_STATE_DIR": ""},
                                     {"GHEYMAT_STATE_KEY": ""}, {"GHEYMAT_STATE_KEY": "bad"}])
 def test_nothing_is_read_or_saved_without_the_flag_a_folder_and_a_key(env, change):
-    http = Http()
-    assert pc.start({**env, **change}, http) is None and http.calls == []
+    http, lines = Http(), []
+    assert pc.start({**env, **change}, http, lines.append) is None and http.calls == []
+    assert lines == ([] if change.get(pc.FLAG) in ("off", "") else ["price check: not started"])
     pc.finish(None, rates(), {}, env)
     assert saved(env) is None
 
 
 def test_a_sample_holds_the_ratio_to_our_price_and_is_unreadable_outside(env):
     http = Http()
-    assert run(env, http, rates(usd=80)) == {"usd": [[pytest.approx(time.time(), abs=5), "ok", 1.25, 100.0]]}
+    assert run(env, http, rates(usd=80)) == {"usd": [[pytest.approx(time.time(), abs=5), "ok", 1.25, 100.0, 80.0]]}
     assert http.calls == [(endpoints.CHECK_USD, pc.TIMEOUT, False)]
     raw = (pathlib.Path(env["GHEYMAT_STATE_DIR"]) / pc.FILE_NAME).read_bytes()
     assert b'"usd"' not in raw + base64.b64decode(raw)
@@ -111,7 +112,8 @@ def test_a_sample_holds_the_ratio_to_our_price_and_is_unreadable_outside(env):
     (Resp({"bids": [["9.9", "1"]], "asks": [["10.1", "1"]]}), "scale"),
 ])
 def test_a_bad_answer_is_named(env, reply, status):
-    assert run(env, Http(reply))["usd"][0][1] == status
+    row = run(env, Http(reply))["usd"][0]
+    assert row[1] == status and row[4] == 100.0
 
 
 @pytest.mark.parametrize("ours", [[], rates(usd=0), rates(usd=None), rates(usd=float("inf"))])
@@ -130,14 +132,15 @@ def test_a_price_without_a_reading_time_is_not_compared(env):
 
 def test_an_unfinished_answer_is_not_waited_for(env, monkeypatch):
     monkeypatch.setattr(pc, "threading", SimpleNamespace(Thread=Never))
-    assert run(env, Http())["usd"][0][1:] == ["late", None, None]
+    assert run(env, Http())["usd"][0][1:] == ["late", None, None, 100.0]
 
 
 def test_a_thread_that_cannot_start_is_ignored(env, monkeypatch):
     def refuse(**kwargs):
         raise RuntimeError("no threads")
     monkeypatch.setattr(pc, "threading", SimpleNamespace(Thread=refuse))
-    assert pc.start(env, Http()) is None
+    lines = []
+    assert pc.start(env, Http(), lines.append) is None and lines == ["price check: not started (RuntimeError)"]
 
 
 def test_the_file_keeps_only_the_newest_rows(env, monkeypatch):
@@ -164,7 +167,7 @@ def test_a_failed_save_is_logged_by_type_only(env, monkeypatch):
 
 
 def rows(ratios, start=NOON, status="ok"):
-    return [[start + i * 60, status, ratio, 100.0 * ratio] for i, ratio in enumerate(ratios)]
+    return [[start + i * 60, status, ratio, 100.0 * ratio, 100.0] for i, ratio in enumerate(ratios)]
 
 
 def test_the_summary_measures_each_ratio_against_the_ones_before_it():
@@ -176,6 +179,15 @@ def test_the_summary_measures_each_ratio_against_the_ones_before_it():
     assert out["longestUnchanged"] == 2
 
 
+@pytest.mark.parametrize("ours, theirs, expected", [
+    ([100.0, 100.0, 100.0, 101.0], [100.0, 101.0, 102.0, 103.0], (1, 3)),
+    ([100.0, 101.0, 102.0, 103.0], [100.0, 100.0, 100.0, 101.0], (3, 1)),
+])
+def test_the_summary_shows_which_side_stood_still(ours, theirs, expected):
+    out = pc.summary([[NOON + i * 60, "ok", b / a, b, a] for i, (a, b) in enumerate(zip(ours, theirs))])
+    assert (out["longestUnchanged"], out["ourLongestUnchanged"]) == expected
+
+
 def test_the_rolling_median_follows_a_lasting_shift():
     out = pc.summary(rows([1.0] * 30 + [1.1] * 30))
     assert out["largest"] == {"at": NOON + 1800, "deviation": pytest.approx(0.1)}
@@ -184,13 +196,13 @@ def test_the_rolling_median_follows_a_lasting_shift():
 
 
 def test_rejected_and_closed_hour_rows_are_counted_but_never_measured():
-    data = rows([1.0, 1.0]) + rows([10.0], NOON + 600, "scale") + [[NOON + 660, "late", None, None]]
+    data = rows([1.0, 1.0]) + rows([10.0], NOON + 600, "scale") + [[NOON + 660, "late", None, None, 100.0]]
     out = pc.summary(data + rows([1.5], NOON + 8 * 3600))
     assert out["count"] == 2 and out["median"] == 1.0 and out["largest"] is None
     assert out["rejected"] == {"scale": 1, "late": 1} and out["outsideHours"] == 1
 
 
-@pytest.mark.parametrize("data, count", [([], 0), (rows([1.2]), 1), ([[NOON, "failed", None, None]], 0)])
+@pytest.mark.parametrize("data, count", [([], 0), (rows([1.2]), 1), ([[NOON, "failed", None, None, 100.0]], 0)])
 def test_a_short_history_has_no_spread(data, count):
     out = pc.summary(data)
     assert out["count"] == count and out["spread"] is None and out["largest"] is None
@@ -246,6 +258,17 @@ def test_published_documents_are_the_same_with_the_check_on(env, monkeypatch, tm
     assert not (tmp_path / "off" / "state" / pc.FILE_NAME).exists()
     env["GHEYMAT_STATE_DIR"] = str(tmp_path / "on" / "state")
     assert saved(env)["usd"][0][1] == "scale"
+
+
+def test_the_check_still_runs_while_a_source_is_paused(env, monkeypatch, tmp_path, capsys):
+    (tmp_path / "paused").mkdir()
+    monkeypatch.setenv("GHEYMAT_ORDER", "live-first")
+    quiet_state_file(tmp_path, monkeypatch)
+    http = Http(book("2670000"))
+    published(monkeypatch, tmp_path, "paused", "usd", http.get)
+    assert "live: quiet" in capsys.readouterr().out and len(http.calls) == 1
+    env["GHEYMAT_STATE_DIR"] = str(tmp_path / "paused" / "state")
+    assert len(saved(env)["usd"]) == 1
 
 
 def test_the_flag_is_off_unless_the_repository_says_otherwise():

@@ -58,17 +58,22 @@ def fetch(http, code: str, found: dict) -> None:
         found[code] = ("bad", None)
 
 
-def start(env, http=requests) -> dict | None:
+def start(env, http=requests, log=print) -> dict | None:
+    setting = env.get(FLAG) or "off"
+    if setting == "off":
+        return None
     try:
-        wanted = [code for code in CHECKS if code in (env.get(FLAG) or "").split(",")]
+        wanted = [code for code in CHECKS if code in setting.split(",")]
         if not wanted or not env.get("GHEYMAT_STATE_DIR") or not headline_log.state_keys(env, INFO):
+            log("price check: not started")
             return None
         found: dict = {}
         at = time.time()
         for code in wanted:
             threading.Thread(target=fetch, args=(http, code, found), daemon=True).start()
         return {"at": at, "wanted": wanted, "found": found}
-    except Exception:
+    except Exception as e:
+        log(f"price check: not started ({type(e).__name__})")
         return None
 
 
@@ -82,7 +87,7 @@ def sample(at: float, ours: float | None, status: str, price: float | None) -> l
         status = "ours"
     elif status == "ok" and not 1 / MAX_FACTOR < ratio < MAX_FACTOR:
         status = "scale"
-    return [int(at), status, ratio, price]
+    return [int(at), status, ratio, price, ours]
 
 
 def load(path: Path, keys) -> dict:
@@ -112,6 +117,10 @@ def finish(check: dict | None, rates: list, observed: dict, env, log=print) -> N
         log(f"price check: skipped ({type(e).__name__})")
 
 
+def longest_run(values) -> int:
+    return max((len(list(group)) for _, group in groupby(values)), default=0)
+
+
 def summary(rows: list) -> dict:
     day = [r for r in rows if cadence.in_day_window(r[0])]
     good = [r for r in day if r[1] == "ok"]
@@ -128,7 +137,8 @@ def summary(rows: list) -> dict:
         "median": median(ratios) if ratios else None,
         "spread": quarters[2] - quarters[0] if quarters else None,
         "largest": max(moves, key=lambda m: abs(m["deviation"]), default=None),
-        "longestUnchanged": max((len(list(group)) for _, group in groupby(r[3] for r in good)), default=0),
+        "longestUnchanged": longest_run(r[3] for r in good),
+        "ourLongestUnchanged": longest_run(r[4] for r in good),
     }
 
 

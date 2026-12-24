@@ -1653,7 +1653,7 @@ def _publish(args) -> int:
     sampled = dict(snapshot, rates=[r for r in snapshot["rates"] if r not in carried])
     print(f"intraday: {append_intraday(out, sampled, observed, live_snap["fetchedAt"] if (live_first and live_snap) else None)} files updated")
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
-    check = price_check.start(os.environ) if args.history and not quiet else None
+    check = price_check.start(os.environ) if args.history else None
     if args.history and not quiet:
         refresh_pound_rate(session, os.environ.get("GHEYMAT_STATE_DIR"), now)
     if args.history or args.backfill:
