@@ -5,6 +5,12 @@
 - The Telegram bot can post a picture announcement.
 - Workflows are combined into three files and pull requests show three checks. Scheduled and manual channel jobs now need the repository variable `TELEGRAM_CHANNEL_ENABLED`.
 
+## 1.16.1 (2026-12-24)
+
+Message release. No client changes needed.
+
+- Added the Christmas offer to the in-app messages. It expires on 6 January.
+
 ## 1.16.0 (2026-12-24)
 
 Coverage and reliability release. No client changes needed.
