@@ -112,7 +112,7 @@ def every(*points):
     return lambda _: ["odd", *({"ab": code, "ps": [*points]} for code in (*dr.CODES, "eur"))]
 
 
-rows = every({"ts": stamp(WEDNESDAY, 3), "sp": 5, "bp": 4}, {"ts": None})
+rows = every(*({"ts": stamp(day, 3), "sp": 5, "bp": 4} for day in (WEDNESDAY, THURSDAY)), {"ts": None})
 
 
 def seal_day(now, hub=None, fetch=rows):
@@ -129,7 +129,7 @@ def body(day, files=None):
     return dr.opened((files or kept())[f"{day}.bin"], KEYS)
 
 
-NIGHT = tehran(THURSDAY, 1)
+NIGHT, LAST_TRY = tehran(THURSDAY, 1), tehran(THURSDAY, 5)
 
 
 def test_one_sealed_file_holds_the_finished_day():
@@ -277,7 +277,10 @@ def test_unavailable_headlines_and_hourly_points_are_problems_not_failures():
     def down(_):
         raise requests.ConnectionError
 
-    seal_day(NIGHT, fetch=down)
+    with pytest.raises(dr.NotReady, match="hourly"):
+        dr.record(ENV, print, NIGHT, Hub(), down)
+    assert not dr.OUT.exists()
+    seal_day(LAST_TRY, fetch=down)
     assert body(WEDNESDAY)["problems"] == ["hourly ConnectionError", "headlines FileNotFoundError"]
 
 
@@ -413,8 +416,21 @@ def test_the_hourly_points_of_every_code_are_kept():
 
 @pytest.mark.parametrize("missing", [dr.CODES, ("usdt",), ("emami",)])
 def test_a_missing_hourly_row_is_a_problem(missing):
-    seal_day(NIGHT, fetch=lambda _: [r for r in rows(_) if r == "odd" or r["ab"] not in missing])
+    def partly(_):
+        return [r for r in rows(_) if r == "odd" or r["ab"] not in missing]
+
+    with pytest.raises(dr.NotReady, match="hourly"):
+        dr.record(ENV, print, LAST_TRY - timedelta(minutes=1), Hub(), partly)
+    assert not dr.OUT.exists()
+    seal_day(LAST_TRY, fetch=partly)
     assert body(WEDNESDAY)["problems"] == ["hourly missing"]
+
+
+def test_a_later_run_the_same_night_seals_the_hourly_points_an_earlier_one_missed():
+    with pytest.raises(dr.NotReady, match="hourly"):
+        dr.record(ENV, print, NIGHT, Hub(), lambda _: [])
+    seal_day(tehran(THURSDAY, 3, 30))
+    assert set(body(WEDNESDAY)["hourlyAll"]) == set(dr.CODES) and body(WEDNESDAY)["problems"] == []
 
 
 def test_the_copy_made_first_wins_over_a_later_second_seal():
@@ -432,7 +448,7 @@ def test_an_evening_point_after_the_close_does_not_hide_an_afternoon_close():
 
 
 def test_hourly_points_from_older_days_do_not_hide_a_missing_day():
-    seal_day(NIGHT, fetch=every({"ts": stamp(MONDAY, 3), "sp": 1}))
+    seal_day(LAST_TRY, fetch=every({"ts": stamp(MONDAY, 3), "sp": 1}))
     assert body(WEDNESDAY)["problems"] == ["hourly missing"]
 
 

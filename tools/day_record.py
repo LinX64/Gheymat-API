@@ -36,6 +36,7 @@ METALS = (*fc.COINS, "gram")
 CODES = (*CURRENCIES, *METALS)
 METAL_CLOSE, OPENING = time(20, 45), time(8, 0)
 COMPLETE, METAL_COMPLETE = time(23, 0), time(20, 0)
+LAST_TRY = time(5, 0)
 WRONG_UNIT = math.log(2)
 MAX_REPEATS = 1 - fc.BAND
 HEADLINE_FIELDS = ("id", "first_seen", "category", "model_effect", "model_confidence")
@@ -376,6 +377,8 @@ def record(env, log, now: datetime, hub: GitHub, fetch) -> int:
         log(f"day record: {day} is sealed already, earlier files {len(files)}")
         return 0
     body = {**build(env, day, now, fetch, records, problems), "missedDays": gaps}
+    if now.astimezone(TEHRAN).time() < LAST_TRY and any(p.startswith("hourly") for p in body["problems"]):
+        raise NotReady("the hourly prices are missing, a later run tries again")
     keep({**files, day.isoformat(): sealed(body, keys)})
     raw = (OUT / f"{day}.bin").read_bytes()
     log(f"day record: {day} read back, {summary(opened(raw, keys))}, late {body['forecasts']['late']}, "
