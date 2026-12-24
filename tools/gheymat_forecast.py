@@ -339,6 +339,31 @@ def price_digits(value):
     return round(value, 2) if value >= 1 else float(f"{value:.6g}")
 
 
+def blended_forecast(code, series, returns, signal_ctx, weeks, basis_date, basis_price, method, widest):
+    try:
+        import gheymat_blend
+        pick = gheymat_blend.choose(code, series, returns, signal_ctx, weeks, basis_date, method)
+    except Exception:
+        return None
+    if pick is None:
+        return None
+    low, likely, high = (basis_price * math.exp(x) for x in pick["band"])
+    likely = apply_skill(likely, basis_price, pick["mape"], pick["naive"])
+    if not (0 < low <= likely <= high and high / low <= widest):
+        return None
+    return (low, likely, high, pick["mape"], pick["naive"], gheymat_blend.method_name(method, pick["suffix"]),
+            pick["signals"], pick["coverage"], pick["weeks"])
+
+
+def unusual_move(series, returns, basis_date, basis_price):
+    past_abs = sorted(abs(r) for b, _, r, _ in returns if b < basis_date - timedelta(days=HORIZON_DAYS))
+    latest = series.close_on_or_before(basis_date - timedelta(days=HORIZON_DAYS),
+                                       basis_date - timedelta(days=HORIZON_DAYS + TARGET_SLACK_DAYS))
+    if latest is not None and past_abs:
+        return abs(math.log(basis_price / latest[1])) > quantile(past_abs, UNUSUAL_PERCENTILE)
+    return False
+
+
 def build_forecast(code, points, today, generated_at, history_close=None, method=DEFAULT_METHOD, signal_ctx=None):
     closes = clean_series(points)
     if not closes:
@@ -379,25 +404,10 @@ def build_forecast(code, points, today, generated_at, history_close=None, method
         return None, "sanity"
     method_name, signals, cov_out, weeks_out = METHODS[method], [], cov_all, len(weeks)
     if signal_ctx is not None and method not in BLEND_METHODS and not composed:
-        try:
-            import gheymat_blend
-            pick = gheymat_blend.choose(code, series, returns, signal_ctx, weeks, basis_date, method)
-        except Exception:
-            pick = None
-        if pick is not None:
-            v_low, v_likely, v_high = (basis_price * math.exp(x) for x in pick["band"])
-            v_likely = apply_skill(v_likely, basis_price, pick["mape"], pick["naive"])
-            if 0 < v_low <= v_likely <= v_high and v_high / v_low <= widest:
-                low, likely, high = v_low, v_likely, v_high
-                mape, naive = pick["mape"], pick["naive"]
-                method_name = gheymat_blend.method_name(method, pick["suffix"])
-                signals, cov_out, weeks_out = pick["signals"], pick["coverage"], pick["weeks"]
-    past_abs = sorted(abs(r) for b, _, r, _ in returns if b < basis_date - timedelta(days=HORIZON_DAYS))
-    latest = series.close_on_or_before(basis_date - timedelta(days=HORIZON_DAYS),
-                                       basis_date - timedelta(days=HORIZON_DAYS + TARGET_SLACK_DAYS))
-    unusual = False
-    if latest is not None and past_abs:
-        unusual = abs(math.log(basis_price / latest[1])) > quantile(past_abs, UNUSUAL_PERCENTILE)
+        blended = blended_forecast(code, series, returns, signal_ctx, weeks, basis_date, basis_price, method, widest)
+        if blended is not None:
+            low, likely, high, mape, naive, method_name, signals, cov_out, weeks_out = blended
+    unusual = unusual_move(series, returns, basis_date, basis_price)
     target = basis_date + timedelta(days=HORIZON_DAYS)
     doc = {
         "code": code,

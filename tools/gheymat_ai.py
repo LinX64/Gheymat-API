@@ -147,6 +147,50 @@ def publish_coins(track_state, state_dir, write_doc, today, generated_at: str, l
         log(f"ai: coins skipped: {type(e).__name__}")
 
 
+def forecast_points(code: str, is_crypto: bool, daily: dict, load_doc) -> list[dict]:
+    if is_crypto:
+        return [{"date": p["date"], "price": p["price"]}
+                for p in (load_doc(f"v1/history/{code}") or {}).get("points", [])
+                if "date" in p and "price" in p]
+    return points_from_series(daily["codes"][code])
+
+
+def reseal_forecast(logical: str, previous: dict, live, track_state, write_doc, log) -> None:
+    confidence = forecast_confidence.safe_confidence(previous, live, previous, log)
+    reused = previous
+    if confidence is not None and confidence != previous.get("confidence"):
+        reused = {**previous, "confidence": confidence}
+    write_doc(logical, reused)
+    forecast_track.record_forecast(track_state, reused, log)
+
+
+def move_sentences(daily: dict, load_doc) -> tuple[list[str], list[str]]:
+    en_parts, fa_parts = [], []
+    for code in MOVE_CODES:
+        move = price_move(move_points(code, daily, load_doc))
+        if move and len(en_parts) < MAX_MOVE_SENTENCES:
+            en_parts.append(MOVE_SENTENCES[code][move][0])
+            fa_parts.append(MOVE_SENTENCES[code][move][1])
+    return en_parts, fa_parts
+
+
+def publish_brief(published: list[str], crypto: list[str], changes: dict, daily: dict, write_doc, load_doc,
+                  news_ids, archive_root, now: datetime, log, env) -> None:
+    featured = [c for c in published if c not in crypto]
+    en, fa = brief_text(len(featured))
+    en_parts, fa_parts = move_sentences(daily, load_doc)
+    if en_parts:
+        en, fa = " ".join(en_parts + [en]), " ".join(fa_parts + [fa])
+    previous_brief = load_doc("v1/ai/brief")
+    cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
+    brief = {"generatedAt": iso(now), "en": en, "fa": fa, "cards": cards, "forecastCodes": published,
+             **safe_summary(archive_root, previous_brief, now, log, env)}
+    if isinstance(previous_brief, dict) and all(
+            previous_brief.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
+        brief = previous_brief
+    write_doc("v1/ai/brief", brief)
+
+
 def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, news_ids=(), signal_ctx=None,
             archive_root=None, log=print, live_prices=None, env=None, crypto_codes=()) -> dict:
@@ -166,12 +210,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
             crypto_started = clock()
         limit = CRYPTO_BUDGET_SECONDS if is_crypto else budget_seconds
         over = clock() - (crypto_started if is_crypto else started) > limit
-        if is_crypto:
-            points = [{"date": p["date"], "price": p["price"]}
-                      for p in (load_doc(f"v1/history/{code}") or {}).get("points", [])
-                      if "date" in p and "price" in p]
-        else:
-            points = points_from_series(daily["codes"][code])
+        points = forecast_points(code, is_crypto, daily, load_doc)
         forecast_track.score_code(track_state, code, points, log)
         if over:
             withheld[code] = "budget"
@@ -189,13 +228,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         fresh = fc.basis_is_fresh(fc.date.fromisoformat(last["date"]), today)
         if (fresh and isinstance(previous, dict) and previous.get("method") in accepted
                 and previous.get("basis") == {"date": last["date"], "price": last["price"]}):
-            live = (live_prices or {}).get(code)
-            confidence = forecast_confidence.safe_confidence(previous, live, previous, log)
-            reused = previous
-            if confidence is not None and confidence != previous.get("confidence"):
-                reused = {**previous, "confidence": confidence}
-            write_doc(logical, reused)
-            forecast_track.record_forecast(track_state, reused, log)
+            reseal_forecast(logical, previous, (live_prices or {}).get(code), track_state, write_doc, log)
             published.append(code)
             resealed += 1
             continue
@@ -213,24 +246,7 @@ def publish(daily: dict, write_doc, load_doc, now: datetime | None = None,
         rebuilt += 1
     publish_coins(track_state, archive_root, write_doc, today, generated_at, log)
     forecast_track.flush(track_state, log)
-    featured = [c for c in published if c not in crypto]
-    en, fa = brief_text(len(featured))
-    en_parts, fa_parts = [], []
-    for code in MOVE_CODES:
-        move = price_move(move_points(code, daily, load_doc))
-        if move and len(en_parts) < MAX_MOVE_SENTENCES:
-            en_parts.append(MOVE_SENTENCES[code][move][0])
-            fa_parts.append(MOVE_SENTENCES[code][move][1])
-    if en_parts:
-        en, fa = " ".join(en_parts + [en]), " ".join(fa_parts + [fa])
-    previous_brief = load_doc("v1/ai/brief")
-    cards = [{"kind": "forecast", "code": c} for c in card_order(featured, changes)] + [{"kind": "news", "id": i} for i in list(news_ids)[:BRIEF_NEWS_CARDS]]
-    brief = {"generatedAt": generated_at, "en": en, "fa": fa, "cards": cards, "forecastCodes": published,
-             **safe_summary(archive_root, previous_brief, now, log, env)}
-    if isinstance(previous_brief, dict) and all(
-            previous_brief.get(k) == brief.get(k) for k in ("en", "fa", "cards", "forecastCodes", "summary", "icons")):
-        brief = previous_brief
-    write_doc("v1/ai/brief", brief)
+    publish_brief(published, crypto, changes, daily, write_doc, load_doc, news_ids, archive_root, now, log, env)
     return {"published": published, "rebuilt": rebuilt, "resealed": resealed, "withheld": withheld}
 
 
