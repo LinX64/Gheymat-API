@@ -142,6 +142,16 @@ jobs:
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           GHEYMAT_STATE_DIR: .feed-state
 
+      - name: Forecast learner
+        if: steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        run: timeout 12 python tools/forecast_learner.py
+        env:
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_SIGNING_KEY: ${{ secrets.GHEYMAT_SIGNING_KEY }}
+          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
+          GHEYMAT_STATE_DIR: .feed-state
+
       - name: Tidy feed state
         if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
         run: rm -rf dist/.git
