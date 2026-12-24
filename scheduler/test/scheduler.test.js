@@ -83,6 +83,8 @@ const env = {
   WORKFLOW: "w.yml",
   REF: "master",
   RECORD_REF: "develop",
+  RANGE_WORKFLOW: "range.yml",
+  RANGE_REF: "ranges",
   HOURS: "on",
   GH_DISPATCH_TOKEN: "tok",
 };
@@ -332,10 +334,9 @@ test("day record errors surface", async () => {
 });
 
 test("the range record is asked for at 00:30 and 06:30 only, on its own workflow and ref", async () => {
-  const rangeEnv = { ...env, HOURS: "off", RANGE_WORKFLOW: "range.yml", RANGE_REF: "ranges" };
   for (const [h, m] of [[0, 30], [6, 30]]) {
     const f = makeFetch([{ status: 204 }]);
-    assert.equal(await tick(rangeEnv, tehran(2026, 11, 20, h, m), f), "range-dispatched", `${h}:${m}`);
+    assert.equal(await tick({ ...env, HOURS: "off" }, tehran(2026, 11, 20, h, m), f), "range-dispatched", `${h}:${m}`);
     assert.equal(f.calls.length, 1);
     assert.equal(f.calls[0].url, "https://api.github.com/repos/o/r/actions/workflows/range.yml/dispatches");
     assert.deepEqual(JSON.parse(f.calls[0].init.body), { ref: "ranges" });
