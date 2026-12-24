@@ -1,4 +1,18 @@
 {
+  "gheymat_forecast": {
+    "file": "tools/gheymat_forecast.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_forecast.py"
+    ]
+  },
+  "gheymat_blend": {
+    "file": "tools/gheymat_blend.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_blend.py"
+    ]
+  },
   "crypto_markets": {
     "file": "tools/crypto_markets.py",
     "minimum": 100,
