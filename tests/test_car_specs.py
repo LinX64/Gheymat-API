@@ -38,6 +38,7 @@ def test_every_value_is_in_range_and_of_the_right_type():
             assert set(gearbox) <= {"type", "speeds"} and gearbox["type"] in GEARBOXES
             speeds = gearbox.get("speeds", 1)
             assert type(speeds) is int and 1 <= speeds <= 10
+            assert gearbox["type"] != "ev" or not {"engineL", "cylinders", "turbo", "fuelL100"} & set(specs)
 
 
 def test_every_row_has_an_open_source_that_is_credited():
