@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-import gheymat_snapshot
+import feed_history
 import rebuild_long_history as r
 
 YEARS = range(1978, 2018)
@@ -29,7 +29,7 @@ def _publish(tmp_path, codes, world=None, units=None) -> dict:
     archive.write_text(json.dumps([{"ab": c, "ps": _series(_dollar())} for c in codes]), encoding="utf-8")
     if world is not None:
         (tmp_path / "world_rates.json").write_text(json.dumps(world), encoding="utf-8")
-    gheymat_snapshot.write_long_history(tmp_path, archive, units)
+    feed_history.write_long_history(tmp_path, archive, units)
     return {c: json.loads((tmp_path / "v1" / "longhistory" / c).read_text(encoding="utf-8")) for c in codes}
 
 

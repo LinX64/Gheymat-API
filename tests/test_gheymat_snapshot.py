@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 import pytest
 import requests
 
+import feed_guard
+import feed_history
+import feed_publish
+import feed_sources
+
 SPEC = importlib.util.spec_from_file_location(
     "gheymat_snapshot", pathlib.Path(__file__).resolve().parents[1] / "tools" / "gheymat_snapshot.py")
 mod = importlib.util.module_from_spec(SPEC)
@@ -13,7 +18,7 @@ SPEC.loader.exec_module(mod)
 
 @pytest.fixture(autouse=True)
 def no_repairs(monkeypatch, tmp_path):
-    monkeypatch.setattr(mod, "INTRADAY_REPAIRS", tmp_path / "no-repairs.json")
+    monkeypatch.setattr(feed_history, "INTRADAY_REPAIRS", tmp_path / "no-repairs.json")
 
 
 RAW = {
@@ -25,7 +30,7 @@ RAW = {
 
 
 def test_build_snapshot_maps_currency_coin_gold_and_crypto():
-    snap = mod.build_snapshot(RAW, mod.load_instruments())
+    snap = feed_sources.build_snapshot(RAW, mod.load_instruments())
     by = {r["code"]: r for r in snap["rates"]}
     assert by["usd"]["buy"] == 265000 and by["usd"]["sell"] == 265200
     assert by["jpy"]["unit"] == 10
@@ -39,7 +44,7 @@ def test_build_snapshot_maps_currency_coin_gold_and_crypto():
 
 
 def test_refuses_thin_payload():
-    snap = mod.build_snapshot({"usd1": "1", "usd2": "1"}, mod.load_instruments())
+    snap = feed_sources.build_snapshot({"usd1": "1", "usd2": "1"}, mod.load_instruments())
     assert len(snap["rates"]) < 29
 
 
@@ -48,24 +53,24 @@ def test_build_snapshot_never_produces_computed_rows():
     computed_codes = {i["code"] for i in instruments if i.get("computed")}
     assert computed_codes == {"pln", "nzd", "krw", "mxn", "zar", "idr", "czk", "huf", "gel", "uzs", "tjs", "kzt", "php", "vnd", "pkr",
                               "bdt", "ron", "bgn", "isk", "brl", "ars", "kgs", "tmt", "syp"}
-    snap = mod.build_snapshot(RAW, instruments)
+    snap = feed_sources.build_snapshot(RAW, instruments)
     assert {r["code"] for r in snap["rates"]}.isdisjoint(computed_codes)
 
 
 def test_floor_check_count_is_unaffected_by_computed_instruments_being_in_the_table():
     instruments = mod.load_instruments()
     direct_only = [i for i in instruments if not i.get("computed")]
-    with_computed = mod.build_snapshot(RAW, instruments)["rates"]
-    direct_count = mod.build_snapshot(RAW, direct_only)["rates"]
+    with_computed = feed_sources.build_snapshot(RAW, instruments)["rates"]
+    direct_count = feed_sources.build_snapshot(RAW, direct_only)["rates"]
     assert len(with_computed) == len(direct_count)
 
 
 def test_parse_converter_table_coerces_and_rejects_non_dict():
-    assert mod.parse_converter_table({"EUR": 1, "PLN": "4.36856", "bad": "x", "USD": None}) == {
+    assert feed_sources.parse_converter_table({"EUR": 1, "PLN": "4.36856", "bad": "x", "USD": None}) == {
         "EUR": 1.0, "PLN": 4.36856}
-    assert mod.parse_converter_table([1, 2, 3]) is None
-    assert mod.parse_converter_table("nope") is None
-    assert mod.parse_converter_table(None) is None
+    assert feed_sources.parse_converter_table([1, 2, 3]) is None
+    assert feed_sources.parse_converter_table("nope") is None
+    assert feed_sources.parse_converter_table(None) is None
 
 
 class _FakeResponse:
@@ -99,19 +104,19 @@ class _FakeSession:
 
 def test_fetch_converter_sends_xhr_headers_with_no_token_and_no_content_type():
     session = _FakeSession(_FakeResponse(200, {"EUR": 1, "PLN": 4.36856}))
-    table = mod.fetch_converter(session)
+    table = feed_sources.fetch_converter(session)
     assert table == {"EUR": 1.0, "PLN": 4.36856}
     url, headers, timeout = session.posts[0]
-    assert url == f"{mod.BASE}/converter" and timeout == 20
+    assert url == f"{feed_sources.BASE}/converter" and timeout == 20
     assert headers["x-requested-with"] == "XMLHttpRequest"
     assert "content-type" not in headers
     assert len(session.posts) == 1 and len(session.posts[0]) == 3
 
 
 def test_fetch_converter_returns_none_and_logs_on_http_error_non_json_or_non_dict_body(capsys):
-    assert mod.fetch_converter(_FakeSession(_FakeResponse(403))) is None
-    assert mod.fetch_converter(_FakeSession(_FakeResponse(200, json_error=True))) is None
-    assert mod.fetch_converter(_FakeSession(_FakeResponse(200, [1, 2, 3]))) is None
+    assert feed_sources.fetch_converter(_FakeSession(_FakeResponse(403))) is None
+    assert feed_sources.fetch_converter(_FakeSession(_FakeResponse(200, json_error=True))) is None
+    assert feed_sources.fetch_converter(_FakeSession(_FakeResponse(200, [1, 2, 3]))) is None
     err = capsys.readouterr().err
     assert err.count("converter:") == 3
 
@@ -121,7 +126,7 @@ COMPUTED_INSTRUMENTS = [i for i in mod.load_instruments() if i.get("computed")]
 
 def test_compute_cross_rates_formula_and_per_key_skip():
     table = {"EUR": 1.0, "PLN": 4.36856, "HUF": 0.0, "ZAR": -1.0}
-    rates = mod.compute_cross_rates(table, 294600, 294800, COMPUTED_INSTRUMENTS)
+    rates = feed_sources.compute_cross_rates(table, 294600, 294800, COMPUTED_INSTRUMENTS)
     by = {r["code"]: r for r in rates}
     assert set(by) == {"pln"}
     assert by["pln"]["computed"] is True and by["pln"]["price"] is None
@@ -160,7 +165,7 @@ def test_pound_rate_is_refreshed_once_in_six_hours_and_survives_a_failure(tmp_pa
     mod.refresh_pound_rate(session, tmp_path, POUND_NOW + 3600)
     assert session.calls == 1
     mod.refresh_pound_rate(_PoundSession(None), tmp_path, POUND_NOW + 25000)
-    assert mod.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
+    assert feed_sources.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
 
 
 def test_reading_the_pound_rate_never_asks_the_network(tmp_path, monkeypatch):
@@ -168,17 +173,17 @@ def test_reading_the_pound_rate_never_asks_the_network(tmp_path, monkeypatch):
     monkeypatch.setattr(mod.time, "time", lambda: POUND_NOW)
     instruments = [i for i in mod.load_instruments() if i["code"] in ("syp", "kgs")]
     direct = [{"code": "eur", "buy": 294600, "sell": 294800}]
-    rows = mod.fetch_computed_rates(None, direct, instruments, lambda s: {"EUR": 1.0, "KGS": 93.3})
+    rows = feed_sources.fetch_computed_rates(None, direct, instruments, lambda s: {"EUR": 1.0, "KGS": 93.3})
     assert [r["code"] for r in rows] == ["kgs"]
 
 
 def test_a_stale_or_out_of_range_pound_file_is_ignored(tmp_path):
     mod.refresh_pound_rate(_PoundSession(13872.5), tmp_path, POUND_NOW)
-    assert mod.pound_rate(tmp_path, POUND_NOW) is None
+    assert feed_sources.pound_rate(tmp_path, POUND_NOW) is None
     mod.refresh_pound_rate(_PoundSession(130.54), tmp_path, POUND_NOW + 25000)
-    assert mod.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
-    assert mod.pound_rate(tmp_path, POUND_NOW + 9 * 86400) is None
-    assert mod.pound_rate(None, POUND_NOW) is None
+    assert feed_sources.pound_rate(tmp_path, POUND_NOW + 25000) == 130.54
+    assert feed_sources.pound_rate(tmp_path, POUND_NOW + 9 * 86400) is None
+    assert feed_sources.pound_rate(None, POUND_NOW) is None
 
 
 def test_the_pound_attempt_is_saved_before_the_request(tmp_path):
@@ -186,7 +191,7 @@ def test_the_pound_attempt_is_saved_before_the_request(tmp_path):
 
     class Checking(_PoundSession):
         def get(self, url, timeout=None):
-            seen.append(mod.json.loads((tmp_path / mod.POUND_FILE).read_text(encoding="utf-8"))["tried"])
+            seen.append(feed_guard.json.loads((tmp_path / feed_sources.POUND_FILE).read_text(encoding="utf-8"))["tried"])
             return super().get(url, timeout)
 
     mod.refresh_pound_rate(Checking(130.54), tmp_path, POUND_NOW)
@@ -199,23 +204,23 @@ def test_an_unwritable_state_folder_never_raises(tmp_path):
     session = _PoundSession(130.54)
     mod.refresh_pound_rate(session, blocked, POUND_NOW)
     assert session.calls == 0
-    assert mod.pound_rate(blocked, POUND_NOW) is None
+    assert feed_sources.pound_rate(blocked, POUND_NOW) is None
 
 
 def test_the_pound_row_never_uses_the_converter_value(monkeypatch):
-    monkeypatch.setattr(mod, "pound_rate", lambda *args: None)
+    monkeypatch.setattr(feed_sources, "pound_rate", lambda *args: None)
     instruments = [i for i in mod.load_instruments() if i["code"] in ("syp", "kgs")]
     direct = [{"code": "eur", "buy": 294600, "sell": 294800}]
     table = {"EUR": 1.0, "SYP": 13872.5, "KGS": 93.3}
-    assert [r["code"] for r in mod.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))] == ["kgs"]
-    monkeypatch.setattr(mod, "pound_rate", lambda *args: 130.54)
-    rows = {r["code"]: r for r in mod.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))}
+    assert [r["code"] for r in feed_sources.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))] == ["kgs"]
+    monkeypatch.setattr(feed_sources, "pound_rate", lambda *args: 130.54)
+    rows = {r["code"]: r for r in feed_sources.fetch_computed_rates(None, direct, instruments, lambda s: dict(table))}
     assert (rows["syp"]["buy"], rows["syp"]["sell"]) == (2257, 2258)
 
 
 def test_compute_cross_rates_carries_unrounded_buy_raw_sell_raw():
     table = {"EUR": 1.0, "PLN": 4.36856}
-    rates = mod.compute_cross_rates(table, 294600, 294800, COMPUTED_INSTRUMENTS)
+    rates = feed_sources.compute_cross_rates(table, 294600, 294800, COMPUTED_INSTRUMENTS)
     pln = next(r for r in rates if r["code"] == "pln")
     k = 1.0 / 4.36856
     assert pln["buyRaw"] == pytest.approx(294600 * k)
@@ -227,16 +232,16 @@ def test_compute_cross_rates_carries_unrounded_buy_raw_sell_raw():
 
 def test_compute_cross_rates_skips_non_finite_rate_without_crashing():
     table = {"EUR": 1.0, "PLN": float("nan"), "HUF": float("inf")}
-    rates = mod.compute_cross_rates(table, 294600, 294800, COMPUTED_INSTRUMENTS)
+    rates = feed_sources.compute_cross_rates(table, 294600, 294800, COMPUTED_INSTRUMENTS)
     assert rates == []
 
 
 def test_compute_cross_rates_drops_everything_without_a_eur_quote_or_a_good_pivot():
     table = {"EUR": 1.0, "PLN": 4.36856}
-    assert mod.compute_cross_rates(table, None, 294800, COMPUTED_INSTRUMENTS) == []
-    assert mod.compute_cross_rates(table, 294600, None, COMPUTED_INSTRUMENTS) == []
+    assert feed_sources.compute_cross_rates(table, None, 294800, COMPUTED_INSTRUMENTS) == []
+    assert feed_sources.compute_cross_rates(table, 294600, None, COMPUTED_INSTRUMENTS) == []
     rebased = {"EUR": 0.9, "PLN": 4.36856}
-    assert mod.compute_cross_rates(rebased, 294600, 294800, COMPUTED_INSTRUMENTS) == []
+    assert feed_sources.compute_cross_rates(rebased, 294600, 294800, COMPUTED_INSTRUMENTS) == []
 
 
 def test_fetch_computed_rates_skips_the_network_call_when_eur_quote_is_unusable():
@@ -248,27 +253,27 @@ def test_fetch_computed_rates_skips_the_network_call_when_eur_quote_is_unusable(
         return {"EUR": 1.0, "PLN": 4.36856}
 
     no_eur = [{"code": "usd", "buy": 1, "sell": 2}]
-    assert mod.fetch_computed_rates(None, no_eur, instruments, fetcher=fake) == [] and calls == []
+    assert feed_sources.fetch_computed_rates(None, no_eur, instruments, fetcher=fake) == [] and calls == []
     thin_eur = [{"code": "eur", "buy": None, "sell": None}]
-    assert mod.fetch_computed_rates(None, thin_eur, instruments, fetcher=fake) == [] and calls == []
+    assert feed_sources.fetch_computed_rates(None, thin_eur, instruments, fetcher=fake) == [] and calls == []
 
 
 def test_fetch_computed_rates_end_to_end_with_an_injected_table():
     instruments = mod.load_instruments()
     direct = [{"code": "eur", "buy": 294600, "sell": 294800}]
     table = {"EUR": 1.0, "PLN": 4.36856}
-    rates = mod.fetch_computed_rates(None, direct, instruments, fetcher=lambda session: table)
+    rates = feed_sources.fetch_computed_rates(None, direct, instruments, fetcher=lambda session: table)
     assert [r["code"] for r in rates] == ["pln"]
-    assert mod.fetch_computed_rates(None, direct, instruments, fetcher=lambda session: None) == []
+    assert feed_sources.fetch_computed_rates(None, direct, instruments, fetcher=lambda session: None) == []
 
 
 def test_merge_rates_reorders_to_instrument_table_order_and_is_a_noop_when_empty():
     instruments = mod.load_instruments()
     direct = [{"code": "usd"}, {"code": "qar"}, {"code": "btc"}]
     computed = [{"code": "huf"}, {"code": "pln"}]
-    merged = mod.merge_rates(direct, computed, instruments)
+    merged = feed_sources.merge_rates(direct, computed, instruments)
     assert [r["code"] for r in merged] == ["usd", "qar", "pln", "huf", "btc"]
-    assert mod.merge_rates(direct, [], instruments) is direct
+    assert feed_sources.merge_rates(direct, [], instruments) is direct
 
 
 def test_intraday_skips_computed_rows(tmp_path):
@@ -282,12 +287,12 @@ def test_intraday_skips_computed_rows(tmp_path):
 
 
 def test_intraday_appends_and_trims(tmp_path):
-    snap = mod.build_snapshot(RAW, mod.load_instruments())
+    snap = feed_sources.build_snapshot(RAW, mod.load_instruments())
     now = mod.datetime.now(mod.timezone.utc)
     stamp = lambda d: (now - d).strftime("%Y-%m-%dT%H:%M:%SZ")
-    recent = stamp(mod.timedelta(hours=1))
+    recent = stamp(feed_history.timedelta(hours=1))
     old = {"code": "usd", "days": 7, "points": [
-        {"ts": stamp(mod.timedelta(days=30)), "buy": 1, "sell": 2, "price": None},
+        {"ts": stamp(feed_history.timedelta(days=30)), "buy": 1, "sell": 2, "price": None},
         {"ts": recent, "buy": 264000, "sell": 264200, "price": None},
     ]}
     (tmp_path / "v1" / "intraday").mkdir(parents=True)
@@ -303,7 +308,7 @@ FIXTURE = pathlib.Path(__file__).resolve().parent / "fixtures" / "archive-2020-0
 
 
 def test_parse_archive_fixture():
-    shown, values = mod.parse_archive(FIXTURE.read_text(encoding="utf-8"))
+    shown, values = feed_sources.parse_archive(FIXTURE.read_text(encoding="utf-8"))
     assert shown == "2020-03-20"
     assert values["usd"] == (16000, 16100)
     assert values["emami"] == (6000000, 6200000)
@@ -321,21 +326,21 @@ def test_fill_days_stops_on_identical_payload_run():
         calls.append(date)
         return date, same
 
-    got = mod.fill_days(None, daily, dates, pace=0, fetcher=fake)
-    assert got == 0 and len(calls) == mod.BLOCK_RUN + 1
+    got = feed_history.fill_days(None, daily, dates, pace=0, fetcher=fake)
+    assert got == 0 and len(calls) == feed_history.BLOCK_RUN + 1
     assert daily["codes"] == {}
 
 
 def test_backfill_dates_walk_back_from_earliest_known():
     daily = {"start": "2012-10-09", "codes": {"usd": {"2020-03-20": [1, 2], "2020-03-19": [1, 2]}}}
-    assert mod.backfill_dates(daily, 3) == ["2020-03-18", "2020-03-17", "2020-03-16"]
+    assert feed_history.backfill_dates(daily, 3) == ["2020-03-18", "2020-03-17", "2020-03-16"]
     daily["start"] = "2020-03-18"
-    assert mod.backfill_dates(daily, 5) == ["2020-03-18"]
+    assert feed_history.backfill_dates(daily, 5) == ["2020-03-18"]
 
 
 def test_history_files_from_daily(tmp_path):
     daily = {"start": "2012-10-09", "codes": {"usd": {"2020-03-20": [16000, 16100], "2020-03-19": [15900, 16000]}}}
-    assert mod.write_history_files(tmp_path, daily) == 1
+    assert feed_history.write_history_files(tmp_path, daily) == 1
     h = __import__("json").loads((tmp_path / "v1" / "history" / "usd").read_text(encoding="utf-8"))
     assert [p["date"] for p in h["points"]] == ["2020-03-19", "2020-03-20"] and h["points"][-1]["price"] == 16100.0
 
@@ -367,28 +372,28 @@ def test_write_seals_at_the_opaque_path_and_the_state_reads_back(tmp_path):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     import gheymat_seal as gs
     sealer = gs.Sealer(os.urandom(32), Ed25519PrivateKey.generate())
-    mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = tmp_path, sealer, False
+    feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = tmp_path, sealer, False
     try:
         daily = {"start": "2012-10-09", "codes": {"usd": {"2020-03-20": [16000, 16100]}}}
-        mod.save_daily(tmp_path, daily)
+        feed_history.save_daily(tmp_path, daily)
         assert not (tmp_path / "v1" / "daily.json").exists()
         assert (tmp_path / sealer.opaque_path("v1/daily.json")).exists()
         assert gs.load_published(tmp_path, "v1/daily.json", sealer) == daily
         assert mod.load_daily(tmp_path) == daily
-        snap = mod.build_snapshot(RAW, mod.load_instruments())
+        snap = feed_sources.build_snapshot(RAW, mod.load_instruments())
         assert mod.append_intraday(tmp_path, snap) == len(snap["rates"])
         assert not (tmp_path / "v1" / "intraday" / "usd").exists()
         assert mod.append_intraday(tmp_path, snap) == 0
         later_ts = (mod.datetime.strptime(snap["fetchedAt"], "%Y-%m-%dT%H:%M:%SZ")
-                    + mod.timedelta(minutes=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    + feed_history.timedelta(minutes=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
         later = dict(snap, fetchedAt=later_ts)
         assert mod.append_intraday(tmp_path, later) == len(snap["rates"])
         usd = gs.load_published(tmp_path, "v1/intraday/usd", sealer)
         assert [p["ts"] for p in usd["points"]] == [snap["fetchedAt"], later_ts]
-        mod.SEALER = gs.Sealer(os.urandom(32), Ed25519PrivateKey.generate())
-        assert mod.load_daily(tmp_path) == {"start": mod.ARCHIVE_START, "codes": {}}
+        feed_publish.SEALER = gs.Sealer(os.urandom(32), Ed25519PrivateKey.generate())
+        assert mod.load_daily(tmp_path) == {"start": feed_history.ARCHIVE_START, "codes": {}}
     finally:
-        mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = None, None, True
+        feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = None, None, True
 
 
 def test_stale_plain_state_is_removed_once_plain_files_are_off(tmp_path):
@@ -401,16 +406,16 @@ def test_stale_plain_state_is_removed_once_plain_files_are_off(tmp_path):
     plain = tmp_path / "v1" / "daily.json"
     plain.parent.mkdir(parents=True)
     plain.write_text(json.dumps(stale), encoding="utf-8")
-    mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = tmp_path, sealer, False
+    feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = tmp_path, sealer, False
     try:
         assert mod.load_daily(tmp_path) == stale
-        mod.save_daily(tmp_path, fresh)
+        feed_history.save_daily(tmp_path, fresh)
         assert not plain.exists()
         assert mod.load_daily(tmp_path) == fresh
-        mod.save_daily(tmp_path, stale)
+        feed_history.save_daily(tmp_path, stale)
         assert mod.load_daily(tmp_path) == stale and not plain.exists()
     finally:
-        mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = None, None, True
+        feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = None, None, True
 
 
 def test_archive_guard_refuses_a_shrunken_state(tmp_path):
@@ -418,7 +423,7 @@ def test_archive_guard_refuses_a_shrunken_state(tmp_path):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     import gheymat_seal as gs
     sealer = gs.Sealer(os.urandom(32), Ed25519PrivateKey.generate())
-    mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = tmp_path, sealer, False
+    feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = tmp_path, sealer, False
     try:
         small = {"start": "2012-10-09", "codes": {"usd": {f"2020-01-{d:02d}": [1, 2] for d in range(1, 10)}}}
         assert mod.archive_shrank(tmp_path, small) is None
@@ -432,7 +437,7 @@ def test_archive_guard_refuses_a_shrunken_state(tmp_path):
         mod.write(tmp_path / "health", {"ok": True, "archiveDays": "4000"})
         assert mod.archive_shrank(tmp_path, small) is None
     finally:
-        mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = None, None, True
+        feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = None, None, True
 
 
 def test_hansha_mark_is_the_newest_first_point():
@@ -449,7 +454,7 @@ def test_hansha_mark_is_the_newest_first_point():
 
 
 def test_write_is_atomic_and_leaves_no_temp_file(tmp_path, monkeypatch):
-    mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = tmp_path, None, True
+    feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = tmp_path, None, True
     try:
         target = tmp_path / "v1" / "doc"
         mod.write(target, {"a": 1})
@@ -463,7 +468,7 @@ def test_write_is_atomic_and_leaves_no_temp_file(tmp_path, monkeypatch):
             mod.write(target, {"a": 2})
         assert target.read_text(encoding="utf-8") == '{"a":1}'
     finally:
-        mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = None, None, True
+        feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = None, None, True
 
 
 def _news_sealer(monkeypatch):
@@ -480,7 +485,7 @@ def test_news_only_without_sealer_returns_4(tmp_path, monkeypatch, capsys):
     try:
         assert mod.news_only(tmp_path) == 4
     finally:
-        mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = None, None, True
+        feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = None, None, True
     assert "news:" in capsys.readouterr().err
 
 
@@ -508,7 +513,7 @@ def test_news_only_reports_refreshed_only_when_the_check_time_advances(tmp_path,
         assert mod.news_only(tmp_path) == 5
         assert "ZeroDivisionError" in capsys.readouterr().err
     finally:
-        mod._DIST_ROOT, mod.SEALER, mod.PLAIN_ALSO = None, None, True
+        feed_publish._DIST_ROOT, feed_publish.SEALER, feed_publish.PLAIN_ALSO = None, None, True
 
 
 def _eur(buy, sell):
@@ -520,19 +525,19 @@ def test_bonbast_eur_row_ignores_other_sources():
         {"source": "hansha", "rates": [_eur(300000, 300200)]},
         {"source": "bonbast", "rates": [_eur(294600, 294800)]},
     ]
-    row = mod.bonbast_eur_row(results)
+    row = feed_sources.bonbast_eur_row(results)
     assert row["buy"] == 294600 and row["sell"] == 294800
 
 
 def test_bonbast_eur_row_missing_without_that_source_or_a_usable_row():
-    assert mod.bonbast_eur_row([{"source": "hansha", "rates": [_eur(300000, 300200)]}]) is None
-    assert mod.bonbast_eur_row([{"source": "bonbast", "rates": [_eur(None, None)]}]) is None
+    assert feed_sources.bonbast_eur_row([{"source": "hansha", "rates": [_eur(300000, 300200)]}]) is None
+    assert feed_sources.bonbast_eur_row([{"source": "bonbast", "rates": [_eur(None, None)]}]) is None
 
 
 def test_cross_rate_pivot_prefers_the_run_own_bonbast_eur():
     results = [{"source": "hansha", "rates": [_eur(300000, 300200)]},
                {"source": "bonbast", "rates": [_eur(294600, 294800)]}]
-    row = mod.cross_rate_pivot(None, results, [], 0.0, fetch=lambda *a, **k: pytest.fail("no extra fetch"))
+    row = feed_sources.cross_rate_pivot(None, results, [], 0.0, fetch=lambda *a, **k: pytest.fail("no extra fetch"))
     assert row["sell"] == 294800
 
 
@@ -544,10 +549,10 @@ def test_cross_rate_pivot_fetches_bonbast_when_the_run_had_only_the_other_source
         fetched.append(name)
         return {"source": "bonbast", "fetchedAt": "x", "rates": [_eur(294600, 294800)]}
 
-    row = mod.cross_rate_pivot(None, [{"source": "hansha", "rates": [_eur(300000, 300200)]}], [], 0.0, fetch=fake)
+    row = feed_sources.cross_rate_pivot(None, [{"source": "hansha", "rates": [_eur(300000, 300200)]}], [], 0.0, fetch=fake)
     assert fetched == ["bonbast"] and row["sell"] == 294800
 
 
 def test_cross_rate_pivot_is_none_when_bonbast_is_blocked(monkeypatch):
     monkeypatch.setattr(mod.live_guard, "effective_order", lambda order, *a, **k: [])
-    assert mod.cross_rate_pivot(None, [{"source": "hansha", "rates": [_eur(300000, 300200)]}], [], 0.0) is None
+    assert feed_sources.cross_rate_pivot(None, [{"source": "hansha", "rates": [_eur(300000, 300200)]}], [], 0.0) is None

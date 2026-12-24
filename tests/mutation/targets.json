@@ -53,41 +53,6 @@
       "tests/test_crypto_history.py"
     ]
   },
-  "history_files": {
-    "file": "tools/gheymat_snapshot.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_limits_history.py",
-      "tests/test_archive_closes.py",
-      "tests/test_sources.py"
-    ],
-    "names": [
-      "ARCHIVE_START",
-      "BLOCK_RUN",
-      "_cells",
-      "parse_archive",
-      "ARCHIVE_GUARD_DAYS",
-      "load_daily",
-      "archive_shrank",
-      "live_prices_for",
-      "crypto_prices_for",
-      "known_dates",
-      "merge_day",
-      "fill_days",
-      "recent_missing_dates",
-      "backfill_dates",
-      "write_history_files",
-      "write_long_history",
-      "INTRADAY_DAYS",
-      "_utc_stamp",
-      "load_repairs",
-      "drop_repaired_points",
-      "INTRADAY_MIN_GAP",
-      "_gap_seconds",
-      "append_intraday",
-      "history_step"
-    ]
-  },
   "live_guard": {
     "file": "tools/live_guard.py",
     "minimum": 100,
@@ -156,31 +121,57 @@
       "tests/test_window_scripts.py"
     ]
   },
-  "price_holds": {
-    "file": "tools/gheymat_snapshot.py",
+  "feed_history": {
+    "file": "tools/feed_history.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_history.py",
+      "tests/test_archive_closes.py",
+      "tests/test_sources.py"
+    ],
+    "names": [
+      "ARCHIVE_START",
+      "BLOCK_RUN",
+      "ARCHIVE_GUARD_DAYS",
+      "load_daily",
+      "archive_shrank",
+      "live_prices_for",
+      "crypto_prices_for",
+      "known_dates",
+      "merge_day",
+      "fill_days",
+      "recent_missing_dates",
+      "backfill_dates",
+      "write_history_files",
+      "write_long_history",
+      "INTRADAY_DAYS",
+      "_utc_stamp",
+      "load_repairs",
+      "drop_repaired_points",
+      "INTRADAY_MIN_GAP",
+      "_gap_seconds",
+      "append_intraday",
+      "history_step"
+    ]
+  },
+  "feed_sources": {
+    "file": "tools/feed_sources.py",
     "minimum": 100,
     "tests": [
       "tests/test_limits_sources.py",
+      "tests/test_limits_history.py",
       "tests/test_limits_price_guard.py",
       "tests/test_price_guard.py",
       "tests/test_live_first.py",
-      "tests/test_gheymat_snapshot.py"
+      "tests/test_gheymat_snapshot.py",
+      "tests/test_sources.py"
     ],
     "names": [
+      "_cells",
+      "parse_archive",
       "_sell_of",
       "_shared_usable",
-      "_wild",
       "_level",
-      "load_guard_state",
-      "save_guard_state",
-      "price_conflicts",
-      "price_holds",
-      "hold_can_end",
-      "note_carried",
-      "WILD_FACTOR",
-      "HOLD_SECONDS",
-      "HOLD_GAP_SECONDS",
-      "STALE_CARRY_SECONDS",
       "parse_converter_table",
       "compute_cross_rates",
       "bonbast_eur_row",
@@ -193,22 +184,6 @@
       "POUND_SECONDS",
       "POUND_MAX_AGE",
       "POUND_RANGE",
-      "_lone_value_passes",
-      "_nearest_source"
-    ]
-  },
-  "price_compare": {
-    "file": "tools/gheymat_snapshot.py",
-    "minimum": 100,
-    "tests": [
-      "tests/test_limits_sources.py",
-      "tests/test_limits_price_guard.py",
-      "tests/test_price_guard.py",
-      "tests/test_live_first.py",
-      "tests/test_gheymat_snapshot.py",
-      "tests/test_sources.py"
-    ],
-    "names": [
       "to_int",
       "build_snapshot",
       "normalize_ts",
@@ -220,6 +195,34 @@
       "MIN_DIRECT",
       "STALE_SOURCE_SECONDS",
       "FUTURE_SLACK_SECONDS",
+      "compute_rates",
+      "add_tickers",
+      "quoted_values"
+    ]
+  },
+  "feed_guard": {
+    "file": "tools/feed_guard.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_price_guard.py",
+      "tests/test_price_guard.py",
+      "tests/test_live_first.py",
+      "tests/test_gheymat_snapshot.py"
+    ],
+    "names": [
+      "_wild",
+      "load_guard_state",
+      "save_guard_state",
+      "price_conflicts",
+      "price_holds",
+      "hold_can_end",
+      "note_carried",
+      "WILD_FACTOR",
+      "HOLD_SECONDS",
+      "HOLD_GAP_SECONDS",
+      "STALE_CARRY_SECONDS",
+      "_lone_value_passes",
+      "_nearest_source",
       "check_divergence",
       "count_apart",
       "core_fingerprint",
@@ -233,10 +236,17 @@
       "guard_results",
       "drop_conflicts",
       "carry_over",
-      "compute_rates",
-      "guard_computed",
-      "add_tickers",
-      "quoted_values",
+      "guard_computed"
+    ]
+  },
+  "feed_floor": {
+    "file": "tools/gheymat_snapshot.py",
+    "minimum": 100,
+    "tests": [
+      "tests/test_limits_sources.py",
+      "tests/test_live_first.py"
+    ],
+    "names": [
       "refusal"
     ]
   }
