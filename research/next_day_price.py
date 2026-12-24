@@ -14,7 +14,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from statistics import StatisticsError, correlation, fmean
+from statistics import StatisticsError, correlation, fmean, median
 
 import requests
 
@@ -465,12 +465,35 @@ def gather(command: str, env, now: float) -> dict:
         return prepare(feed.result(), record.result()) | {"candles": candles, "gold": gold and gold.result()}
 
 
+def close_gaps(recorded: dict, codes: dict) -> dict:
+    found: dict = {}
+    for code, by_day in recorded.items():
+        for day, points in by_day.items():
+            for name, shift, side in (("sell", 0, 1), ("buy", 0, 0), ("dayBefore", -1, 1), ("dayAfter", 1, 1)):
+                pair = codes[code].get((day + shift * DAY).isoformat())
+                if pair and pair[side]:
+                    gap = abs(points[-1][1] / pair[side] - 1)
+                    for group in ("all", code, day.strftime("%Y-%m")):
+                        found.setdefault(group, {}).setdefault(name, []).append(gap)
+    return {group: {name: {"n": len(gaps), "equal": fmean(g < 1e-9 for g in gaps), "median": median(gaps),
+                           "within1": fmean(g <= 0.01 for g in gaps)} for name, gaps in sides.items()}
+            for group, sides in found.items()}
+
+
+def trial_call(now: float) -> str:
+    end = int(now // ch.HOUR) * ch.HOUR - ch.HOUR
+    try:
+        resp = requests.get(ch.endpoints.CHECK_CANDLES, timeout=(5, 15), headers=HEADERS, allow_redirects=False,
+                            params={"symbol": "USDTIRT", "resolution": "60", "from": end - 3 * ch.HOUR, "to": end})
+        kind = resp.headers.get("Content-Type", "").split(";")[0]
+        return f"{resp.status_code} {kind} {str(resp.json().get('s')) if kind.endswith('json') else ''}"
+    except (requests.RequestException, ValueError) as e:
+        return type(e).__name__
+
+
 def record(data: dict, log) -> dict:
-    now = int(time.time() // ch.HOUR) * ch.HOUR
-    body = one_page(requests, now - 4 * ch.HOUR, now - ch.HOUR)
-    answered = bool(body and body.get("t"))
-    log(f"study: one trial call {'answered' if answered else 'refused'}")
-    return record_checks(data) | {"answered": answered}
+    return record_checks(data) | {"closeGaps": close_gaps(data["recorded"], data["codes"]),
+                                  "trial": trial_call(time.time())}
 
 
 def rehearse(data: dict, log) -> dict:
