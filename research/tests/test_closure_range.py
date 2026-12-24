@@ -166,6 +166,23 @@ def test_the_job_scores_once_on_the_counted_input_and_logs_only_a_status(tmp_pat
     assert all(line.startswith("study: ") and "." not in line for line in lines)
 
 
+@pytest.mark.parametrize("owner", [{}, {cr.OWNER_KEY: ""}, {cr.OWNER_KEY: "AAAA"}, {cr.OWNER_KEY: "not a key"}])
+def test_without_a_valid_owner_key_nothing_is_scored(tmp_path, monkeypatch, owner):
+    monkeypatch.chdir(tmp_path)
+    source, good, scored, lines = tmp_path / "in.json", "CQ" + "A" * 41 + "=", [], []
+    source.write_text("{}")
+    monkeypatch.setattr(cr, "INPUT_HASH", cr.hash_of({}))
+    monkeypatch.setattr(cr, "score", scored.append)
+
+    def go(env):
+        return cr.main(["run", str(source)], env, lines.append, lambda env: None)
+
+    with pytest.raises(cr.Unscored):
+        cr.expect_owner_key(owner)
+    assert go({cr.STUDY_KEY: good, **owner}) == 1 and lines[0] == "study: failed (Unscored)" and not scored
+    assert go({cr.OWNER_KEY: good}) == 0 and scored == [{}]
+
+
 @pytest.mark.parametrize("count, stops", [(0, False), (1, True), (None, True)])
 def test_only_a_clear_zero_lets_the_run_start(count, stops):
     class Http:

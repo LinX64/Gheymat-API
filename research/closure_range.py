@@ -315,6 +315,11 @@ def rehearse(codes: dict) -> dict:
     return {}
 
 
+def expect_owner_key(env) -> None:
+    if not nd.accuracy_report.valid_public_key((env.get(OWNER_KEY) or "").strip()):
+        raise Unscored("no valid owner key")
+
+
 def expect_first_run(env, http=requests) -> None:
     resp = http.get(f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/actions/artifacts",
                     params={"name": RUN_ARTIFACT, "per_page": 1}, timeout=(5, 30),
@@ -344,6 +349,7 @@ def main(argv=None, env=None, log=print, first=expect_first_run) -> int:
         if command == "fetch":
             return nd.fetch(env, Path(source), log)
         if command == "run":
+            expect_owner_key(env)
             first(env)
         body = COMMANDS[command](json.loads(Path(source).read_text(encoding="utf-8")))
     except (Exception, SystemExit) as e:
