@@ -57,11 +57,22 @@ def open_days(closes: dict) -> list[date]:
     return out
 
 
-def next_day_returns(series: fc.Series, days: list[date]) -> list[tuple]:
+def same_unit(points: list[tuple[date, float]]) -> tuple[list[tuple[date, float]], set[date]]:
+    out, breaks, factor, last = [], set(), 1.0, None
+    for day, price in points:
+        if last is not None and abs(math.log(price / last)) > WRONG_UNIT:
+            factor *= last / price
+            breaks.add(day)
+        out.append((day, price * factor))
+        last = price
+    return out, breaks
+
+
+def next_day_returns(series: fc.Series, days: list[date], breaks: set[date]) -> list[tuple]:
     after = dict(zip(days, days[1:]))
     return [(a, b, math.log(q / p), s)
             for a, b, p, q, s in zip(series.dates, series.dates[1:], series.prices, series.prices[1:], series.sigma)
-            if after[a] == b]
+            if after[a] == b and b not in breaks]
 
 
 def window_of(returns: list[tuple], day: date) -> list[tuple]:
@@ -81,9 +92,10 @@ def bands_at(series: fc.Series, returns: list[tuple], day: date) -> dict | None:
 
 def code_rows(job: tuple) -> dict:
     code, prices, days = job
-    series = fc.Series([(d, prices[d]) for d in days if d in prices])
-    returns = next_day_returns(series, days)
-    rows, wrong_unit, held_back = [], 0, 0
+    points, breaks = same_unit([(d, prices[d]) for d in days if d in prices])
+    series = fc.Series(points)
+    returns = next_day_returns(series, days, breaks)
+    rows, held_back = [], 0
     states = dict(zip(series.dates, series.regimes()))
     for i, (day, target, moved, _) in enumerate(returns):
         if len(window_of(returns, day)) < fc.MIN_RETURNS_FOR_BAND:
@@ -91,13 +103,11 @@ def code_rows(job: tuple) -> dict:
         bands = bands_at(series, returns, day)
         if bands is None:
             held_back += 1
-        elif abs(moved) > WRONG_UNIT:
-            wrong_unit += 1
         else:
             still = i >= 2 and returns[i - 1][2] == returns[i - 2][2] == 0
             rows.append({"code": code, "day": target, "moved": moved, "state": states[day], "still": still,
                          "bands": bands})
-    return {"code": code, "rows": rows, "wrongUnit": wrong_unit, "heldBack": held_back}
+    return {"code": code, "rows": rows, "wrongUnit": len(breaks), "heldBack": held_back}
 
 
 def loss(row: dict, name: str) -> tuple[float, float, float]:

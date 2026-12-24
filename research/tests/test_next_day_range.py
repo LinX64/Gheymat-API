@@ -44,7 +44,7 @@ def test_open_days_follow_the_coin_market():
 def test_a_move_must_end_on_the_next_open_day():
     days = [date(2026, 12, d) for d in (12, 13, 14, 15)]
     series = fc.Series([(days[0], 1.0), (days[2], 2.0), (days[3], 4.0)])
-    assert [(a, b) for a, b, _, _ in nd.next_day_returns(series, days)] == [(days[2], days[3])]
+    assert [(a, b) for a, b, _, _ in nd.next_day_returns(series, days, set())] == [(days[2], days[3])]
 
 
 def test_nothing_after_the_basis_day_changes_a_range():
@@ -71,12 +71,24 @@ def test_a_price_that_repeats_too_often_gets_no_range():
     assert found["eur"]["rows"] and not found["eur"]["heldBack"]
 
 
-def test_a_wrong_unit_is_not_scored():
-    codes = made_up(False)
-    closes = nd.closes_of(codes)
+def test_a_wrong_unit_changes_no_range_but_its_own_days():
+    closes = nd.closes_of(made_up(False))
     days = nd.open_days(closes)
-    closes["usd"][days[-10]] *= 10
-    assert nd.code_rows(("usd", closes["usd"], days))["wrongUnit"] == 2
+    wrong = {d: p * (10 if days[-200] <= d < days[-196] else 1) for d, p in closes["usd"].items()}
+    clean, repaired = nd.code_rows(("usd", closes["usd"], days)), nd.code_rows(("usd", wrong, days))
+    assert repaired["wrongUnit"] == 2 and not repaired["heldBack"]
+    ranges = {r["day"]: r["bands"]["follows"] for r in repaired["rows"]}
+    expected = {r["day"]: r["bands"]["follows"] for r in clean["rows"]}
+    assert set(expected) - set(ranges) == {days[-200], days[-196]}
+    assert all(found == expected[day] for day, found in ranges.items() if day < days[-200])
+    assert all(found == pytest.approx(expected[day], rel=0.15) for day, found in ranges.items() if day > days[-196])
+
+
+def test_a_lasting_change_of_unit_is_one_repair():
+    closes = nd.closes_of(made_up(False))
+    days = nd.open_days(closes)
+    moved = {d: p * (10 if d >= days[-200] else 1) for d, p in closes["usd"].items()}
+    assert nd.code_rows(("usd", moved, days))["wrongUnit"] == 1
 
 
 def test_the_day_is_the_unit():
