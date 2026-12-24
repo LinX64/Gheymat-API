@@ -1,0 +1,65 @@
+name: Range record
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    types: [opened, synchronize, labeled]
+    paths:
+      - 'research/**'
+      - '.github/workflows/range-live.yml'
+
+concurrency:
+  group: range-live
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  ranges:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'labeled' || github.event.label.name == 'seal-ranges'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      MODE: ${{ (github.event_name == 'workflow_dispatch' || github.event.action == 'labeled') && 'seal' || 'rehearse' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Ranges
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
+        run: python research/live_ranges.py "$MODE"
+
+      - name: Keep the sealed ranges
+        if: env.MODE == 'seal'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: next-day-ranges
+          path: .live-out/ranges.bin
+          retention-days: 90
+          if-no-files-found: ignore
+          include-hidden-files: true
+
+      - name: Keep the owner's sealed score
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: range-live-owner
+          path: .live-out/score/owner/result.bin
+          retention-days: 90
+          if-no-files-found: ignore
+          include-hidden-files: true
