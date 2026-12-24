@@ -8,7 +8,7 @@ afterEach(() => vi.unstubAllGlobals());
 const FORBIDDEN = ["source", "sourceModified", "signals", "reason", "url", "title", "headline", "track", "method", "error", "flag", "fetchedAt"];
 
 function keysOf(value: unknown, out = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) value.forEach((v) => keysOf(v, out));
+  if (Array.isArray(value)) for (const v of value) keysOf(v, out);
   else if (value && typeof value === "object") {
     for (const [k, v] of Object.entries(value)) {
       out.add(k);
@@ -41,7 +41,7 @@ describe("authentication", () => {
   });
   it("401 invalid_key for unknown and malformed keys", async () => {
     const { env, deps } = await setup();
-    for (const k of ["gdk_unknown", "nope", "gdk_" + "a".repeat(80)]) {
+    for (const k of ["gdk_unknown", "nope", `gdk_${"a".repeat(80)}`]) {
       const res = await handle(api("/v1/rates", k), env, deps);
       expect([res.status, await res.json()]).toEqual([401, { error: "invalid_key" }]);
     }
@@ -273,7 +273,7 @@ describe("key format and failure limiter", () => {
   it("rejects a malformed key without reading the key store", async () => {
     const { env, deps } = await setup();
     const get = vi.spyOn(env.KEYS, "get");
-    for (const k of ["gdk_short", "gdk_" + "a".repeat(44), "gdk_" + "a".repeat(42) + "!", "x".repeat(47)]) {
+    for (const k of ["gdk_short", `gdk_${"a".repeat(44)}`, `gdk_${"a".repeat(42)}!`, "x".repeat(47)]) {
       const res = await handle(api("/v1/rates", k), env, deps);
       expect([res.status, await res.json()]).toEqual([401, { error: "invalid_key" }]);
     }
@@ -301,7 +301,7 @@ describe("key format and failure limiter", () => {
   it("still answers 429 for a well-formed unknown key from a blocked IP", async () => {
     const { env, deps } = await setup();
     const ip = { "cf-connecting-ip": "9.9.9.5" };
-    const unknown = "gdk_" + "a".repeat(43);
+    const unknown = `gdk_${"a".repeat(43)}`;
     for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", unknown, { headers: ip }), env, deps)).status).toBe(401);
     expect((await handle(api("/v1/rates", unknown, { headers: ip }), env, deps)).status).toBe(429);
   });

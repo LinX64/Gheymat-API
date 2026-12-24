@@ -11,7 +11,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
+from collections.abc import Mapping
 
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -35,7 +35,6 @@ MAX_AGE = 2 * 60 * 60
 MAX_FUTURE = 5 * 60
 MAX_ENVELOPE_BYTES = 2 * 1024 * 1024
 MAX_STATE_BYTES = 64 * 1024 * 1024
-ENVELOPE_FIELDS = ("v", "kid", "issued", "nonce", "ciphertext", "sig")
 
 
 class EnvelopeError(ValueError):
@@ -103,7 +102,7 @@ class Sealer:
         self.path_key, self.enc_key = derive_keys(self.payload_key)
 
     @classmethod
-    def from_env(cls) -> "Sealer | None":
+    def from_env(cls) -> Sealer | None:
         pk = os.environ.get("GHEYMAT_PAYLOAD_KEY")
         sk = os.environ.get("GHEYMAT_SIGNING_KEY")
         if not pk or not sk:
@@ -112,6 +111,10 @@ class Sealer:
         if len(payload) != KEY_LEN or len(signing) != KEY_LEN:
             raise SystemExit("GHEYMAT_PAYLOAD_KEY / GHEYMAT_SIGNING_KEY must be base64 of 32 raw bytes")
         return cls(payload, Ed25519PrivateKey.from_private_bytes(signing))
+
+    @property
+    def public_key(self) -> Ed25519PublicKey:
+        return self.signing_key.public_key()
 
     def opaque_path(self, logical: str) -> str:
         digest = hmac.new(self.path_key, logical.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -146,6 +149,37 @@ def _str_field(envelope: dict, name: str) -> bytes:
     return unb64(value)
 
 
+def _verifier(public_key: Ed25519PublicKey | Mapping[int, Ed25519PublicKey], kid: int) -> Ed25519PublicKey:
+    if not isinstance(public_key, Mapping):
+        return public_key
+    if kid not in public_key:
+        raise EnvelopeError("unknown signing key")
+    return public_key[kid]
+
+
+def _check_age(issued: int, max_age: int | None, max_future: int | None, last_accepted: int | None,
+               now: float | None) -> None:
+    if last_accepted is not None and issued < last_accepted:
+        raise EnvelopeError("envelope older than the last accepted one")
+    current = time.time() if now is None else now
+    if max_future is not None and issued - current > max_future:
+        raise EnvelopeError("envelope is dated in the future")
+    if max_age is not None and current - issued > max_age:
+        raise EnvelopeError("envelope too old")
+
+
+def _decrypted(payload_key: bytes, nonce: bytes, ciphertext: bytes, aad: bytes):
+    _, enc_key = derive_keys(payload_key)
+    try:
+        plaintext = ChaCha20Poly1305(enc_key).decrypt(nonce, ciphertext, aad)
+    except InvalidTag as e:
+        raise EnvelopeError("cannot open envelope") from e
+    try:
+        return json.loads(plaintext.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise EnvelopeError("plaintext is not JSON") from e
+
+
 def open_envelope(envelope: dict, payload_key: bytes,
                   public_key: Ed25519PublicKey | Mapping[int, Ed25519PublicKey], logical: str,
                   max_age: int | None = MAX_AGE, *, max_future: int | None = MAX_FUTURE,
@@ -157,12 +191,7 @@ def open_envelope(envelope: dict, payload_key: bytes,
     kid = _int_field(envelope, "kid")
     if not 0 <= kid <= 0xFF:
         raise EnvelopeError("bad key id")
-    if isinstance(public_key, Mapping):
-        if kid not in public_key:
-            raise EnvelopeError("unknown signing key")
-        verifier = public_key[kid]
-    else:
-        verifier = public_key
+    verifier = _verifier(public_key, kid)
     issued = _int_field(envelope, "issued")
     if not 0 <= issued < 1 << 63:
         raise EnvelopeError("issued out of range")
@@ -174,22 +203,8 @@ def open_envelope(envelope: dict, payload_key: bytes,
         verifier.verify(signature, aad + ciphertext)
     except InvalidSignature as e:
         raise EnvelopeError("bad signature") from e
-    if last_accepted is not None and issued < last_accepted:
-        raise EnvelopeError("envelope older than the last accepted one")
-    current = time.time() if now is None else now
-    if max_future is not None and issued - current > max_future:
-        raise EnvelopeError("envelope is dated in the future")
-    if max_age is not None and current - issued > max_age:
-        raise EnvelopeError("envelope too old")
-    _, enc_key = derive_keys(payload_key)
-    try:
-        plaintext = ChaCha20Poly1305(enc_key).decrypt(nonce, ciphertext, aad)
-    except InvalidTag as e:
-        raise EnvelopeError("cannot open envelope") from e
-    try:
-        return json.loads(plaintext.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as e:
-        raise EnvelopeError("plaintext is not JSON") from e
+    _check_age(issued, max_age, max_future, last_accepted, now)
+    return _decrypted(payload_key, nonce, ciphertext, aad)
 
 
 def load_published(out: Path, logical: str, sealer: Sealer | None):
@@ -208,7 +223,7 @@ def load_published(out: Path, logical: str, sealer: Sealer | None):
         text = sealed.read_text(encoding="utf-8")
         if len(text) > MAX_STATE_BYTES:
             return None
-        return finite(open_envelope(json.loads(text), sealer.payload_key, sealer.signing_key.public_key(), logical,
+        return finite(open_envelope(json.loads(text), sealer.payload_key, sealer.public_key, logical,
                                     max_age=None, max_future=None))
     except (ValueError, OSError, TypeError):
         return None

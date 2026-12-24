@@ -1,4 +1,3 @@
-import importlib.util
 import math
 import pathlib
 import random
@@ -91,7 +90,7 @@ def test_noise_signal_stays_out_and_doc_matches_baseline():
     doc, r2 = fc.build_forecast("usd", points, TODAY, NOW, signal_ctx=ctx_for(obs))
     assert r1 is None and r2 is None
     assert doc == base
-    assert doc["signals"] == [] and doc["method"] == fc.METHOD
+    assert doc["signals"] == [] and doc["method"] == fc.METHODS[fc.DEFAULT_METHOD]
 
 
 def test_too_little_history_stays_out():
@@ -171,9 +170,9 @@ def test_signal_entry_text():
 
 
 def test_expected_methods_and_no_context_default():
-    assert gb.expected_methods(None) == {fc.METHOD}
+    assert gb.expected_methods(None) == {fc.METHODS[fc.DEFAULT_METHOD]}
     obs = obs_for()
-    assert gb.expected_methods(ctx_for(obs)) == {fc.METHOD, fc.METHOD + "+usd"}
+    assert gb.expected_methods(ctx_for(obs)) == {fc.METHODS[fc.DEFAULT_METHOD], fc.METHODS[fc.DEFAULT_METHOD] + "+usd"}
 
 
 def test_vol_fit_widens_only_when_shocks_are_wilder():
@@ -236,3 +235,53 @@ def test_signal_entry_rounds_tiny_negative_change_to_plain_zero():
         assert e["trend"] == "flat"
         assert str(e["change"]) == "0.0"
         assert "-0.0" not in e["reason"]["en"]
+
+
+def picked(monkeypatch, pick):
+    points = prices(5, obs_for(), coef=0.0)
+    base, _ = fc.build_forecast("usd", points, TODAY, NOW)
+    monkeypatch.setattr(gb, "choose", pick)
+    return points[-1]["price"], base, lambda: fc.build_forecast("usd", points, TODAY, NOW, signal_ctx=object())[0]
+
+
+def variant(band):
+    return {"band": band, "mape": 1.0, "naive": 2.0, "skilled": True, "suffix": "usd", "signals": [{"key": "x"}],
+            "coverage": 0.81, "weeks": 77}
+
+
+def test_a_chosen_variant_replaces_only_its_own_fields(monkeypatch):
+    price, base, build = picked(monkeypatch, lambda *a: variant((-0.02, 0.001, 0.03)))
+    low, likely, high = (fc.price_digits(price * math.exp(x)) for x in (-0.02, 0.001, 0.03))
+    assert build() == {**base, "low": low, "likely": likely, "high": high, "coverage": 0.81, "backtestWeeks": 77,
+                       "error": {"mape": 1.0, "naiveMape": 2.0}, "method": f"{fc.METHODS[fc.DEFAULT_METHOD]}+usd",
+                       "signals": [{"key": "x"}]}
+
+
+def test_a_variant_without_recent_skill_keeps_its_range_around_the_basis_price(monkeypatch):
+    price, base, build = picked(monkeypatch, lambda *a: {**variant((-0.02, 0.001, 0.03)), "skilled": False})
+    low, high = (fc.price_digits(price * math.exp(x)) for x in (-0.02, 0.03))
+    doc = build()
+    assert (doc["low"], doc["likely"], doc["high"]) == (low, fc.price_digits(price), high)
+    assert doc["error"] == {"mape": 2.0, "naiveMape": 2.0}
+
+
+def test_a_plain_forecast_without_recent_skill_is_the_basis_price(monkeypatch):
+    price, _, build = picked(monkeypatch, lambda *a: None)
+    monkeypatch.setattr(fc, "beats_no_change", lambda weeks: False)
+    doc = build()
+    assert doc["likely"] == fc.price_digits(price)
+    assert doc["error"]["mape"] >= doc["error"]["naiveMape"]
+
+
+@pytest.mark.parametrize("band", [(-9.0, 0.0, 9.0), (0.02, 0.0, 0.03)])
+def test_a_variant_outside_the_sane_range_is_ignored(monkeypatch, band):
+    _, base, build = picked(monkeypatch, lambda *a: variant(band))
+    assert build() == base
+
+
+def test_a_failed_choice_is_ignored_but_a_malformed_one_is_raised(monkeypatch):
+    _, base, build = picked(monkeypatch, lambda *a: 1 / 0)
+    assert build() == base
+    monkeypatch.setattr(gb, "choose", lambda *a: {"band": (-0.02, 0.0, 0.03)})
+    with pytest.raises(KeyError):
+        build()

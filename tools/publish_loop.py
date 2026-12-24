@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import json
 import os
@@ -11,8 +12,12 @@ import time
 from pathlib import Path
 
 import cadence
+import deploy_times
 import fcm_hint
 import live_notify
+import split_checks
+from times import STAMP
+from values import is_number
 
 HINT_MIN_SECONDS = 20
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -37,6 +42,7 @@ STATE_MAX_AGE = 200
 CHAIN_RESERVE = 35
 ITERATION_MIN = 60
 INSTALL_CAP = 60
+TOOL_CHECK_CAP = 30
 FLUSH_MIN = 20
 NEWS_MIN_SECONDS = 40
 SLOW_MIN_SECONDS = 125
@@ -74,32 +80,17 @@ ALERT_STORE = "Feed: store failing"
 ALERT_SLOW = "Feed: slow lane stalled"
 ALERT_BUILD = "Feed: build or GitHub publish failing"
 STORE_SECRETS = ("FEED_STORE_KEY_ID", "FEED_STORE_SECRET", "FEED_STORE_BUCKET")
-SNAPSHOT_KEYS = ("MARKET_CAPS_KEY", "ENERGY_DATA_KEY")
-APP_SECRETS = (
-    "GH_TOKEN",
-    "GHEYMAT_PAYLOAD_KEY",
-    "GHEYMAT_SIGNING_KEY",
-    "GHEYMAT_STATE_KEY",
-    "ANTHROPIC_API_KEY",
-    "GHEYMAT_AI_SOURCES",
-    "GHEYMAT_AI_SOURCES_EXTRA",
-    "GHEYMAT_AI_SOURCES_MORE",
-    "MARKET_CAPS_KEY",
-    "ENERGY_DATA_KEY",
-    "LIVE_NOTIFY_SECRET",
-    "FCM_SERVICE_ACCOUNT",
-    "TELEGRAM_BOT_TOKEN",
-    *STORE_SECRETS,
-)
 NEWS_LOG_PREFIXES = ("news:", "::warning::news:", "ai: news")
 NOTIFY_LOG_PREFIXES = ("live-notify:", "telegram-rates:")
 KIND_PATTERN = re.compile(r"[a-z]{1,16}")
 CLOUDFLARE_SECRETS = ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID")
 MESSAGE_SECRETS = ("LIVE_NOTIFY_SECRET", "TELEGRAM_BOT_TOKEN")
-PARENT_ONLY_SECRETS = ("GH_TOKEN", *CLOUDFLARE_SECRETS, "FCM_SERVICE_ACCOUNT")
-SNAPSHOT_DROPPED = (*PARENT_ONLY_SECRETS, *MESSAGE_SECRETS)
-NOTIFY_DROPPED = (*PARENT_ONLY_SECRETS, "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA",
-                  "GHEYMAT_AI_SOURCES_MORE")
+SEAL_SECRETS = ("GHEYMAT_PAYLOAD_KEY", "GHEYMAT_SIGNING_KEY")
+BUILD_SECRETS = (*SEAL_SECRETS, "GHEYMAT_STATE_KEY", "MARKET_CAPS_KEY")
+NEWS_SECRETS = (*SEAL_SECRETS, "GHEYMAT_STATE_KEY", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES",
+                "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE")
+SLOW_SECRETS = (*NEWS_SECRETS, "MARKET_CAPS_KEY", "ENERGY_DATA_KEY")
+SECRETS = {"GH_TOKEN", "FCM_SERVICE_ACCOUNT", *SLOW_SECRETS, *MESSAGE_SECRETS, *CLOUDFLARE_SECRETS, *STORE_SECRETS}
 
 
 class Env:
@@ -168,10 +159,8 @@ class Env:
         return Path(path).exists()
 
     def remove(self, path):
-        try:
+        with contextlib.suppress(OSError):
             Path(path).unlink()
-        except OSError:
-            pass
 
     def clear_top(self, path, keep):
         for entry in Path(path).iterdir():
@@ -237,58 +226,68 @@ def build_sync(environ, log, include_v2):
     )
 
 
+def is_recent(saved_at, now) -> bool:
+    if not is_number(saved_at):
+        return False
+    return 0 <= now - saved_at <= STATE_MAX_AGE
+
+
 class Loop:
+    iteration = 0
+    failures = 0
+    cf_failures = 0
+    gh_failures = 0
+    nothing = 0
+    red = False
+    last_mark = ""
+    hot_until = 0
+    tiers = False
+    hours = False
+    tier_logged = ""
+    last_publish = 0
+    last_gh = 0
+    seeded = False
+    have_dist = False
+    want_fetch = True
+    clean = False
+    fast_retry = True
+    grace = False
+    force = False
+    fast_ok = True
+    date_warned = False
+    cadence = 180
+    last_slow = 0
+    slow_after = 0
+    slow_ok_at = 0
+    slow_alarm = False
+    fresh_restore = True
+    force_slow = False
+    slow_pending = False
+    floor_seconds = 90
+    order = "default"
+    started = 0
+    sync = None
+    configured = False
+    store_mode = "off"
+    pages_mode = "every"
+    include_v2 = True
+    store_failures = 0
+    pages_tried = False
+    hard = None
+    push_timed_out = False
+    save_warned = False
+    site_seconds = 0
+
     def __init__(self, env, environ, poll, python="python", mirror=False, sync_factory=None):
         self.env = env
         self.environ = environ
         self.poll = poll
         self.python = python
         self.mirror = mirror
-        self.iteration = 0
-        self.failures = 0
-        self.cf_failures = 0
-        self.gh_failures = 0
-        self.nothing = 0
-        self.red = False
         self.alerted = set()
-        self.last_mark = ""
-        self.hot_until = 0
-        self.tiers = False
-        self.hours = False
-        self.tier_logged = ""
-        self.last_publish = 0
-        self.last_gh = 0
-        self.seeded = False
-        self.have_dist = False
-        self.want_fetch = True
-        self.clean = False
-        self.fast_retry = True
-        self.grace = False
-        self.force = False
-        self.fast_ok = True
-        self.date_warned = False
-        self.cadence = 180
-        self.last_slow = 0
-        self.slow_after = 0
-        self.slow_ok_at = 0
-        self.slow_alarm = False
-        self.fresh_restore = True
-        self.force_slow = False
-        self.slow_pending = False
-        self.floor_seconds = 90
-        self.order = "default"
-        self.started = 0
+        self.output = ""
+        self.split = None
         self.sync_factory = sync_factory or build_sync
-        self.sync = None
-        self.configured = False
-        self.store_mode = "off"
-        self.pages_mode = "every"
-        self.include_v2 = True
-        self.store_failures = 0
-        self.pages_tried = False
-        self.hard = None
-        self.push_timed_out = False
-        self.save_warned = False
 
     def bounded(self, timeout):
         if self.hard is None:
@@ -307,10 +306,10 @@ class Loop:
     def time_left(self):
         return None if self.hard is None else self.usable_end() - self.env.now()
 
-    def capped(self, timeout, cap=INSTALL_CAP):
+    def capped(self, timeout):
         if self.hard is None:
             return timeout
-        return self.bounded(min(timeout, cap))
+        return self.bounded(min(timeout, INSTALL_CAP))
 
     def mask(self, line):
         values = [self.environ.get(name) for name in ("GH_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT", *STORE_SECRETS)]
@@ -366,7 +365,7 @@ class Loop:
     def alert(self, title, detail):
         if title in self.alerted:
             return
-        env = self.child_env(*APP_SECRETS[1:], *CLOUDFLARE_SECRETS)
+        env = self.child_env("GH_TOKEN")
         repo = self.environ.get("GITHUB_REPOSITORY", "")
         if repo:
             env["GH_REPO"] = repo
@@ -386,15 +385,14 @@ class Loop:
         else:
             self.say(f"::warning::The alert issue could not be opened (code {code})")
 
-    def child_env(self, *dropped, **extra):
-        child = dict(self.environ)
-        for key in (*STORE_SECRETS, *SNAPSHOT_KEYS, *dropped):
-            child.pop(key, None)
+    def child_env(self, *secrets, **extra):
+        child = {name: value for name, value in self.environ.items() if name in secrets or name not in SECRETS}
         child.update(extra)
         return child
 
-    def run_visible(self, argv, timeout=None, **extra):
-        code, output = self.env.run(argv, env=self.child_env(*SNAPSHOT_DROPPED, **extra), timeout=self.bounded(timeout))
+    def run_visible(self, argv, *secrets, timeout=None):
+        code, output = self.env.run(argv, env=self.child_env(*secrets), timeout=self.bounded(timeout))
+        self.output = output
         for line in output.splitlines():
             self.say(line)
         return code
@@ -424,6 +422,14 @@ class Loop:
         self.setup_cloudflare()
         return True
 
+    def tool_works(self):
+        code, _ = self.env.run(
+            [WRANGLER, "--version"],
+            env=self.child_env(WRANGLER_SEND_METRICS="false"),
+            timeout=self.bounded(TOOL_CHECK_CAP),
+        )
+        return code == 0
+
     def setup_cloudflare(self):
         if self.pages_mode == "off":
             self.mirror = False
@@ -432,17 +438,17 @@ class Loop:
             self.mirror = False
             self.say("::warning::Cloudflare deploy is off: repository secrets are missing")
             return
-        install = ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
+        install = ["npm", "ci", "--prefer-offline", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
         installed = False
         tried = 0
         for attempt in (1, 2, 3):
             tried = attempt
             code, _ = self.env.run(
                 install,
-                env=self.child_env(*APP_SECRETS, *CLOUDFLARE_SECRETS),
+                env=self.child_env(),
                 timeout=self.capped(300),
             )
-            if code == 0:
+            if code == 0 and self.tool_works():
                 installed = True
                 break
             if attempt < 3:
@@ -482,10 +488,10 @@ class Loop:
                 self.date_warned = True
             return 0
         try:
-            moment = datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+            moment = datetime.datetime.strptime(text, STAMP)
         except ValueError:
             return 0
-        return int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())
+        return int(moment.replace(tzinfo=datetime.UTC).timestamp())
 
     def is_live_first(self, now):
         if self.order == "live-first":
@@ -498,7 +504,7 @@ class Loop:
     def quiet_until(self):
         try:
             value = json.loads(self.env.read_text(self.environ["GHEYMAT_LIVE_STATE"])).get("quiet_until")
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            if not is_number(value):
                 return 0
             return max(0, int(value // 1))
         except Exception:
@@ -518,9 +524,7 @@ class Loop:
                 self.say(f"Cadence: {name}")
         due = False
         moved = False
-        if since >= self.cadence:
-            due = True
-        elif self.force and since >= 45:
+        if since >= self.cadence or (self.force and since >= 45):
             due = True
         elif since >= 45 and mark and mark != self.last_mark:
             due = True
@@ -586,18 +590,17 @@ class Loop:
     def snapshot_argv(self, *arguments):
         return [self.python, SNAPSHOT, "--out", "dist", *arguments]
 
-    def caps(self):
-        return {key: self.environ.get(key, "") for key in SNAPSHOT_KEYS}
-
     def verify_dist(self):
-        return 0 if self.run_visible([self.python, VERIFY, "dist"]) == 0 else 90
+        return 0 if self.run_visible([self.python, VERIFY, "dist"], "GHEYMAT_PAYLOAD_KEY") == 0 else 90
 
     def build(self):
+        self.split = None
         if not self.have_dist:
             return 91
         self.env.clear_top("dist", KEPT_IN_DIST)
         self.env.touch("dist/.nojekyll")
-        code = self.run_visible(self.snapshot_argv(), **self.caps())
+        code = self.run_visible(self.snapshot_argv("--split-check"), *BUILD_SECRETS)
+        self.split = split_checks.found(self.output)
         if code == 0:
             code = self.verify_dist()
         return code
@@ -612,8 +615,8 @@ class Loop:
         backfill = self.environ.get("BACKFILL") or "12"
         code = self.run_visible(
             self.snapshot_argv("--history", "--ai", "--defer-news", "--backfill", backfill, "--pace", "3"),
+            *SLOW_SECRETS,
             timeout=None if left is None else max(1, left - ITERATION_MIN),
-            **self.caps(),
         )
         if code != 0:
             self.say(f"::warning::#{self.iteration} slow lane failed (code {code})")
@@ -634,52 +637,62 @@ class Loop:
         return code == 0
 
     def assemble_site(self):
+        began = self.env.now()
         log = []
         self.env.rmtree("site")
-        scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY",
-                          "FCM_SERVICE_ACCOUNT", "GHEYMAT_STATE_KEY")
-        scrub_verify = scrub_assemble + ("GHEYMAT_SIGNING_KEY",)
         steps = (
-            ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*scrub_assemble)),
-            ([self.python, VERIFY, "--site", "site"], self.child_env(*scrub_verify)),
+            ([self.python, ASSEMBLE, "--src", "dist", "--out", "site"], self.child_env(*SEAL_SECRETS)),
+            ([self.python, VERIFY, "--site", "site"], self.child_env("GHEYMAT_PAYLOAD_KEY")),
         )
         for argv, env in steps:
             code, output = self.env.run(argv, env=env, timeout=self.bounded(None))
             log.extend(output.splitlines())
             if code != 0:
                 return False, log
+        self.site_seconds = self.env.now() - began
         return True, log
+
+    def update_state_file(self, name, updated, warning):
+        directory = self.environ.get("GHEYMAT_STATE_DIR", "")
+        if not directory:
+            return
+        path = f"{directory}/{name}"
+        try:
+            try:
+                text = self.env.read_text(path)
+            except (OSError, ValueError):
+                text = ""
+            self.env.mkdir(directory)
+            self.env.write_text(path, updated(text))
+        except Exception:
+            self.say(f"::warning::{warning} could not be saved")
+
+    def record_deploy(self):
+        self.update_state_file(
+            deploy_times.FILE_NAME, lambda text: deploy_times.added(text, self.env.now()), "Deploy time")
+
+    def record_publish(self, now):
+        if self.split is None or not cadence.in_day_window(now):
+            return
+        self.update_state_file(
+            split_checks.FILE_NAME, lambda text: split_checks.added(text, now, *self.split), "Agreement count")
 
     def deploy_cloudflare(self, now, build_seconds, ready, log):
         deployed = ready
         if ready:
-            scrub_deploy = (
-                "GH_TOKEN",
-                "ANTHROPIC_API_KEY",
-                "GHEYMAT_AI_SOURCES",
-                "GHEYMAT_AI_SOURCES_EXTRA",
-                "GHEYMAT_AI_SOURCES_MORE",
-                "MARKET_CAPS_KEY",
-                "ENERGY_DATA_KEY",
-                "GHEYMAT_SIGNING_KEY",
-                "GHEYMAT_PAYLOAD_KEY",
-                "GHEYMAT_STATE_KEY",
-                "LIVE_NOTIFY_SECRET",
-                "FCM_SERVICE_ACCOUNT",
-                "TELEGRAM_BOT_TOKEN",
-            )
             code, output = self.env.run(
                 [WRANGLER, "pages", "deploy", "site", "--project-name", CLOUDFLARE_PROJECT, "--branch", "master"],
-                env=self.child_env(*scrub_deploy, WRANGLER_SEND_METRICS="false"),
-                timeout=self.capped(300, DEPLOY_CAP),
+                env=self.child_env(*CLOUDFLARE_SECRETS, WRANGLER_SEND_METRICS="false"),
+                timeout=self.bounded(DEPLOY_CAP),
             )
             log.extend(output.splitlines())
             deployed = code == 0
         if deployed:
+            self.record_deploy()
             self.cf_failures = 0
             self.say(
                 f"#{self.iteration} cloudflare {self.clock(self.env.now())} "
-                f"(build {build_seconds}s, live {self.env.now() - now}s after detection)"
+                f"(build {build_seconds}s, site {self.site_seconds}s, live {self.env.now() - now}s after detection)"
             )
         else:
             self.cf_failures += 1
@@ -765,7 +778,9 @@ class Loop:
             self.say("notify: skipped")
             return
         code, output = self.env.run(
-            self.snapshot_argv("--notify"), env=self.child_env(*NOTIFY_DROPPED), timeout=self.bounded(NOTIFY_CAP)
+            self.snapshot_argv("--notify"),
+            env=self.child_env("GHEYMAT_PAYLOAD_KEY", *MESSAGE_SECRETS),
+            timeout=self.bounded(NOTIFY_CAP),
         )
         if code != 0:
             self.say(f"::warning::#{self.iteration} message step exit {code}")
@@ -780,7 +795,7 @@ class Loop:
         limit = self.bounded(150)
         code, output = self.env.run(
             self.snapshot_argv("--news-only"),
-            env=self.child_env(*SNAPSHOT_DROPPED, GHEYMAT_NEWS_SECONDS=str(limit)),
+            env=self.child_env(*NEWS_SECRETS, GHEYMAT_NEWS_SECONDS=str(limit)),
             timeout=limit,
         )
         if code != 0:
@@ -793,97 +808,69 @@ class Loop:
             self.force_slow = True
             self.say(f"#{self.iteration} news refreshed")
 
-    def run_iteration(self, now, mark):
-        self.iteration += 1
-        self.force = False
+    def publish_channels(self, now, build_seconds):
         cf_ok = False
         store_ok = False
-        gh_ok = False
-        gh_skip = False
-        failures_before = self.failures
-        nothing_before = self.nothing
-        if self.want_fetch:
-            self.restore()
-        self.clean = False
-        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
-        if slow_first and self.have_dist:
-            self.run_slow_lane(now)
-        code = self.build()
-        build_seconds = self.env.now() - now
-        if code == 0:
-            self.clean = True
-            self.send_alerts(now)
-            pages_wanted = self.pages_mode == "every" or (self.pages_mode == "shell" and not self.pages_tried)
-            if pages_wanted:
-                self.pages_tried = True
-            pages_run = pages_wanted and self.mirror
-            ready = False
-            log = []
-            if pages_run or self.store_active():
-                ready, log = self.assemble_site()
-            if pages_run:
-                cf_ok = self.deploy_cloudflare(now, build_seconds, ready, log)
-            elif (
-                pages_wanted
-                and self.environ.get("CLOUDFLARE_API_TOKEN")
-                and self.environ.get("CLOUDFLARE_ACCOUNT_ID")
-            ):
-                self.cf_failures += 1
-                self.say(f"::warning::#{self.iteration} Cloudflare deploy unavailable ({self.cf_failures} in a row)")
-            if self.store_active():
-                store_ok = self.sync_store(now, self.slow_pending, ready)
-                if store_ok:
-                    self.slow_pending = False
-                if self.store_mode == "on":
-                    self.store_failures = 0 if store_ok else self.store_failures + 1
-            if pages_run or self.store_active():
-                self.env.rmtree("site")
-            outcome = self.publish_github(now)
-            gh_ok = outcome == "ok"
-            gh_skip = outcome == "skipped"
-            self.env.rmtree("dist/.git")
-        else:
-            self.failures += 1
-            if code != 2:
-                self.have_dist = False
-                self.want_fetch = True
-            self.say_err(f"#{self.iteration} failed (code {code}, {self.failures} in a row)")
-        store_ok = store_ok and self.store_mode == "on"
-        published = store_ok or cf_ok or gh_ok
+        self.send_alerts(now)
+        pages_wanted = self.pages_mode == "every" or (self.pages_mode == "shell" and not self.pages_tried)
+        if pages_wanted:
+            self.pages_tried = True
+        pages_run = pages_wanted and self.mirror
+        ready = False
+        log = []
+        if pages_run or self.store_active():
+            ready, log = self.assemble_site()
+        if pages_run:
+            cf_ok = self.deploy_cloudflare(now, build_seconds, ready, log)
+        elif (
+            pages_wanted
+            and self.environ.get("CLOUDFLARE_API_TOKEN")
+            and self.environ.get("CLOUDFLARE_ACCOUNT_ID")
+        ):
+            self.cf_failures += 1
+            self.say(f"::warning::#{self.iteration} Cloudflare deploy unavailable ({self.cf_failures} in a row)")
+        if self.store_active():
+            store_ok = self.sync_store(now, self.slow_pending, ready)
+            if store_ok:
+                self.slow_pending = False
+            if self.store_mode == "on":
+                self.store_failures = 0 if store_ok else self.store_failures + 1
+        if pages_run or self.store_active():
+            self.env.rmtree("site")
+        outcome = self.publish_github(now)
+        self.env.rmtree("dist/.git")
+        return cf_ok, store_ok and self.store_mode == "on", outcome
+
+    def note_build_failure(self, code):
+        self.failures += 1
+        if code != 2:
+            self.have_dist = False
+            self.want_fetch = True
+        self.say_err(f"#{self.iteration} failed (code {code}, {self.failures} in a row)")
+
+    def app_updated(self, cf_ok, store_ok, gh_ok):
         if self.store_mode == "on":
-            app_published = store_ok
-        elif self.mirror and self.pages_mode == "every":
-            app_published = cf_ok
-        else:
-            app_published = gh_ok
-        self.fast_ok = app_published
+            return store_ok
+        if self.mirror and self.pages_mode == "every":
+            return cf_ok
+        return gh_ok
+
+    def plan_retry(self, app_published, published, failures_before, nothing_before):
         if app_published:
-            self.send_hint()
-            self.notify()
-        if published:
-            self.nothing = 0
-        elif code != 0 or not gh_skip:
-            self.nothing += 1
-        if app_published:
-            self.last_mark = mark
             self.fast_retry = True
             self.grace = False
+            return
+        if self.grace and not published:
+            self.failures = failures_before
+            self.nothing = nothing_before
+        if self.fast_retry:
+            self.force = True
+            self.fast_retry = False
+            self.grace = True
         else:
-            if self.grace and not published:
-                self.failures = failures_before
-                self.nothing = nothing_before
-            self.last_mark = mark
-            if self.fast_retry:
-                self.force = True
-                self.fast_retry = False
-                self.grace = True
-            else:
-                self.grace = False
-        self.last_publish = now
-        if code == 0 and not self.force:
-            if not slow_first and self.run_slow_lane(now):
-                self.force = True
-            self.refresh_news()
+            self.grace = False
+
+    def raise_alarms(self):
         if not self.slow_alarm and self.env.now() - self.slow_ok_at > SLOW_LANE_ALARM:
             self.say("::error::The slow lane has not succeeded for 90 minutes")
             self.red = True
@@ -907,6 +894,47 @@ class Loop:
             self.say("::error::Restore, build or GitHub publish failed 5 times in a row")
             self.red = True
             self.alert(ALERT_BUILD, "Restore, build or the GitHub publish has failed 5 times in a row.")
+
+    def run_iteration(self, now, mark):
+        self.iteration += 1
+        self.force = False
+        cf_ok = False
+        store_ok = False
+        outcome = ""
+        failures_before = self.failures
+        nothing_before = self.nothing
+        if self.want_fetch:
+            self.restore()
+        self.clean = False
+        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
+        if slow_first and self.have_dist:
+            self.run_slow_lane(now)
+        code = self.build()
+        if code == 0:
+            self.clean = True
+            cf_ok, store_ok, outcome = self.publish_channels(now, self.env.now() - now)
+        else:
+            self.note_build_failure(code)
+        gh_ok = outcome == "ok"
+        published = store_ok or cf_ok or gh_ok
+        app_published = self.app_updated(cf_ok, store_ok, gh_ok)
+        self.fast_ok = app_published
+        if app_published:
+            self.record_publish(now)
+            self.send_hint()
+            self.notify()
+        if published:
+            self.nothing = 0
+        elif code != 0 or outcome != "skipped":
+            self.nothing += 1
+        self.last_mark = mark
+        self.plan_retry(app_published, published, failures_before, nothing_before)
+        self.last_publish = now
+        if code == 0 and not self.force:
+            if not slow_first and self.run_slow_lane(now):
+                self.force = True
+            self.refresh_news()
+        self.raise_alarms()
         if self.nothing >= 5:
             self.say("::error::Nothing could be published 5 times in a row")
             return False
@@ -921,7 +949,7 @@ class Loop:
         if left is not None and left < FLUSH_MIN:
             return
         verified = (
-            self.env.run([self.python, VERIFY, "dist"], env=self.child_env(), timeout=self.bounded(None))[0] == 0
+            self.env.run([self.python, VERIFY, "dist"], env=self.child_env("GHEYMAT_PAYLOAD_KEY"), timeout=self.bounded(None))[0] == 0
         )
         if verified and self.push_pages("Publish final"):
             self.last_gh = self.env.now()
@@ -939,12 +967,7 @@ class Loop:
             return False
         try:
             state = json.loads(self.env.read_text(path))
-            if not isinstance(state, dict):
-                return False
-            saved_at = state.get("saved_at")
-            if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)):
-                return False
-            if not 0 <= (self.started or self.env.now()) - saved_at <= STATE_MAX_AGE:
+            if not isinstance(state, dict) or not is_recent(state.get("saved_at"), self.started or self.env.now()):
                 return False
             intact = (
                 state.get("want_fetch") is False
@@ -961,7 +984,7 @@ class Loop:
             if name in STAMP_FIELDS and value > now:
                 continue
             setattr(self, name, value)
-        self.hot_until = max(0, min(self.hot_until, int(saved_at) + cadence.HOT_SECONDS))
+        self.hot_until = max(0, min(self.hot_until, int(state["saved_at"]) + cadence.HOT_SECONDS))
         alerted = state.get("alerted")
         if isinstance(alerted, list) and all(isinstance(item, str) for item in alerted):
             self.alerted = set(alerted)

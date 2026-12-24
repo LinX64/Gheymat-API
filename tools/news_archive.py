@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
+
+from times import TEHRAN, iso, parsed
 
 NAME = "news_tilt"
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 TILT_DAYS = 7
 MIN_TILT_ITEMS = 3
 
@@ -17,10 +18,10 @@ def _parse(text) -> datetime | None:
     if not isinstance(text, str):
         return None
     try:
-        dt = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+        dt = parsed(text.strip())
     except ValueError:
         return None
-    return dt.astimezone(timezone.utc) if dt.tzinfo else None
+    return dt.astimezone(UTC) if dt.tzinfo else None
 
 
 def tehran_date(published: datetime) -> str:
@@ -71,16 +72,7 @@ def _strip(store, archive_root, loaded, record=None) -> None:
         return
 
 
-def record_day(archive_root, now: datetime, items, store=None, config_version=None) -> int:
-    store = store or _store()
-    if not isinstance(now, datetime) or now.tzinfo is None:
-        return 0
-    day = tehran_date(now)
-    today = date.fromisoformat(day)
-    loaded = [r for r in store.load(archive_root, NAME) if isinstance(r, dict)]
-    existing = latest_by_date(loaded)
-    dirty = any("sources" in r for r in loaded)
-    prev = existing.get(day) or {}
+def _fresh_items(items, existing: dict, prev: dict, today: date) -> list[dict]:
     seen: set[str] = set(_ids(prev))
     for back in range(1, DEDUPE_DAYS + 1):
         old = existing.get((today - timedelta(days=back)).isoformat()) or {}
@@ -93,10 +85,10 @@ def record_day(archive_root, now: datetime, items, store=None, config_version=No
             continue
         seen.add(item["id"])
         fresh.append(item)
-    if not fresh:
-        if dirty:
-            _strip(store, archive_root, loaded)
-        return 0
+    return fresh
+
+
+def _day_record(day: str, now: datetime, prev: dict, fresh: list[dict], config_version) -> dict:
     counts = {k: _int(prev.get(k)) for k in ("up", "down", "none", "shadowUp", "shadowDown", "shadowNone",
                                              "shadowUnknown")}
     topics = {t: _int((prev.get("topics") or {}).get(t) if isinstance(prev.get("topics"), dict) else 0)
@@ -117,17 +109,34 @@ def record_day(archive_root, now: datetime, items, store=None, config_version=No
             sources.add(name)
         ids.append(item["id"])
     cfg = _cfg(prev) or (config_version if isinstance(config_version, str) else "")
-    record = {
+    return {
         "date": day, "up": counts["up"], "down": counts["down"], "none": counts["none"],
         "total": counts["up"] + counts["down"] + counts["none"],
         "shadowUp": counts["shadowUp"], "shadowDown": counts["shadowDown"],
         "shadowNone": counts["shadowNone"], "shadowUnknown": counts["shadowUnknown"],
         "cfg": cfg,
-        "recordedAt": now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "recordedAt": iso(now),
         "topics": topics,
         "sourceCount": max(_int(prev.get("sourceCount")), len(sources)),
         "ids": ids,
     }
+
+
+def record_day(archive_root, now: datetime, items, store=None, config_version=None) -> int:
+    store = store or _store()
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        return 0
+    day = tehran_date(now)
+    loaded = [r for r in store.load(archive_root, NAME) if isinstance(r, dict)]
+    existing = latest_by_date(loaded)
+    dirty = any("sources" in r for r in loaded)
+    prev = existing.get(day) or {}
+    fresh = _fresh_items(items, existing, prev, date.fromisoformat(day))
+    if not fresh:
+        if dirty:
+            _strip(store, archive_root, loaded)
+        return 0
+    record = _day_record(day, now, prev, fresh, config_version)
     if dirty:
         _strip(store, archive_root, loaded, record)
     else:

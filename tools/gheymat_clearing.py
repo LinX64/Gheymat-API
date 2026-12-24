@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 LOGICAL = "v1/ai/clearing"
@@ -65,7 +65,7 @@ def build(source: dict) -> dict:
 
 
 def holidays_cover(doc: dict, now: datetime) -> bool:
-    horizon = (now.astimezone(timezone.utc).date() + timedelta(days=HOLIDAY_HORIZON_DAYS)).isoformat()
+    horizon = (now.astimezone(UTC).date() + timedelta(days=HOLIDAY_HORIZON_DAYS)).isoformat()
     return bool(doc["holidays"]) and doc["holidays"][-1] >= horizon
 
 
@@ -73,7 +73,7 @@ def publish(write_doc, now: datetime | None = None, log=print, path: Path = SOUR
     try:
         doc = build(json.loads(path.read_text(encoding="utf-8")))
         write_doc(LOGICAL, doc)
-        if not holidays_cover(doc, now or datetime.now(timezone.utc)):
+        if not holidays_cover(doc, now or datetime.now(UTC)):
             log("ai: clearing holidays list ends within 60 days")
         return doc
     except Exception as e:

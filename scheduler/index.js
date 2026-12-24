@@ -9,8 +9,11 @@ const NIGHT_SLOTS = [[20, 30], [23, 30]];
 const FRIDAY_SLOTS = [[12, 0]];
 const NIGHT_SLOT_MINUTES = 5;
 const REPORT_HOURS = [1, 2];
+const RECORD_SLOTS = [[1, 30], [3, 30], [5, 30]];
 const ACTIVE_WITHIN = 600;
+const FIRST_FAILURE_SECONDS = 120;
 const BACKOFF_SECONDS = 600;
+const STALE_SECONDS = 600;
 const QUIET_CONCLUSIONS = new Set(["success", "cancelled", "skipped"]);
 const API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -47,17 +50,30 @@ export function isReportMinute(epochSeconds) {
   return local.getUTCMinutes() === 0 && REPORT_HOURS.includes(local.getUTCHours());
 }
 
+function isRecordMinute(epochSeconds) {
+  const local = localOf(epochSeconds);
+  return RECORD_SLOTS.some(([h, m]) => local.getUTCHours() === h && local.getUTCMinutes() === m);
+}
+
 export function hasActiveRun(runs, nowSeconds) {
   return (runs || []).some(
     (run) => run.status !== "completed" && !(nowSeconds - seconds(run.created_at) >= ACTIVE_WITHIN),
   );
 }
 
+const failed = (run) => run?.status === "completed" && !QUIET_CONCLUSIONS.has(run.conclusion);
+
 export function shouldBackOff(runs, nowSeconds) {
-  const newest = (runs || [])[0];
-  if (!newest || newest.status !== "completed") return false;
-  if (QUIET_CONCLUSIONS.has(newest.conclusion)) return false;
-  return nowSeconds - seconds(newest.updated_at) < BACKOFF_SECONDS;
+  const [newest, before] = runs || [];
+  if (!failed(newest)) return false;
+  return nowSeconds - seconds(newest.updated_at) < (failed(before) ? BACKOFF_SECONDS : FIRST_FAILURE_SECONDS);
+}
+
+export function canQueueNext(runs) {
+  const open = runs.filter((run) => run.status !== "completed");
+  if (open.length !== 1 || open[0].status !== "in_progress") return false;
+  const last = runs.find((run) => run.status === "completed");
+  return !last || QUIET_CONCLUSIONS.has(last.conclusion);
 }
 
 const authHeaders = (env) => ({
@@ -67,26 +83,33 @@ const authHeaders = (env) => ({
   "User-Agent": "gheymat-scheduler",
 });
 
-async function dispatchReport(env, fetchFn) {
+function nightJob(env, nowSeconds) {
+  if (isReportMinute(nowSeconds)) return { name: "report", body: { ref: env.REF } };
+  if (isRecordMinute(nowSeconds)) return { name: "record", body: { ref: env.RECORD_REF, inputs: { job: "day-record" } } };
+  return null;
+}
+
+async function dispatchNightJob(env, { name, body }, fetchFn) {
   const workflow = env.REPORT_WORKFLOW || "report.yml";
   const url = `${API}/repos/${env.REPO}/actions/workflows/${workflow}/dispatches`;
   try {
     const res = await fetchFn(url, {
       method: "POST",
       headers: { ...authHeaders(env), "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: env.REF }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    return res.ok ? "report-dispatched" : `error:${res.status}`;
+    return res.ok ? `${name}-dispatched` : `error:${res.status}`;
   } catch {
     return "error:network";
   }
 }
 
 export async function tick(env, nowSeconds, fetchFn) {
-  if (isReportMinute(nowSeconds)) {
+  const job = nightJob(env, nowSeconds);
+  if (job) {
     if (!env.GH_DISPATCH_TOKEN) return "error:config";
-    return dispatchReport(env, fetchFn);
+    return dispatchNightJob(env, job, fetchFn);
   }
   if (env.HOURS !== "off" && !inWindow(nowSeconds)) return "closed";
   if (!env.GH_DISPATCH_TOKEN) return "error:config";
@@ -101,7 +124,8 @@ export async function tick(env, nowSeconds, fetchFn) {
     return "error:network";
   }
   if (!Array.isArray(runs)) return "error:shape";
-  if (hasActiveRun(runs, nowSeconds)) return "active";
+  const active = hasActiveRun(runs, nowSeconds);
+  if (active && !(inDayWindow(nowSeconds) && canQueueNext(runs))) return "active";
   if (shouldBackOff(runs, nowSeconds)) return "backoff";
   try {
     const res = await fetchFn(`${base}/dispatches`, {
@@ -110,16 +134,31 @@ export async function tick(env, nowSeconds, fetchFn) {
       body: JSON.stringify({ ref: env.REF }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    return res.ok ? "dispatched" : `error:${res.status}`;
+    if (res.ok) return active ? "queued" : "dispatched";
+    return `error:${res.status}`;
   } catch {
     return "error:network";
   }
 }
 
+export async function feedState(env, nowSeconds, fetchFn) {
+  if (!inDayWindow(nowSeconds) || !inDayWindow(nowSeconds - STALE_SECONDS)) return "closed";
+  try {
+    const res = await fetchFn(env.FEED_STATUS_URL, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    if (!res.ok) return "error:feed-unreachable";
+    const { generatedAt } = await res.json();
+    return nowSeconds - seconds(generatedAt) <= STALE_SECONDS ? "fresh" : "error:feed-stale";
+  } catch {
+    return "error:feed-unreachable";
+  }
+}
+
 export default {
   async scheduled(event, env) {
-    const result = await tick(env, event.scheduledTime / 1000, fetch);
-    console.log(result);
-    if (result.startsWith("error:")) throw new Error(result);
+    const nowSeconds = event.scheduledTime / 1000;
+    const results = [await tick(env, nowSeconds, fetch), await feedState(env, nowSeconds, fetch)];
+    console.log(results.join(" "));
+    const errors = results.filter((result) => result.startsWith("error:"));
+    if (errors.length) throw new Error(errors.join(" "));
   },
 };

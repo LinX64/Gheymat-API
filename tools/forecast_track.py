@@ -1,29 +1,26 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
 
 import archive_store
 import gheymat_forecast as fc
+from values import is_number
 
 NAME = "forecast-log"
 FILE_NAME = "forecast-log.bin"
 INFO = b"forecast-log"
-KEY_LEN = 32
 TRACK_LIMIT = 12
 FINAL_AFTER_DAYS = 7
 WEEK_START = 5
 COIN_KEY = "coins"
+WEEKLY_KEY = "weekly"
+LEARNER_KEY = "learner"
 TRACK_KEYS = ("basisDate", "target", "likely", "low", "high", "actual", "hit")
 
 _warned = False
-
-
-def _derive(master: bytes) -> bytes:
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-    return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=INFO).derive(master)
 
 
 def _encrypt(key, records: list[dict]) -> bytes:
@@ -59,10 +56,8 @@ def _read_encrypted(path: Path, key: bytes, log) -> tuple[list[dict], bool] | No
     except OSError:
         log("ai: track log unreadable, skipped")
         return None
-    try:
+    with contextlib.suppress(Exception):
         return _decrypt(key, raw), False
-    except Exception:
-        pass
     backup = path.with_name(path.name + ".corrupt")
     if backup.exists():
         try:
@@ -91,9 +86,10 @@ def _with_backup(path: Path, key: bytes, records: list[dict]) -> list[dict] | No
     for r in older:
         newer = merged.get(r["date"], {})
         merged[r["date"]] = {**newer, **r, "codes": {**newer.get("codes", {}), **r.get("codes", {})}}
-        coins = {**newer.get(COIN_KEY, {}), **r.get(COIN_KEY, {})}
-        if coins:
-            merged[r["date"]][COIN_KEY] = coins
+        for key in (COIN_KEY, WEEKLY_KEY, LEARNER_KEY):
+            kept = {**newer.get(key, {}), **r.get(key, {})}
+            if kept:
+                merged[r["date"]][key] = kept
     return [merged[d] for d in sorted(merged)]
 
 
@@ -157,13 +153,9 @@ def open_state(root, log=print, env=None) -> dict | None:
             "changed": changed, "dead": False, "drop_plain": drop_plain, "drop_backup": drop_backup}
 
 
-def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
 def _valid_entry(item) -> bool:
     return (isinstance(item, dict) and set(item) == set(TRACK_KEYS) and isinstance(item["basisDate"], str)
-            and isinstance(item["target"], str) and all(_number(item[k]) for k in ("likely", "low", "high", "actual"))
+            and isinstance(item["target"], str) and all(is_number(item[k]) for k in ("likely", "low", "high", "actual"))
             and isinstance(item["hit"], bool))
 
 
@@ -213,7 +205,7 @@ def resolve_pending(state: dict, code: str, series, key: str = "codes") -> None:
         if basis is None or target is None or latest < target:
             continue
         low, high = entry.get("low"), entry.get("high")
-        if not (_number(low) and _number(high)):
+        if not (is_number(low) and is_number(high)):
             continue
         found = series.close_on_or_before(target, target - timedelta(days=fc.TARGET_SLACK_DAYS))
         if found is not None and found[0] > basis:

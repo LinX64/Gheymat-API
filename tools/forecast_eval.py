@@ -99,30 +99,6 @@ def compare(points: list[dict], methods=PUBLISHED_METHODS) -> dict:
     return {"results": results, "best": best}
 
 
-def check_no_lookahead(points: list[dict], method: str, cut) -> bool:
-    closes = fc.clean_series(points)
-    if not closes:
-        return True
-    full = fc.Series(closes)
-    weeks = fc.backtest(full, full.horizon_returns(), method)
-    head = fc.Series([c for c in closes if c[0] <= cut])
-    composed = method in fc.COMPOSED_METHODS
-    head_returns = None if composed else head.horizon_returns(method)
-    for w in weeks:
-        if w["basisDate"] + timedelta(days=fc.HORIZON_DAYS) > cut:
-            continue
-        if composed:
-            band = fc.method_band(head, w["basisDate"], method)
-        else:
-            band = fc.band_at(head_returns, w["basisDate"], head.sigma_at(w["basisDate"], method), method)
-        if band is None:
-            return False
-        expected = tuple(w["basis"] * math.exp(x) for x in band)
-        if expected != (w["low"], w["likely"], w["high"]):
-            return False
-    return True
-
-
 def _fmt(value, spec: str) -> str:
     return "-" if value is None else format(value, spec)
 
@@ -150,7 +126,7 @@ def _evaluate_all(daily: dict, codes=None) -> dict:
 
 
 def _wins(outcomes: dict) -> dict:
-    wins = {m: 0 for m in PUBLISHED_METHODS}
+    wins = dict.fromkeys(PUBLISHED_METHODS, 0)
     for o in outcomes.values():
         if o["best"]:
             wins[o["best"]] += 1
@@ -214,23 +190,6 @@ def _annotated(points: list[dict], method: str) -> list[dict] | None:
         pct, unusual = _features(series, returns, w["basisDate"], w["basis"])
         out.append({"basisDate": w["basisDate"], "inside": w["inside"], "pct": pct, "unusual": unusual})
     return out
-
-
-def check_regime_no_lookahead(points: list[dict], method: str, cut) -> bool:
-    closes = fc.clean_series(points)
-    if not closes:
-        return True
-    full = fc.Series(closes)
-    full_returns = full.horizon_returns()
-    weeks = fc.backtest(full, full_returns, method)
-    head = fc.Series([c for c in closes if c[0] <= cut])
-    head_returns = head.horizon_returns()
-    for w in weeks:
-        if w["basisDate"] > cut:
-            continue
-        if _features(full, full_returns, w["basisDate"], w["basis"]) != _features(head, head_returns, w["basisDate"], w["basis"]):
-            return False
-    return True
 
 
 def _cell(rows: list[dict]) -> dict:
@@ -359,7 +318,7 @@ SWITCH_HOLDOUT_WEEKS = 52
 def switch_rows_many(points: list[dict], methods) -> dict:
     closes = fc.clean_series(points)
     if not closes:
-        return {m: None for m in methods}
+        return dict.fromkeys(methods)
     series = fc.Series(closes)
     pcts = {}
     out = {}
@@ -490,8 +449,8 @@ def regimes_report(result: dict) -> list[str]:
             continue
         lines.append(f"{code} regimes weeks={a['weeks']} skipped={a['skipped']} worst={a['worst'] or '-'} "
                      f"gap={_fmt(a['gap'], '.3f')}")
-        for label in ("bins", "early", "late", "holdout", "beforeHoldout"):
-            lines.append(_table_line(code, "all" if label == "bins" else label, a[label]))
+        lines.extend(_table_line(code, "all" if label == "bins" else label, a[label])
+                     for label in ("bins", "early", "late", "holdout", "beforeHoldout"))
         u, n = a["unusual"]["unusual"], a["unusual"]["usual"]
         lines.append(f"{code} unusual n={u['n']} cov={_fmt(u['coverage'], '.3f')} "
                      f"usual n={n['n']} cov={_fmt(n['coverage'], '.3f')}")

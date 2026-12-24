@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import json
-import math
 from pathlib import Path
 
 from archive_store import write_atomic
+from values import is_price
 
 FILE_NAME = "live-close.bin"
-ENV_KEY = "GHEYMAT_PAYLOAD_KEY"
 ENV_STATE = "GHEYMAT_STATE_DIR"
 INFO = b"live-close"
 MAX_DAYS = 1096
@@ -24,10 +24,6 @@ def derive_key(env) -> tuple[bytes, ...] | None:
     return headline_log.state_keys(env or {}, INFO) or None
 
 
-def _price(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
-
-
 def _encrypt(key, data: dict) -> bytes:
     import headline_log
     return headline_log.seal(key, json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8"))
@@ -41,7 +37,7 @@ def _decrypt(key, raw: bytes) -> dict:
     for day, codes in data.items():
         if not isinstance(day, str) or not isinstance(codes, dict):
             raise StoreError("shape")
-        if not all(isinstance(c, str) and _price(v) for c, v in codes.items()):
+        if not all(isinstance(c, str) and is_price(v) for c, v in codes.items()):
             raise StoreError("shape")
     return data
 
@@ -57,7 +53,7 @@ def _load(path: Path, key: bytes, log) -> tuple[dict | None, bool]:
     try:
         data = _decrypt(key, raw)
     except Exception:
-        pass
+        data = None
     else:
         try:
             older = _decrypt(key, backup.read_bytes())
@@ -90,10 +86,19 @@ def _current(path: Path, key) -> bool:
         return False
 
 
+def _trim(data: dict, day: str) -> bool:
+    drop = sorted(data)[:max(0, len(data) - MAX_DAYS)]
+    if day in drop:
+        return False
+    for old in drop:
+        del data[old]
+    return True
+
+
 def record(directory, day, prices, key, log=print) -> bool:
     if key is None or not isinstance(day, str) or not day or not isinstance(prices, dict):
         return False
-    fresh = {c: float(v) for c, v in prices.items() if isinstance(c, str) and c and _price(v)}
+    fresh = {c: float(v) for c, v in prices.items() if isinstance(c, str) and c and is_price(v)}
     if not fresh:
         return False
     path = Path(directory) / FILE_NAME
@@ -107,21 +112,13 @@ def record(directory, day, prices, key, log=print) -> bool:
     if day in data and merged == current and not restored and _current(path, key):
         return False
     data[day] = merged
-    if len(data) > MAX_DAYS:
-        drop = sorted(data)[:len(data) - MAX_DAYS]
-        if day in drop:
-            return False
-        for old in drop:
-            del data[old]
-    if len(data) < loaded:
+    if not _trim(data, day) or len(data) < loaded:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(path, _encrypt(key, data), fsync=True)
     if restored:
-        try:
+        with contextlib.suppress(OSError):
             path.with_name(path.name + ".corrupt").unlink(missing_ok=True)
-        except OSError:
-            pass
     return True
 
 

@@ -20,7 +20,7 @@ PUBLIC = {gs.DEFAULT_KID: SIGNING.public_key()}
 KEY_ENV = {"GHEYMAT_PAYLOAD_KEY": base64.b64encode(MASTER).decode(),
            "GHEYMAT_SIGNING_KEY": base64.b64encode(bytes(range(60, 92))).decode()}
 SEALER = gs.Sealer(MASTER, SIGNING)
-CODE = sorted(vs.all_codes())[0]
+CODE = min(vs.all_codes())
 OTHER_CODE = sorted(vs.all_codes())[1]
 
 
@@ -106,6 +106,14 @@ def test_assemble_legacy_untouched_and_v1_identical(src, tmp_path):
         assert site[f"v1/{name}"] == before[name]
     assert result["counts"] == {"v1": 5, "v2": 2}
     assert result["orphans"] == 1
+
+
+def test_photos_are_copied_to_the_site_and_not_to_the_source(src, tmp_path):
+    out = tmp_path / "site"
+    asm.assemble(src, out, SEALER, log=lambda *_: None)
+    photos = asm.car_photos.FOLDER
+    assert snapshot_tree(out / "photos" / "cars") == snapshot_tree(photos)
+    assert not (src / "photos").exists()
 
 
 def test_v2_docs_bind_to_their_logical_path(src, tmp_path):
@@ -302,7 +310,7 @@ def test_bad_payload_key_does_not_leak(src, tmp_path, monkeypatch, capsys, bad):
 
 
 def test_main_draws_the_price_story(src, tmp_path, monkeypatch):
-    now = asm.datetime.now(asm.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = asm.datetime.now(asm.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     put(src, "v1/latest", {"fetchedAt": now, "rates": [{"code": c, "sell": 1000} for c in ("usd", "eur", "gbp", "try")]})
     for name, value in KEY_ENV.items():
         monkeypatch.setenv(name, value)
@@ -310,3 +318,16 @@ def test_main_draws_the_price_story(src, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["assemble_site.py", "--src", str(src), "--out", str(out)])
     assert asm.main() == 0
     assert len(list((out / "social").glob("rates-*.jpg"))) == 1
+
+
+@pytest.mark.parametrize("damage", [
+    lambda site: (site / "_headers").unlink(),
+    lambda site: (site / "versions.json").write_text('{"schema": 0}', encoding="utf-8"),
+])
+def test_the_gate_refuses_a_site_without_headers_or_registry(src, tmp_path, damage):
+    site = tmp_path / "site"
+    asm.assemble(src, site, SEALER, log=lambda *_: None)
+    assert vs.verify_site(site, MASTER, PUBLIC)
+    damage(site)
+    with pytest.raises(ValueError):
+        vs.verify_site(site, MASTER, PUBLIC)

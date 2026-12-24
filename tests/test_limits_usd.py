@@ -62,9 +62,7 @@ def test_two_venues_three_percent_apart_are_still_averaged():
     assert ut.combine([100.0, 104.0], 100.0) == 100.0
 
 
-def test_zero_is_not_a_price_but_is_a_valid_number():
-    assert ut.positive(0) is None
-    assert ut.positive(0.5) == 0.5
+def test_zero_is_a_valid_number():
     assert ut.invalid(0) is False
     assert ut.invalid(0.5) is False
     assert ut.invalid(-0.5) is True

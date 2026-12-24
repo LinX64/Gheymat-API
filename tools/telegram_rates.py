@@ -1,14 +1,14 @@
 import html
 import json
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import telegram_channel
-from archive_store import write_atomic
+from archive_store import read_object, write_atomic
+from times import TEHRAN, parsed
+from values import is_number, is_positive
 
 STATE_FILE = "telegram-rates.json"
 MIN_GAP_SECONDS = 2 * 60 * 60
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 CODES = (
     ("usd", "💵 دلار"),
     ("gram", "🔸 طلای ۱۸ عیار (گرم)"),
@@ -22,18 +22,10 @@ def _write_atomic(path: Path, text: str) -> None:
     write_atomic(path, text.encode("utf-8"))
 
 
-def _load(path):
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
 def _value(rate):
     for key in ("sell", "price"):
         v = rate.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        if is_positive(v):
             return int(round(v))
     return None
 
@@ -59,7 +51,7 @@ def _money(value):
 
 def _observed(observed_at, now):
     try:
-        moment = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+        moment = parsed(str(observed_at))
     except ValueError:
         return now
     return moment if moment.tzinfo else now
@@ -106,11 +98,11 @@ def run(env, state_dir, rates, now, log=print, send=None, observed_at=None) -> b
         if values is None:
             return False
         path = Path(state_dir) / STATE_FILE if state_dir else None
-        last = _load(path) if path is not None else {}
+        last = read_object(path) if path is not None else {}
         if not _changed(last.get("values"), values):
             return False
         at = last.get("at")
-        if isinstance(at, (int, float)) and not isinstance(at, bool) and now.timestamp() - at < MIN_GAP_SECONDS:
+        if is_number(at) and now.timestamp() - at < MIN_GAP_SECONDS:
             return False
         stamp = int(now.timestamp())
         if path is not None:

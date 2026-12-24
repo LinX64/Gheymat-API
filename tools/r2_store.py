@@ -3,6 +3,7 @@ import hmac
 import re
 import threading
 import time
+from typing import NamedTuple
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -43,7 +44,15 @@ def string_to_sign(canonical, amz_date, region, service):
     return "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, digest])
 
 
-def authorization_header(method, path, query, headers, payload_hash, key_id, secret, amz_date, region, service):
+class Signer(NamedTuple):
+    key_id: str
+    secret: str
+    region: str
+    service: str
+
+
+def authorization_header(method, path, query, headers, payload_hash, amz_date, signer):
+    key_id, secret, region, service = signer
     lowered = {name.lower(): str(value) for name, value in headers.items()}
     canonical = canonical_request(method, path, query, lowered, payload_hash)
     to_sign = string_to_sign(canonical, amz_date, region, service)
@@ -54,13 +63,13 @@ def authorization_header(method, path, query, headers, payload_hash, key_id, sec
     return f"AWS4-HMAC-SHA256 Credential={key_id}/{scope}, SignedHeaders={names}, Signature={signature}"
 
 
-def sign_v4(method, host, path, query, headers, payload_hash, key_id, secret, amz_date, region, service):
+def sign_v4(method, host, path, query, headers, payload_hash, amz_date, signer):
     out = {name.lower(): str(value) for name, value in headers.items()}
     out["host"] = host
     out["x-amz-date"] = amz_date
     out["x-amz-content-sha256"] = payload_hash
     out["authorization"] = authorization_header(
-        method, path, query, {k: v for k, v in out.items()}, payload_hash, key_id, secret, amz_date, region, service
+        method, path, query, dict(out.items()), payload_hash, amz_date, signer
     )
     return {("Authorization" if name == "authorization" else name): value for name, value in out.items()}
 
@@ -93,15 +102,12 @@ class R2Store:
         if not valid:
             raise StoreError("config") from None
         self._bucket = bucket
-        self._key_id = key_id
-        self._secret = secret
         self._session = session
         self._clock = clock
         self._sleep = sleep
         self._base = (endpoint.rstrip("/") if endpoint else f"https://{account_id}.r2.cloudflarestorage.com")
         self._host = urlsplit(self._base).netloc
-        self._region = region
-        self._service = service
+        self._signer = Signer(key_id, secret, region, service)
         self._retries = max(1, int(retries))
         self._lock = threading.Lock()
         self._stats = {"put": 0, "head": 0, "delete": 0, "retries": 0, "failures": 0}
@@ -157,8 +163,7 @@ class R2Store:
                 self._sleep(_BACKOFF_SECONDS[min(attempt - 1, len(_BACKOFF_SECONDS) - 1)])
             amz_date = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self._clock()))
             signed = sign_v4(
-                method, self._host, path, "", headers, payload_hash,
-                self._key_id, self._secret, amz_date, self._region, self._service,
+                method, self._host, path, "", headers, payload_hash, amz_date, self._signer,
             )
             try:
                 response = session.request(

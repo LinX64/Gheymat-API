@@ -31,7 +31,7 @@ def walk(seed=7, years=12, sigma=0.008):
 
 def test_registry_keeps_default_and_adds_variant():
     assert fc.DEFAULT_METHOD == "fhs"
-    assert fc.METHOD == "filtered-quantile-v1"
+    assert fc.METHODS[fc.DEFAULT_METHOD] == "filtered-quantile-v1"
     assert fc.METHODS["fhs2"] == "filtered-quantile-v2"
     assert fc.BLEND_WEIGHT == 0.5
 

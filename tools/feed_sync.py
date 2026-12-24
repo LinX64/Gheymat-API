@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -196,12 +197,6 @@ class FeedSync:
                 skipped += 1
         return uploads, skipped, failed
 
-    def plan(self, site: Path, slow_lane: bool) -> list[Upload]:
-        try:
-            return self.evaluate(Path(site), slow_lane)[0]
-        except Exception:
-            return []
-
     def put_one(self, upload: Upload, result: SyncResult, start: float, deadline: float) -> bool:
         remaining = deadline - (self._clock() - start)
         if remaining <= 0:
@@ -266,10 +261,8 @@ class FeedSync:
             self.guard()
         except Exception:
             result.failed += 1
-        try:
+        with contextlib.suppress(Exception):
             self._log(f"feed sync: uploaded {result.uploaded}, skipped {result.skipped}, failed {result.failed}")
-        except Exception:
-            pass
         return result
 
     def projected_monthly_puts(self) -> int | None:

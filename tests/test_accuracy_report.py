@@ -1,14 +1,13 @@
 import base64
 import json
 import math
-import os
 import pathlib
 import random
 import re
 import subprocess
 import sys
 import types
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -16,10 +15,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import accuracy_report as ar
 import forecast_track
+import headline_log
 import night_export
 
-CLOSED = datetime(2026, 11, 20, 10, 30, tzinfo=timezone.utc).timestamp()
-NEAR_OPEN = datetime(2026, 11, 21, 4, 26, tzinfo=timezone.utc).timestamp()
+CLOSED = datetime(2026, 11, 20, 10, 30, tzinfo=UTC).timestamp()
+NEAR_OPEN = datetime(2026, 11, 21, 4, 26, tzinfo=UTC).timestamp()
 KEY = base64.b64encode(bytes(range(32))).decode()
 
 
@@ -45,7 +45,7 @@ def series(prices, start=datetime(2026, 1, 1)):
 
 def test_artifact_name_uses_trading_day_that_just_ended():
     assert ar.artifact_name(CLOSED) == "report-2026-11-20"
-    early = datetime(2026, 11, 20, 21, 30, tzinfo=timezone.utc).timestamp()
+    early = datetime(2026, 11, 20, 21, 30, tzinfo=UTC).timestamp()
     assert ar.artifact_name(early) == "report-2026-11-20"
 
 
@@ -109,7 +109,7 @@ def test_check_skips_when_window_opens_soon(tmp_path):
     assert fake.calls == []
 
 
-OPEN_AT = datetime(2026, 11, 21, 4, 30, tzinfo=timezone.utc).timestamp()
+OPEN_AT = datetime(2026, 11, 21, 4, 30, tzinfo=UTC).timestamp()
 
 
 def test_check_gap_boundary(tmp_path):
@@ -232,7 +232,7 @@ def write_track(directory, env, records):
     master = base64.b64decode(env["GHEYMAT_PAYLOAD_KEY"])
     Path(directory).mkdir(exist_ok=True)
     (Path(directory) / forecast_track.FILE_NAME).write_bytes(
-        forecast_track._encrypt(forecast_track._derive(master), records))
+        forecast_track._encrypt(headline_log.derive(master, forecast_track.INFO), records))
 
 
 def test_track_stats(tmp_path):
@@ -372,6 +372,8 @@ ALLOWED = re.compile(
     + r"|report: range after-flat n=\d+ inside=\d+|report: range skipped=\d+|report: range partial"
     r"|report: checks quality_recent=\d+ archive_compared=\d+ archive_over1=\d+ archive_over3=\d+ "
     r"live_days=\d+ live_low_days=\d+|report: withheld( [a-z-]+=\d+)+"
+    r"|report: deploys open_days=\d+ worst_gap_minutes=(none|\d+)"
+    r"|report: agreement days=\d+ publishes=\d+ compared=\d+ clean_percent=(none|\d+\.\d)"
     r"|report: crypto codes=\d+ missing=\d+ unreadable=\d+ quality_issues=\d+ quality_recent=\d+ stale=\d+ short=\d+")
 
 
@@ -390,7 +392,7 @@ def stub_eval(monkeypatch, passing=True):
     monkeypatch.setattr(ar, "evaluate_code", lambda code, s, t, g: {
         "diag": {"coverage": 0.8, "weeks": 10}, "pass": passing, "reason": None, "compare": {}, "regime": None})
     import forecast_eval
-    monkeypatch.setattr(forecast_eval, "switch_rows_many", lambda points, methods: {m: None for m in methods}, raising=False)
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", lambda points, methods: dict.fromkeys(methods), raising=False)
     stub_challenger(monkeypatch)
 
 
@@ -656,7 +658,7 @@ def test_switch_skips_codes_without_rows(monkeypatch, tmp_path):
     stub_eval(monkeypatch)
     calls = stub_switch(monkeypatch, {"switch": False, "reason": "no-data"})
     import forecast_eval
-    monkeypatch.setattr(forecast_eval, "switch_rows_many", lambda p, ms: {m: None for m in ms}, raising=False)
+    monkeypatch.setattr(forecast_eval, "switch_rows_many", lambda p, ms: dict.fromkeys(ms), raising=False)
     monkeypatch.setattr(ar, "fetch_daily", lambda *a, **k: daily_of(["alpha", "beta"]))
     logs = []
     ar.run({"GITHUB_OUTPUT": str(tmp_path / "o")}, CLOSED, logs.append, lambda: 0.0)
@@ -717,7 +719,7 @@ def test_switch_partial_between_method_calls(monkeypatch, tmp_path):
     assert calls == [] and "report: switch=PARTIAL" in logs
 
 
-NIGHT_SLOT_AT = datetime(2026, 11, 20, 17, 0, tzinfo=timezone.utc).timestamp()
+NIGHT_SLOT_AT = datetime(2026, 11, 20, 17, 0, tzinfo=UTC).timestamp()
 
 
 def test_report_skips_inside_and_just_before_night_slot(tmp_path):
@@ -738,7 +740,7 @@ def test_night_gap_is_larger_than_day_gap():
     assert ar.NIGHT_GAP > ar.MIN_OPEN_GAP
 
 
-FRIDAY_NOON_AT = datetime(2026, 11, 20, 8, 30, tzinfo=timezone.utc).timestamp()
+FRIDAY_NOON_AT = datetime(2026, 11, 20, 8, 30, tzinfo=UTC).timestamp()
 
 
 def test_report_skips_around_friday_noon_slot():
@@ -750,7 +752,7 @@ def test_report_skips_around_friday_noon_slot():
 
 
 def test_report_judges_day_window_only_for_day_gap():
-    morning = datetime(2026, 11, 21, 4, 30, tzinfo=timezone.utc).timestamp()
+    morning = datetime(2026, 11, 21, 4, 30, tzinfo=UTC).timestamp()
     assert ar.window_too_close(morning - 301) is False
     assert ar.window_too_close(morning - 299) is True
 
@@ -919,6 +921,7 @@ def test_crypto_flat_run_limit_and_stable_exemption():
     assert flags("aaa", "usd", points([5] * 5))["flatRuns"] == 0
     assert flags("aaa", "usd", points([5] * 6))["flatRuns"] == 1
     assert flags("usdt", "toman", points([5] * 6))["flatRuns"] == 0
+    assert flags("usdc", "usd", points([1.0] * 6))["flatRuns"] == 0
 
 
 def test_stable_is_compared_with_the_dollar_rate():
@@ -975,9 +978,12 @@ def test_crypto_corrupt_document_is_unreadable_not_missing(monkeypatch, tmp_path
 
 def test_crypto_unopenable_documents_are_unreadable_not_missing(monkeypatch, tmp_path):
     import gheymat_seal
+    import verify_sealed
     monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", KEY)
     monkeypatch.setenv("GHEYMAT_SIGNING_KEY", KEY)
     sealer = gheymat_seal.Sealer.from_env()
+    monkeypatch.setattr(verify_sealed, "PUBLIC_KEY_B64", gheymat_seal.b64(sealer.public_key.public_bytes_raw()))
+    monkeypatch.delenv("GHEYMAT_SIGNING_KEY")
     other = gheymat_seal.Sealer(bytes(range(32)), gheymat_seal.Ed25519PrivateKey.generate())
 
     def put(relative, text):
@@ -1005,7 +1011,7 @@ WARNING = "::warning::state copy is behind the last one"
 
 
 def log_bytes(records, key=STATE):
-    return forecast_track._encrypt(forecast_track._derive(base64.b64decode(key)), records)
+    return forecast_track._encrypt(headline_log.derive(base64.b64decode(key), forecast_track.INFO), records)
 
 
 def days(*dates, codes=("usd", "eur")):

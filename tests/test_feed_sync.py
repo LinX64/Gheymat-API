@@ -30,7 +30,7 @@ MASTER = bytes(range(7, 39))
 SIGNING = Ed25519PrivateKey.from_private_bytes(bytes(range(60, 92)))
 PUBLIC = {gs.DEFAULT_KID: SIGNING.public_key()}
 SEALER = gs.Sealer(MASTER, SIGNING)
-CODE = sorted(vs.all_codes())[0]
+CODE = min(vs.all_codes())
 START = 1_000_000
 
 
@@ -82,9 +82,7 @@ def write(site, logical, obj, issued, versions=("v1",)):
     targets = []
     if logical == "health" or logical.startswith("v1/"):
         targets.append(site / name(logical))
-    for v in versions:
-        if logical.startswith(v + "/"):
-            targets.append(site / v / name(logical))
+    targets.extend(site / v / name(logical) for v in versions if logical.startswith(v + "/"))
     for t in targets:
         t.parent.mkdir(parents=True, exist_ok=True)
         t.write_text(env, encoding="utf-8")
@@ -127,18 +125,18 @@ def syncer(store, clock=None, logs=None, **kw):
 
 def test_whitelist_excludes_non_documents(site):
     s, _, _ = syncer(FakeStore())
-    keys = {u.key for u in s.plan(site, True)}
+    keys = {u.key for u in s.evaluate(site, True)[0]}
     assert keys
     for key in keys:
         assert key.startswith(("d/", "v2/d/"))
     assert "d/deadbeef" not in keys
-    assert not any("daily" in u.logical for u in s.plan(site, True))
+    assert not any("daily" in u.logical for u in s.evaluate(site, True)[0])
     assert not any(k.startswith(("archive", "v1/")) or "html" in k or "headers" in k for k in keys)
 
 
 def test_v1_dedups_to_root_key(site):
     s, _, _ = syncer(FakeStore())
-    plan = s.plan(site, True)
+    plan = s.evaluate(site, True)[0]
     assert name("v1/latest") in {u.key for u in plan}
     assert f"v1/{name('v1/latest')}" not in {u.key for u in plan}
     assert len({u.key for u in plan}) == len(plan)
@@ -148,8 +146,8 @@ def test_v2_only_with_include_v2(site):
     on, _, _ = syncer(FakeStore(), include_v2=True)
     off, _, _ = syncer(FakeStore(), include_v2=False)
     v2_key = "v2/" + name("v2/ai/brief")
-    assert v2_key in {u.key for u in on.plan(site, True)}
-    assert not any(u.key.startswith("v2/") for u in off.plan(site, True))
+    assert v2_key in {u.key for u in on.evaluate(site, True)[0]}
+    assert not any(u.key.startswith("v2/") for u in off.evaluate(site, True)[0])
 
 
 def test_missing_file_skipped(site):

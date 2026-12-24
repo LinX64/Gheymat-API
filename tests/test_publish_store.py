@@ -141,10 +141,10 @@ def test_shadow_failures_only_warn_and_change_nothing():
     loop, env, factory = build(60, script=lambda n: n % 3 != 0, GHEYMAT_STORE="shadow")
     loop.serve()
     assert builds(env) == builds(reference)
-    assert env.kinds() == [kind for kind in reference.kinds()]
+    assert env.kinds() == list(reference.kinds())
     assert loop.store_failures == 0 and loop.nothing == reference_loop.nothing
     assert loop.failures == reference_loop.failures and loop.cf_failures == reference_loop.cf_failures
-    assert any("::warning::#3 feed store hot documents not stored" == line for line in env.lines)
+    assert any(line == "::warning::#3 feed store hot documents not stored" for line in env.lines)
     assert not any("Feed store failed" in line for line in env.lines + env.errors)
 
 

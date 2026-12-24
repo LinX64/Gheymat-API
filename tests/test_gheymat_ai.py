@@ -3,7 +3,7 @@ import importlib.util
 import json
 import pathlib
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -15,8 +15,9 @@ SPEC.loader.exec_module(ai)
 FSPEC = importlib.util.spec_from_file_location("test_gheymat_forecast", pathlib.Path(__file__).resolve().parent / "test_gheymat_forecast.py")
 tf = importlib.util.module_from_spec(FSPEC)
 FSPEC.loader.exec_module(tf)
+import headline_log
 
-NOW = datetime(2026, 11, 9, 2, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 9, 2, 30, tzinfo=UTC)
 
 
 def daily_from(points_by_code):
@@ -98,13 +99,13 @@ def test_run_step_never_raises(capsys):
 
 
 def test_tehran_day_rolls_over_at_2030_utc():
-    assert ai.tehran_today(datetime(2026, 11, 8, 20, 29, tzinfo=timezone.utc)).isoformat() == "2026-11-08"
-    assert ai.tehran_today(datetime(2026, 11, 8, 20, 31, tzinfo=timezone.utc)).isoformat() == "2026-11-09"
+    assert ai.tehran_today(datetime(2026, 11, 8, 20, 29, tzinfo=UTC)).isoformat() == "2026-11-08"
+    assert ai.tehran_today(datetime(2026, 11, 8, 20, 31, tzinfo=UTC)).isoformat() == "2026-11-09"
 
 
 def test_default_today_uses_the_tehran_trading_day():
-    assert ai.default_today(datetime(2026, 11, 8, 20, 29, tzinfo=timezone.utc)).isoformat() == "2026-11-08"
-    assert ai.default_today(datetime(2026, 11, 8, 20, 31, tzinfo=timezone.utc)).isoformat() == "2026-11-09"
+    assert ai.default_today(datetime(2026, 11, 8, 20, 29, tzinfo=UTC)).isoformat() == "2026-11-08"
+    assert ai.default_today(datetime(2026, 11, 8, 20, 31, tzinfo=UTC)).isoformat() == "2026-11-09"
 
 
 def test_run_step_passes_refresh_news_through(monkeypatch):
@@ -182,10 +183,7 @@ def key_env(monkeypatch):
 
 
 def stub_points(end, start=date(2026, 11, 1)):
-    out = []
-    for i in range((end - start).days + 1):
-        out.append({"date": (start + timedelta(days=i)).isoformat(), "price": float(100 + i)})
-    return out
+    return [{"date": (start + timedelta(days=i)).isoformat(), "price": float(100 + i)} for i in range((end - start).days + 1)]
 
 
 def stub_build(low_factor=0.95, high_factor=1.05, withhold=()):
@@ -204,7 +202,7 @@ def stub_build(low_factor=0.95, high_factor=1.05, withhold=()):
 
 def archive_records(root):
     ft = ai.forecast_track
-    return ft._decrypt(ft._derive(MASTER), (root / ARCHIVE_FILE).read_bytes())
+    return ft._decrypt(headline_log.derive(MASTER, ft.INFO), (root / ARCHIVE_FILE).read_bytes())
 
 
 def published_entry(day):
@@ -628,10 +626,12 @@ def test_crypto_codes_forecast_from_their_history_without_touching_cards_or_coun
     store.write("v1/history/btc", {"code": "btc", "points": tf.walk(seed=7)})
     store.write("v1/history/doge", {"code": "doge", "points": [{**p, "price": p["price"] / 1e6} for p in tf.walk(seed=7)]})
     store.write("v1/history/shib", {"code": "shib", "points": [{**p, "price": p["price"] / 1e10} for p in tf.walk(seed=7)]})
+    store.write("v1/history/usdc", {"code": "usdc", "points": tf.walk(seed=7)})
     daily = daily_from({"usd": tf.walk(seed=7)})
-    summary = ai.publish(daily, store.write, store.load, NOW, crypto_codes=("btc", "doge", "shib", "sol"))
+    summary = ai.publish(daily, store.write, store.load, NOW, crypto_codes=("btc", "doge", "shib", "sol", "usdc"))
     assert summary["published"] == ["usd", "btc", "doge"]
     assert summary["withheld"]["shib"] == "below-display-precision"
+    assert summary["withheld"]["usdc"] == "pegged"
     brief = store.docs["v1/ai/brief"]
     assert brief["forecastCodes"] == ["usd", "btc", "doge"]
     assert brief["cards"] == [{"kind": "forecast", "code": "usd"}]
@@ -761,3 +761,43 @@ def test_coin_hooks_run_only_behind_their_switches(tmp_path, monkeypatch, sealin
     assert ("v1/ai/forecast/azadi" in store.docs) is publishing
     assert ("coins" in archive_records(tmp_path)[0]) is (sealing or publishing)
     assert summary["published"] == ["usd"]
+
+
+def test_publish_keeps_the_order_of_its_reads_and_writes(monkeypatch):
+    events = []
+
+    def note(name, code, result=None):
+        events.append(f"{name} {code}")
+        return result
+
+    build = stub_build(withhold=("ccc",))
+    track = ai.forecast_track
+    monkeypatch.setattr(ai.fc, "build_forecast", lambda code, *a, **k: note("build", code, build(code, *a, **k)))
+    monkeypatch.setattr(ai.gheymat_blend, "expected_methods", lambda ctx: {"stub-method"})
+    monkeypatch.setattr(ai.forecast_confidence, "safe_confidence", lambda doc, *a: note("confidence", doc["code"]))
+    monkeypatch.setattr(track, "score_code", lambda state, code, *a: note("score", code))
+    monkeypatch.setattr(track, "build_track", lambda state, code, *a: note("track", code, []))
+    monkeypatch.setattr(track, "record_forecast", lambda state, doc, log: note("record", doc["code"]))
+    monkeypatch.setattr(track, "flush", lambda *a: note("flush", "all"))
+    monkeypatch.setattr(ai, "publish_coins", lambda *a: note("coins", "all"))
+    monkeypatch.setattr(ai, "safe_summary", lambda *a: note("summary", "all", {}))
+    pts = stub_points(date(2026, 11, 8))
+    store = Store()
+    put_history(store, date(2026, 11, 8))
+    store.write("v1/ai/forecast/aaa", build("aaa", pts, None, "earlier")[0])
+    summary = ai.publish(daily_from({"aaa": pts, "bbb": pts, "ccc": pts}),
+                         lambda logical, doc: note("write", logical[3:], store.write(logical, doc)),
+                         lambda logical: note("load", logical[3:], store.load(logical)),
+                         NOW, clock=lambda: note("clock", "now", 0.0), log=quiet, crypto_codes=("btc",))
+    assert summary == {"published": ["aaa", "bbb", "btc"], "rebuilt": 2, "resealed": 1, "withheld": {"ccc": "history"}}
+    assert events == [
+        "clock now",
+        "clock now", "score aaa", "load ai/forecast/aaa", "confidence aaa", "write ai/forecast/aaa", "record aaa",
+        "clock now", "score bbb", "load ai/forecast/bbb", "build bbb", "track bbb", "confidence bbb",
+        "write ai/forecast/bbb", "record bbb",
+        "clock now", "score ccc", "load ai/forecast/ccc", "build ccc",
+        "clock now", "clock now", "load history/btc", "score btc", "load ai/forecast/btc", "build btc",
+        "confidence btc", "write ai/forecast/btc", "record btc",
+        "coins all", "flush all",
+        "load history/usd", "load history/gram", "load history/emami", "load ai/brief", "summary all", "write ai/brief",
+    ]

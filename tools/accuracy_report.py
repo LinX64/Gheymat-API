@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import inspect
 import json
 import os
@@ -9,13 +10,16 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadence
+import deploy_times
+import split_checks
 from archive_store import write_atomic
-from live_close import _price
+from times import iso
+from values import is_number, is_positive, is_price
 
 OUT_DIR = ".report-out"
 FEED_DIR = ".feed-state"
@@ -36,7 +40,7 @@ RUN_LIMIT = 5
 QUALITY_RECENT_DAYS = 90
 CRYPTO_JUMP = 0.5
 CRYPTO_USD_GAP_DAYS = 2
-CRYPTO_STABLES = frozenset({"usdt"})
+CRYPTO_STABLES = frozenset({"usdt", "usdc"})
 PEG_TOLERANCE = 0.03
 TOLERANCE_LOW = 0.01
 TOLERANCE_HIGH = 0.03
@@ -125,7 +129,7 @@ def _close(entry):
     except (TypeError, ValueError):
         return None
     price = sell if sell is not None else buy
-    return price if _price(price) else None
+    return price if is_price(price) else None
 
 
 def quality(series: dict, today=None, gap_days=GAP_DAYS, jump=JUMP, run_limit=RUN_LIMIT) -> dict:
@@ -186,7 +190,7 @@ def crypto_quality(code: str, quote: str, points: list, daily: dict, today) -> d
     if stable and quote == "toman":
         for day, (price, _) in series.items():
             rate = crypto_history.usd_close(daily, day)
-            if rate and _number(price) and abs(price / rate - 1) > PEG_TOLERANCE:
+            if rate and is_number(price) and abs(price / rate - 1) > PEG_TOLERANCE:
                 off.append(date.fromisoformat(day))
     cutoff = today - timedelta(days=QUALITY_RECENT_DAYS)
     out["offPeg"] = len(off)
@@ -199,8 +203,9 @@ def crypto_quality(code: str, quote: str, points: list, daily: dict, today) -> d
 
 
 def crypto_history_scan(pages: Path, daily: dict, today) -> dict:
+    import gheymat_reader
     import gheymat_seal
-    sealer = gheymat_seal.Sealer.from_env()
+    sealer = gheymat_reader.Reader.from_env()
     rows = json.loads(Path(__file__).with_name("instruments.json").read_text(encoding="utf-8"))
     codes: dict = {}
     missing = []
@@ -234,7 +239,7 @@ def cross_check(daily_codes: dict, live: dict) -> dict:
             archive = _close(series.get(day)) if isinstance(series, dict) and day in series else None
             if archive is None or not archive > 0:
                 continue
-            if not isinstance(price, (int, float)) or isinstance(price, bool) or not price > 0:
+            if not is_positive(price):
                 continue
             diff = abs(archive / price - 1)
             compared += 1
@@ -244,8 +249,12 @@ def cross_check(daily_codes: dict, live: dict) -> dict:
     return {"compared": compared, "over1": over_low, "over3": over_high, "codes": per_code}
 
 
-def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def _kept_entries(records: list, keep):
+    for record in records:
+        codes = record.get("codes")
+        for code, entry in codes.items() if isinstance(codes, dict) else ():
+            if keep(code) and isinstance(entry, dict):
+                yield record.get("date"), code, entry
 
 
 def _track_totals(records: list, keep) -> dict:
@@ -259,34 +268,28 @@ def _track_totals(records: list, keep) -> dict:
     grace = timedelta(days=forecast_track.FINAL_AFTER_DAYS)
     by_date: dict = {}
     scores = []
-    for record in records:
-        codes = record.get("codes")
-        if not isinstance(codes, dict):
+    for date_text, code, entry in _kept_entries(records, keep):
+        if entry.get("actual") is None:
+            target = forecast_track._day(entry.get("target"))
+            overdue = target is not None and newest is not None and target + grace < newest
+            out["unscorable"] += bool(entry.get("final") or overdue)
             continue
-        for code, entry in codes.items():
-            if not keep(code) or not isinstance(entry, dict):
-                continue
-            if entry.get("actual") is None:
-                target = forecast_track._day(entry.get("target"))
-                overdue = target is not None and newest is not None and target + grace < newest
-                out["unscorable"] += bool(entry.get("final") or overdue)
-                continue
-            if not isinstance(entry.get("hit"), bool):
-                continue
-            above = int(_number(entry.get("actual")) and _number(entry.get("high")) and entry["actual"] > entry["high"])
-            below = int(_number(entry.get("actual")) and _number(entry.get("low")) and entry["actual"] < entry["low"])
-            slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0, "above": 0, "below": 0})
-            for target in (slot, out):
-                target["scored"] += 1
-                target["hits"] += entry["hit"]
-                target["above"] += above
-                target["below"] += below
-            if all(_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
-                scores.append(fc.interval_score(entry["low"], entry["high"], entry["actual"]) / entry["actual"])
-            if isinstance(record.get("date"), str):
-                day = by_date.setdefault(record["date"], [0, 0])
-                day[0] += 1
-                day[1] += entry["hit"]
+        if not isinstance(entry.get("hit"), bool):
+            continue
+        above = int(is_number(entry.get("actual")) and is_number(entry.get("high")) and entry["actual"] > entry["high"])
+        below = int(is_number(entry.get("actual")) and is_number(entry.get("low")) and entry["actual"] < entry["low"])
+        slot = out["codes"].setdefault(code, {"scored": 0, "hits": 0, "above": 0, "below": 0})
+        for target in (slot, out):
+            target["scored"] += 1
+            target["hits"] += entry["hit"]
+            target["above"] += above
+            target["below"] += below
+        if all(is_number(entry.get(k)) for k in ("low", "high", "actual")) and entry["actual"] > 0:
+            scores.append(fc.interval_score(entry["low"], entry["high"], entry["actual"]) / entry["actual"])
+        if isinstance(date_text, str):
+            day = by_date.setdefault(date_text, [0, 0])
+            day[0] += 1
+            day[1] += entry["hit"]
     out["days"] = len(by_date)
     out["lowDays"] = sum(1 for scored, hits in by_date.values() if hits < scored / 2)
     if scores:
@@ -342,6 +345,7 @@ def evaluate_code(code: str, series: dict, today, generated_at: str) -> dict:
 
 
 def fetch_daily(env, workdir: str, seconds: int = CLONE_SECONDS):
+    import gheymat_reader
     import gheymat_seal
     repo = env.get("GITHUB_REPOSITORY", "")
     if not repo:
@@ -352,13 +356,13 @@ def fetch_daily(env, workdir: str, seconds: int = CLONE_SECONDS):
         capture_output=True, timeout=seconds, check=False)
     if done.returncode != 0:
         return None
-    return gheymat_seal.load_published(Path(target), "v1/daily.json", gheymat_seal.Sealer.from_env())
+    return gheymat_seal.load_published(Path(target), "v1/daily.json", gheymat_reader.Reader.from_env())
 
 
 def _today(now: float, latest: str | None):
     try:
         import gheymat_ai
-        return gheymat_ai.default_today(datetime.fromtimestamp(now, timezone.utc))
+        return gheymat_ai.default_today(datetime.fromtimestamp(now, UTC))
     except Exception:
         return date.fromisoformat(latest) if latest else date.today()
 
@@ -419,7 +423,7 @@ def _decided(forecast_eval, default_rows: dict, other_rows: dict):
 def _watched_outcomes(forecast_eval, fc, points_by_code: dict, default_rows: dict, clock, started: float):
     watched: dict = {}
     for method in fc.WATCHED:
-        try:
+        with contextlib.suppress(Exception):
             rows: dict = {}
             for code, points in points_by_code.items():
                 if clock() - started >= TOTAL_SECONDS:
@@ -433,8 +437,6 @@ def _watched_outcomes(forecast_eval, fc, points_by_code: dict, default_rows: dic
                 continue
             watched[method] = {"verdict": decided[0], "reason": decided[1],
                                "stats": forecast_eval.switch_stats(paired, rows, since=None)}
-        except Exception:
-            continue
     return watched, False
 
 
@@ -472,11 +474,9 @@ def switch_outcome(daily: dict, codes: list, partial: bool, clock, started: floa
                   "challenger": challenger, "since": since,
                   "stats": forecast_eval.switch_stats(default_rows, challenger_rows, since=fc.CHALLENGER_SINCE),
                   "watched": {}, "watchedPartial": False}
-        try:
+        with contextlib.suppress(Exception):
             result["watched"], result["watchedPartial"] = _watched_outcomes(
                 forecast_eval, fc, points_by_code, default_rows, clock, started)
-        except Exception:
-            pass
         return result
     except Exception:
         return _undecided("NA", challenger, since)
@@ -535,7 +535,7 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
     codes = sorted(daily["codes"])
     latest = _latest_date(daily)
     today = _today(now, latest)
-    generated_at = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    generated_at = iso(datetime.fromtimestamp(now, UTC))
     results: dict = {}
     partial = False
     for code in codes:
@@ -560,10 +560,16 @@ def build(env, daily: dict, now: float, log, clock, started: float, feed_dir,
     scan = {c: quality(daily["codes"][c], today) for c in codes if isinstance(daily["codes"][c], dict)}
     track = track_stats(feed_dir, env)
     cross = cross_check(daily["codes"], live_closes(feed_dir, env))
+    import forecast_learner
+    import price_check
+    import weekly_shadow
+    weekly = weekly_shadow.report(feed_dir, env, daily, log)
     pooled = _pooled(results)
     body = {"generated": generated_at, "historyDate": latest, "partial": partial, "codes": results,
             "quality": scan, "regimeVerdict": _verdict(results), "pooledCoverage": pooled, "track": track,
-            "archiveVsLive": cross, "switch": switch, "range": spread, "cryptoHistory": crypto}
+            "archiveVsLive": cross, "switch": switch, "range": spread, "cryptoHistory": crypto,
+            "weekly": weekly, "learner": forecast_learner.report(feed_dir, env, log),
+            "priceCheck": price_check.report(feed_dir, env, log)}
     withheld: dict = {}
     for r in results.values():
         if not r.get("pass") and isinstance(r.get("reason"), str):
@@ -591,6 +597,8 @@ def run(env, now: float, log, clock) -> int:
         log("report: skipped (invalid key)")
         _emit(env, report=False, evaluated=False)
         return 0
+    deploys = deploy_times.report(feed_dir, now, log)
+    agreement = split_checks.report(feed_dir, now, log)
     try:
         with tempfile.TemporaryDirectory() as work:
             daily = fetch_daily(env, work)
@@ -609,6 +617,7 @@ def run(env, now: float, log, clock) -> int:
         _emit(env, report=False, evaluated=False)
         return 0
     body, summary = build(env, daily, now, log, clock, started, feed_dir, crypto)
+    body.update(deploys=deploys, agreement=agreement)
     exported = False
     if pub:
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")

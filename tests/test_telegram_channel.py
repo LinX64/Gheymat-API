@@ -54,9 +54,8 @@ def test_release_goes_out_on_first_slot_once():
     posted = []
     day = datetime.date(2026, 12, 1)
     while day < datetime.date(2027, 1, 1):
-        if day.weekday() in channel.SLOT_BY_WEEKDAY:
-            if channel.RELEASE_TAG in channel.scheduled_post(day, releases)["text"]:
-                posted.append(day)
+        if day.weekday() in channel.SLOT_BY_WEEKDAY and channel.RELEASE_TAG in channel.scheduled_post(day, releases)["text"]:
+            posted.append(day)
         day += datetime.timedelta(days=1)
     assert posted == [datetime.date(2026, 12, 7)]
 
@@ -116,8 +115,13 @@ def test_android_link_only_when_live(monkeypatch):
     assert "play.google.com" in channel.description()
 
 
+def telegram_job():
+    text = (ROOT / ".github/workflows/report.yml").read_text()
+    return text.split("\n  telegram:\n")[1].split("\n  test:\n")[0]
+
+
 def test_workflow_pins_actions_and_keeps_token_in_env():
-    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
+    text = telegram_job()
     for use in re.findall(r"uses:\s*(\S+)", text):
         assert re.search(r"@[0-9a-f]{40}$", use), use
     assert "secrets.TELEGRAM_BOT_TOKEN" in text
@@ -137,7 +141,7 @@ IOS_NOTES = (
 
 
 def utc(*args):
-    return datetime.datetime(*args, tzinfo=datetime.timezone.utc)
+    return datetime.datetime(*args, tzinfo=datetime.UTC)
 
 
 def store(version, released, notes=("نکته",)):
@@ -180,7 +184,7 @@ def test_parse_play_page():
     }]
     r = channel.parse_play(play_page(app))
     assert r["version"] == "1.9.0"
-    assert r["released"] == datetime.datetime.fromtimestamp(1796475783, datetime.timezone.utc)
+    assert r["released"] == datetime.datetime.fromtimestamp(1796475783, datetime.UTC)
     assert r["notes"] == ["خلاصهٔ امروز", "پیش‌بینی هفته"]
 
 
@@ -254,8 +258,8 @@ def test_store_release_post_has_both_buttons_and_ios_notes():
 
 
 def test_workflow_runs_release_check_daily():
-    text = (ROOT / ".github/workflows/telegram-channel.yml").read_text()
-    assert 'cron: "0 9 * * *"' in text
+    text = telegram_job()
+    assert 'cron: "0 9 * * *"' in (ROOT / ".github/workflows/report.yml").read_text()
     assert "github.event.schedule == '0 9 * * *' && 'release'" in text
     assert channel.RELEASE_CHECK_HOUR == 9
 
@@ -296,3 +300,32 @@ def test_compare_post_links_both_languages_and_fits():
     assert len(post["text"]) <= channel.MESSAGE_LIMIT
     assert not set("<>&") & set(post["text"])
     assert channel.NEEDS["compare"] == ["can_post_messages"]
+
+
+def test_announcement_sends_the_picture_with_its_caption(monkeypatch):
+    calls = []
+    monkeypatch.setattr(channel, "call", lambda *args: calls.append(args) or {"message_id": 1})
+    assert channel.send_announcement() == {"message_id": 1}
+    method, fields, files = calls[0]
+    assert method == "sendPhoto"
+    assert fields["chat_id"] == channel.CHANNEL
+    assert "https://gheymatapp.com/fa" in fields["caption"]
+    assert files["photo"][1].startswith(b"\x89PNG")
+    assert channel.NEEDS["announce"] == ["can_post_messages"]
+
+
+def test_announcement_with_a_long_caption_is_refused(tmp_path):
+    (tmp_path / "a.txt").write_text("x" * (channel.CAPTION_LIMIT + 1))
+    try:
+        channel.announcement(str(tmp_path / "a"))
+    except SystemExit as error:
+        assert "limit 1024" in str(error)
+    else:
+        raise AssertionError("long caption was accepted")
+
+
+def test_workflow_offers_the_announcement_and_checks_out_its_files():
+    text = telegram_job()
+    assert "announce]" in (ROOT / ".github/workflows/report.yml").read_text()
+    assert "tools/telegram_announcement.png" in text
+    assert "tools/telegram_announcement.txt" in text
