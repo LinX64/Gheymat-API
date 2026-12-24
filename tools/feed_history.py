@@ -15,7 +15,8 @@ import rebuild_long_history
 from feed_publish import _reader, _writer, write
 from feed_sources import HERE, _level, fetch_archive
 from gheymat_seal import load_published
-from live_close import _price
+from times import STAMP, iso, parsed
+from values import is_positive, is_price
 
 ARCHIVE_START = "2012-10-09"
 BLOCK_RUN = 4
@@ -50,7 +51,7 @@ def live_prices_for(rates: list[dict], daily: dict) -> dict:
         try:
             if r.get("code") in codes and r.get("kind") in ("currency", "coin"):
                 price = r.get("sell") if r.get("sell") is not None else r.get("buy")
-                if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
+                if is_positive(price):
                     prices[r["code"]] = float(price)
         except Exception:
             continue
@@ -63,7 +64,7 @@ def crypto_prices_for(rates: list[dict]) -> dict:
         if r.get("kind") != "crypto":
             continue
         price = r.get("price")
-        if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
+        if is_positive(price):
             prices[r["code"]] = float(price)
     return prices
 
@@ -151,7 +152,7 @@ def write_history_files(out: Path, daily: dict) -> int:
         for day in sorted(series):
             buy, sell = series[day]
             price = sell if sell is not None else buy
-            if _price(price):
+            if is_price(price):
                 points.append({"date": day, "price": float(price), "buy": buy, "sell": sell})
         if points:
             write(out / "v1" / "history" / code, {"code": code, "days": len(points), "points": points})
@@ -208,10 +209,10 @@ INTRADAY_REPAIRS = HERE / "intraday_repairs.json"
 def _utc_stamp(value) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{value!r} is not an ISO timestamp")
-    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    dt = parsed(value)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(dt)
 
 
 def load_repairs(path: Path | None = None) -> list[dict]:
@@ -227,8 +228,7 @@ def load_repairs(path: Path | None = None) -> list[dict]:
             codes, factor = entry["codes"], entry.get("belowFactor")
             if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
                 raise ValueError("codes must be a list of strings")
-            if factor is not None and (isinstance(factor, bool) or not isinstance(factor, (int, float))
-                                       or not factor > 0):
+            if factor is not None and not is_positive(factor):
                 raise ValueError("belowFactor must be a positive number")
             repairs.append({"codes": set(codes), "from": _utc_stamp(entry["from"]), "to": _utc_stamp(entry["to"]),
                             "belowFactor": factor})
@@ -256,8 +256,8 @@ INTRADAY_MIN_GAP = 150
 
 def _gap_seconds(newer: str, older) -> float | None:
     try:
-        a = datetime.strptime(newer, "%Y-%m-%dT%H:%M:%SZ")
-        b = datetime.strptime(str(older), "%Y-%m-%dT%H:%M:%SZ")
+        a = datetime.strptime(newer, STAMP)
+        b = datetime.strptime(str(older), STAMP)
     except ValueError:
         return None
     return (a - b).total_seconds()
@@ -265,7 +265,7 @@ def _gap_seconds(newer: str, older) -> float | None:
 
 def append_intraday(out: Path, snapshot: dict, observed: dict[str, str] | None = None,
                     live_stamp: str | None = None) -> int:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=INTRADAY_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = iso(datetime.now(timezone.utc) - timedelta(days=INTRADAY_DAYS))
     repairs = [e for e in load_repairs() if e["to"] > cutoff]
     observed = observed or {}
     written = 0

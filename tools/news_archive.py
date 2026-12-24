@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
+from times import TEHRAN, iso, parsed
+
 NAME = "news_tilt"
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 TILT_DAYS = 7
 MIN_TILT_ITEMS = 3
 
@@ -17,7 +18,7 @@ def _parse(text) -> datetime | None:
     if not isinstance(text, str):
         return None
     try:
-        dt = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+        dt = parsed(text.strip())
     except ValueError:
         return None
     return dt.astimezone(timezone.utc) if dt.tzinfo else None
@@ -114,7 +115,7 @@ def _day_record(day: str, now: datetime, prev: dict, fresh: list[dict], config_v
         "shadowUp": counts["shadowUp"], "shadowDown": counts["shadowDown"],
         "shadowNone": counts["shadowNone"], "shadowUnknown": counts["shadowUnknown"],
         "cfg": cfg,
-        "recordedAt": now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "recordedAt": iso(now),
         "topics": topics,
         "sourceCount": max(_int(prev.get("sourceCount")), len(sources)),
         "ids": ids,

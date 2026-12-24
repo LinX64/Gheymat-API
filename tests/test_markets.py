@@ -90,7 +90,9 @@ def test_first_run_writes_every_document(tmp_path):
     assert [g["id"] for g in docs[mk.CARS]["groups"]] == ["domestic", "imported"]
     assert group["rows"][0] == {"id": "1", "make": {"en": "Iran Khodro", "fa": "ایران خودرو"},
                                 "name": {"en": "Dena Plus MT6", "fa": "دنا پلاس MT6"}, "market": 3290000000,
-                                "factory": 3015000000, "status": None, "previous": None}
+                                "factory": 3015000000, "status": None, "previous": None, "photo": "dena-plus",
+                                "specs": {"engineL": 1.7, "cylinders": 4, "turbo": False,
+                                          "gearbox": {"type": "manual", "speeds": 6}}}
     assert docs[mk.HISTORY]["rows"]["1"] == [[DAY, 3290000000, 3015000000]]
     energy, metals = docs[mk.MARKETS]["groups"]
     assert (energy["rows"][0]["price"], energy["rows"][0]["previous"], energy["rows"][0]["asOf"]) \

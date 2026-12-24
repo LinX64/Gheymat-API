@@ -12,9 +12,11 @@ from pathlib import Path
 
 import requests
 
+import car_photos
+import car_specs
 import endpoints
 from archive_store import write_atomic
-from cadence import iso
+from times import TEHRAN, iso, parsed
 
 CARS, HISTORY, MARKETS = "v1/cars", "v1/cars-history", "v1/markets"
 NAMES_FILE = Path(__file__).resolve().parent / "car_names.json"
@@ -27,7 +29,6 @@ STEP_SECONDS = 15
 FETCH_SECONDS = 9
 SEEN_DAYS = 180
 ENERGY_MAX_AGE = timedelta(days=30)
-TEHRAN = timezone(timedelta(hours=3, minutes=30))
 CAR_GROUPS = {"domestic": ("45", "factory", 80), "imported": ("46", "dealer", 100)}
 CAR_RANGES = {"domestic": (2 * 10 ** 9, 3 * 10 ** 10), "imported": (3 * 10 ** 9, 10 ** 11)}
 CAR_CREDIT = {"en": "Iran Jib", "fa": "ایران جیب", "url": "https://www.iranjib.ir/"}
@@ -84,10 +85,6 @@ def updated_at(soup) -> str:
     found = gregorian(int(year), MONTHS.index(month) + 1, int(day))
     local = datetime(found.year, found.month, found.day, hour, minute, second, tzinfo=TEHRAN)
     return iso(local)
-
-
-def parsed(moment: str) -> datetime:
-    return datetime.fromisoformat(moment.replace("Z", "+00:00"))
 
 
 def make_of(section: str) -> dict:
@@ -410,6 +407,15 @@ def merged(old: dict | None, fresh: dict, order, check, log) -> list[dict]:
     return groups
 
 
+def write_cars(write, old: dict | None, groups: list[dict], stamp: str) -> None:
+    groups, photos = car_photos.attached(groups)
+    groups, specs_credit = car_specs.attached(groups)
+    old = old or {}
+    if groups and (groups != old.get("groups") or photos != old.get("photos") or specs_credit != old.get("specsCredit", [])):
+        extra = {"specsCredit": specs_credit} if specs_credit else {}
+        write(CARS, {"generatedAt": stamp, "unit": "toman", "credit": CAR_CREDIT, **extra, "photos": photos, "groups": groups})
+
+
 def publish(load, write, state_dir, env=None, session=None, now: float | None = None, log=print) -> None:
     deadline = time.monotonic() + STEP_SECONDS
     env = os.environ if env is None else env
@@ -433,8 +439,10 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     groups = merged(markets, fresh, ("energy", "metals"), checks, log)
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
+    cars = load(CARS)
+    groups = (cars or {}).get("groups", [])
     if fresh.keys() & CAR_GROUPS.keys():
-        cars, history = load(CARS), (load(HISTORY) or {}).get("rows", {})
+        history = (load(HISTORY) or {}).get("rows", {})
         raw = {g: {**fresh[g], "rows": [{**r, "name": {"fa": r["name"]}} for r in fresh[g]["rows"]]}
                for g in CAR_GROUPS if g in fresh}
         pending = state.setdefault("pending", {})
@@ -450,9 +458,8 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
         groups = [{**g, "rows": [{**r, "name": {"en": names.get(r["name"]["fa"], r["name"]["fa"]), "fa": r["name"]["fa"]},
                                   "previous": previous_market(extended.get(r["id"], []), r["market"])} for r in g["rows"]]}
                   for g in groups]
-        if groups and groups != (cars or {}).get("groups"):
-            write(CARS, {"generatedAt": stamp, "unit": "toman", "credit": CAR_CREDIT, "groups": groups})
         if extended != history:
             write(HISTORY, {"rows": extended})
         log(f"markets: {sum(len(g['rows']) for g in groups)} cars")
+    write_cars(write, cars, groups, stamp)
     save()
