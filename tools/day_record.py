@@ -234,8 +234,9 @@ def headlines(env, day: date, problems: list[str]) -> list[dict]:
 def hourly_points(fetch, day: date, problems: list[str]) -> dict[str, list[list]]:
     try:
         rows = [row for row in fetch(requests.Session()) if isinstance(row, dict) and row.get("ab") in CODES]
-        points = {row["ab"]: sorted([stamp, p.get("sp"), p.get("bp")] for p in row.get("ps") or []
-                                    if (stamp := feed_sources.normalize_ts(p.get("ts")))) for row in rows}
+        points = {row["ab"]: sorted(([stamp, p.get("sp"), p.get("bp")] for p in row.get("ps") or []
+                                     if (stamp := feed_sources.normalize_ts(p.get("ts")))), key=itemgetter(0))
+                  for row in rows}
         if not all(any(local(p[0]).date() == day for p in points.get(code, [])) for code in CODES):
             problems.append("hourly missing")
         return points

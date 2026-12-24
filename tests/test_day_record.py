@@ -405,9 +405,10 @@ def test_a_normal_night_has_no_problems():
 
 
 def test_the_hourly_points_of_every_code_are_kept():
-    seal_day(NIGHT, fetch=every({"ts": stamp(THURSDAY, 0), "sp": 7}, {"ts": stamp(WEDNESDAY, 23), "bp": 6}))
-    assert body(WEDNESDAY)["hourlyAll"] == dict.fromkeys(
-        dr.CODES, [[stamp(WEDNESDAY, 23), None, 6], [stamp(THURSDAY, 0), 7, None]])
+    seal_day(NIGHT, fetch=every({"ts": stamp(THURSDAY, 0), "sp": 7}, {"ts": stamp(WEDNESDAY, 23), "bp": 6},
+                                {"ts": stamp(WEDNESDAY, 23), "sp": 8}))
+    assert body(WEDNESDAY)["hourlyAll"] == dict.fromkeys(dr.CODES, [
+        [stamp(WEDNESDAY, 23), None, 6], [stamp(WEDNESDAY, 23), 8, None], [stamp(THURSDAY, 0), 7, None]])
 
 
 @pytest.mark.parametrize("missing", [dr.CODES, ("usdt",), ("emami",)])
