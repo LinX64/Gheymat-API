@@ -209,6 +209,7 @@ def run_main(monkeypatch, tmp_path, collect, args=(), min_direct=1):
     monkeypatch.setattr(mod, "backfill_dates", lambda daily, n: ["2026-10-01"])
     monkeypatch.setattr(mod.crypto_history, "run", lambda *args, **kwargs: 0)
     monkeypatch.setattr(gheymat_markets, "publish", lambda *args: None)
+    monkeypatch.setattr(mod.usd_ticker, "fetch", lambda session, *_: {})
     monkeypatch.setattr(mod, "MIN_DIRECT", min_direct)
     for name in ("SEALER", "PLAIN_ALSO", "_DIST_ROOT"):
         monkeypatch.setattr(mod, name, getattr(mod, name))
@@ -485,7 +486,7 @@ def test_a_shrunken_archive_stops_the_publish(monkeypatch, tmp_path, capsys):
 
 
 def test_prices_are_published_when_every_extra_step_fails(monkeypatch, tmp_path, capsys):
-    run_main(monkeypatch, tmp_path, both)
+    run_main(monkeypatch, tmp_path, both, args=("--history",))
 
     def broken(*args, **kwargs):
         raise ValueError("broken")

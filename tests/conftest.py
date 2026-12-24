@@ -1,6 +1,16 @@
+import socket
+
 import pytest
 
 _skipped = []
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(host, *args, **kwargs):
+        raise OSError(f"tests may not reach the network: {host}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
 
 
 def pytest_runtest_logreport(report):
