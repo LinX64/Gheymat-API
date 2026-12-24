@@ -31,7 +31,7 @@ Written before any tether value of these days was paired with any coin or dollar
 4. The gain is above zero in the first half of the reopenings and in the second half. With an odd number the middle one belongs to the second half.
 5. (changed) Nobody knows in the morning whether a Saturday will be an open day. With every Saturday counted as open, whether or not a coin changed, the 95% interval of the gain is above zero.
 
-**One run.** No tuning. The same command is rerun only if it crashed before it wrote a result. The job refuses to run when an earlier result exists or when it cannot tell, and it refuses to score when the number of usable reopenings is not the one written here: **not counted yet**.
+**One run.** No tuning. The same command is rerun only if it crashed before it wrote a result. The job refuses to run when an earlier result exists or when it cannot tell, and it refuses to score when the number of usable reopenings is not the one written here: **245**, counted before any score.
 
 **Readings that decide nothing.** Each coin; each year; without May to November 2023, where most tether dates are missing; one closed day and longer closures; 0.5 replaced by 1; the dollar; 18K gold. (changed) The second question of the first version, about the dollar, is only a reading now, and the other readings of that version are dropped.
 
