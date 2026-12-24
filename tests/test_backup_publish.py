@@ -96,6 +96,8 @@ class FakeEnv(publish_loop.Env):
         return {publish_loop.SNAPSHOT: "build", publish_loop.ASSEMBLE: "assemble"}[argv[1]]
 
     def run(self, argv, env=None, timeout=None, cwd=None):
+        if "--version" in argv:
+            return 0, ""
         kind = self.kind(argv)
         self.calls.append(kind)
         self.envs[kind] = env
