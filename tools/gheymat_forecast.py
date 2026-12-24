@@ -331,8 +331,15 @@ def coverage(weeks):
     return sum(1 for w in weeks if w["inside"]) / len(weeks) if weeks else 0.0
 
 
-def apply_skill(likely, basis_price, mape, naive_mape):
-    return likely if mape < naive_mape else basis_price
+def beats_no_change(weeks):
+    return bool(weeks) and all(
+        median(w["err"] for w in part) < median(w["naiveErr"] for w in part)
+        for part in (weeks, weeks[-RECENT_WEEKS:])
+    )
+
+
+def apply_skill(likely, basis_price, mape, naive_mape, skilled):
+    return (likely, mape) if skilled else (basis_price, max(mape, naive_mape))
 
 
 def price_digits(value):
@@ -348,10 +355,10 @@ def blended_forecast(code, series, returns, signal_ctx, weeks, basis_date, basis
     if pick is None:
         return None
     low, likely, high = (basis_price * math.exp(x) for x in pick["band"])
-    likely = apply_skill(likely, basis_price, pick["mape"], pick["naive"])
+    likely, mape = apply_skill(likely, basis_price, pick["mape"], pick["naive"], pick["skilled"])
     if not (0 < low <= likely <= high and high / low <= widest):
         return None
-    return (low, likely, high, pick["mape"], pick["naive"], gheymat_blend.method_name(method, pick["suffix"]),
+    return (low, likely, high, mape, pick["naive"], gheymat_blend.method_name(method, pick["suffix"]),
             pick["signals"], pick["coverage"], pick["weeks"])
 
 
@@ -397,7 +404,7 @@ def build_forecast(code, points, today, generated_at, history_close=None, method
     low, likely, high = (basis_price * math.exp(x) for x in band)
     mape = median(w["err"] for w in weeks) * 100
     naive = median(w["naiveErr"] for w in weeks) * 100
-    likely = apply_skill(likely, basis_price, mape, naive)
+    likely, mape = apply_skill(likely, basis_price, mape, naive, beats_no_change(weeks))
     all_r = [r for _, _, r, _ in returns]
     widest = math.exp(max(all_r) - min(all_r))
     if not (0 < low <= likely <= high) or high / low > widest:
