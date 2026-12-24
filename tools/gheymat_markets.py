@@ -235,21 +235,34 @@ def checked_energy(fresh: dict, old: dict | None, now: datetime) -> dict:
     return with_missing_rows(fresh, rows, before, ENERGY)
 
 
-def checked_metals(fresh: dict, old: dict | None, log=print) -> dict:
+def confirmed(row: dict, pending: dict) -> bool:
+    level, days = pending.get(row["code"], (row["price"], []))
+    if far(row["price"], level, 1.1):
+        days = []
+    day = row["asOf"][:10]
+    if not days or day > days[-1]:
+        days = [*days, day]
+    pending[row["code"]] = [row["price"], days]
+    return len(days) >= 3
+
+
+def checked_metals(fresh: dict, old: dict | None, pending: dict, log=print) -> dict:
     before = {r["code"]: r for r in (old or {}).get("rows", [])}
     rows = []
     for row in fresh["rows"]:
-        last = before.get(row["code"])
+        code = row["code"]
+        low, high = METAL_RANGES[code]
+        if not low <= row["price"] <= high:
+            log(f"markets: {code} implausible")
+            continue
+        last = before.get(code)
         if last is None:
-            low, high = METAL_RANGES[row["code"]]
-            if low <= row["price"] <= high:
-                rows.append(row)
-            else:
-                log(f"markets: {row['code']} implausible")
+            rows.append(row)
             continue
-        if parsed(row["asOf"]) - parsed(last["asOf"]) < timedelta(days=1) and far(row["price"], last["price"], 1.3):
-            log(f"markets: {row['code']} kept (jump)")
+        if far(row["price"], last["price"], 1.3) and not confirmed(row, pending):
+            log(f"markets: {code} kept (jump)")
             continue
+        pending.pop(code, None)
         previous = last["price"] if last["asOf"][:10] < row["asOf"][:10] else last.get("previous")
         rows.append({**row, **({"previous": previous} if previous else {})})
     return with_missing_rows(fresh, rows, before, METALS)
@@ -404,7 +417,9 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     fresh = fetch_due(session, state, save, now, env.get("ENERGY_DATA_KEY") or "", log)
     stamp = iso(moment)
     markets = load(MARKETS)
-    checks = {"energy": lambda new, old: checked_energy(new, old, moment), "metals": lambda new, old: checked_metals(new, old, log)}
+    jumps = state.setdefault("pending", {}).setdefault("metals", {})
+    checks = {"energy": lambda new, old: checked_energy(new, old, moment),
+              "metals": lambda new, old: checked_metals(new, old, jumps, log)}
     groups = merged(markets, fresh, ("energy", "metals"), checks, log)
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})

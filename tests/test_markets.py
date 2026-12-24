@@ -375,3 +375,69 @@ def test_an_implausible_first_metal_value_is_left_out(tmp_path, symbol, code, fa
     session.scale[symbol] *= factor
     run(tmp_path, docs, session)
     assert set(metal_rows(docs)) == {"silver", "platinum", "palladium", "copper"} - {code}
+
+
+def quote(price, day, hour=10):
+    return {"code": "silver", "en": "Silver", "fa": "نقره", "unit": "ounce", "quote": "usd", "price": price,
+            "asOf": f"2026-12-{day}T{hour:02d}:00:00Z"}
+
+
+def checked(kept, pending, price, day, hour=10):
+    fresh = {"id": "metals", "rows": [quote(price, day, hour)]}
+    return mk.checked_metals(fresh, {"rows": [kept]}, pending, lambda line: None)["rows"][0]
+
+
+def test_a_lasting_jump_is_accepted_on_the_third_day_and_not_before():
+    kept, pending = quote(42.0, 10), {}
+    for day, hour in ((10, 11), (10, 15), (11, 10), (11, 11), (11, 23)):
+        assert checked(kept, pending, 60.0, day, hour) == kept
+    assert checked(kept, pending, 61.0, 12) == {**quote(61.0, 12), "previous": 42.0}
+    assert pending == {}
+
+
+def test_many_quotes_on_one_day_never_confirm_a_jump():
+    kept, pending = quote(42.0, 10), {}
+    for hour in range(24):
+        assert checked(kept, pending, 60.0, 14, hour) == kept
+
+
+def test_a_return_to_the_kept_level_starts_the_count_again():
+    kept, pending = quote(42.0, 10), {}
+    checked(kept, pending, 60.0, 11)
+    checked(kept, pending, 60.0, 12)
+    kept = checked(kept, pending, 42.5, 13)
+    assert kept["price"] == 42.5 and pending == {}
+    assert checked(kept, pending, 60.0, 14) == kept
+
+
+def test_another_level_starts_the_count_again():
+    kept, pending = quote(42.0, 10), {}
+    for day, price in ((11, 60.0), (12, 60.0), (13, 90.0), (14, 90.0)):
+        assert checked(kept, pending, price, day) == kept
+    assert checked(kept, pending, 90.0, 15)["price"] == 90.0
+
+
+def test_a_move_that_keeps_drifting_is_still_accepted():
+    kept, pending = quote(42.0, 10), {}
+    checked(kept, pending, 60.0, 11)
+    checked(kept, pending, 65.0, 12)
+    assert checked(kept, pending, 70.0, 13)["price"] == 70.0
+
+
+@pytest.mark.parametrize("price", [7.9, 251.0, 4200.0])
+def test_a_value_outside_the_range_is_never_accepted(price):
+    kept, pending = quote(42.0, 10), {}
+    for day in range(11, 21):
+        assert checked(kept, pending, price, day) == kept
+
+
+def test_a_waiting_jump_is_remembered_between_publishes(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    for step, day in enumerate(("24", "25", "26"), 1):
+        session = Session(metal=42.1)
+        session.scale["XAG"] = 2
+        session.metal_time = f"2026-12-{day}T10:00:00Z"
+        assert metal_rows(docs)["silver"]["price"] == 42.1
+        run(tmp_path, docs, session, NOW + step * 90000)
+    assert metal_rows(docs)["silver"]["price"] == 84.2
