@@ -108,9 +108,11 @@ class Hub:
         return Reply()
 
 
-def rows(_):
-    return [{"ab": code, "ps": [{"ts": stamp(WEDNESDAY, 3), "sp": 5, "bp": 4}, {"ts": None}]}
-            for code in (*dr.CODES, "eur")] + ["odd"]
+def every(*points):
+    return lambda _: ["odd", *({"ab": code, "ps": [*points]} for code in (*dr.CODES, "eur"))]
+
+
+rows = every({"ts": stamp(WEDNESDAY, 3), "sp": 5, "bp": 4}, {"ts": None})
 
 
 def seal_day(now, hub=None, fetch=rows):
@@ -348,11 +350,8 @@ def test_the_job_is_started_by_hand_and_writes_nothing_shared():
 
 
 def test_hourly_points_after_the_day_are_left_out():
-    def both(_):
-        return [{"ab": "usdt", "ps": [{"ts": stamp(MONDAY, 3), "sp": 1}, {"ts": stamp(WEDNESDAY, 23, 59), "sp": 2},
-                                      {"ts": stamp(THURSDAY, 0), "sp": 3}]}]
-
-    seal_day(NIGHT, fetch=both)
+    seal_day(NIGHT, fetch=every({"ts": stamp(MONDAY, 3), "sp": 1}, {"ts": stamp(WEDNESDAY, 23, 59), "sp": 2},
+                                {"ts": stamp(THURSDAY, 0), "sp": 3}))
     assert [p[1] for p in body(WEDNESDAY)["hourly"]] == [1, 2]
     assert body(WEDNESDAY)["hourlyAfter"] == [[stamp(THURSDAY, 0), 3, None]]
 
@@ -388,7 +387,7 @@ def test_a_forecast_that_stops_being_published_is_a_problem():
     seal_day(NIGHT)
     night = next_night()
     (dr.DIST / "v1/ai/forecast/gram").unlink()
-    seal_day(night, Hub(kept()), fetch=lambda _: [{"ab": "usdt", "ps": [{"ts": stamp(THURSDAY, 3), "sp": 1}]}])
+    seal_day(night, Hub(kept()), fetch=every({"ts": stamp(THURSDAY, 3), "sp": 1}))
     assert body(THURSDAY)["problems"] == ["forecast missing gram"] and body(THURSDAY)["notes"] == []
 
 
@@ -406,11 +405,7 @@ def test_a_normal_night_has_no_problems():
 
 
 def test_the_hourly_points_of_every_code_are_kept():
-    def evening(_):
-        return [{"ab": code, "ps": [{"ts": stamp(THURSDAY, 0), "sp": 7}, {"ts": stamp(WEDNESDAY, 23), "bp": 6}]}
-                for code in dr.CODES]
-
-    seal_day(NIGHT, fetch=evening)
+    seal_day(NIGHT, fetch=every({"ts": stamp(THURSDAY, 0), "sp": 7}, {"ts": stamp(WEDNESDAY, 23), "bp": 6}))
     assert body(WEDNESDAY)["hourlyAll"] == dict.fromkeys(
         dr.CODES, [[stamp(WEDNESDAY, 23), None, 6], [stamp(THURSDAY, 0), 7, None]])
 
@@ -436,7 +431,7 @@ def test_an_evening_point_after_the_close_does_not_hide_an_afternoon_close():
 
 
 def test_hourly_points_from_older_days_do_not_hide_a_missing_day():
-    seal_day(NIGHT, fetch=lambda _: [{"ab": "usdt", "ps": [{"ts": stamp(MONDAY, 3), "sp": 1}]}])
+    seal_day(NIGHT, fetch=every({"ts": stamp(MONDAY, 3), "sp": 1}))
     assert body(WEDNESDAY)["problems"] == ["hourly missing"]
 
 
