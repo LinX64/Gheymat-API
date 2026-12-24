@@ -7,7 +7,6 @@ from pathlib import Path
 import cadence
 
 FILE_NAME = "publish-checks.json"
-FLAG = "GHEYMAT_SPLIT_CHECK"
 KEEP_DAYS = 35
 REPORT_DAYS = 30
 DAY_SECONDS = 86400
@@ -27,7 +26,7 @@ def _counts(value):
     if type(value) is not list or len(value) != 3 or any(type(n) is not int or n < 0 for n in value):
         return False
     publishes, compared, open_splits = value
-    return publishes > 0 and compared <= publishes and open_splits <= publishes
+    return publishes > 0 and open_splits <= compared <= publishes
 
 
 def _day(text, today, span):
@@ -62,7 +61,7 @@ def summary(text, now):
 def line(days):
     publishes, compared, open_splits = (sum(day[name] for day in days.values())
                                         for name in ("publishes", "compared", "open"))
-    clean = f"{math.floor(1000 * (publishes - open_splits) / publishes) / 10:.1f}" if publishes else "none"
+    clean = f"{math.floor(1000 * (compared - open_splits) / publishes) / 10:.1f}" if publishes else "none"
     return f"report: agreement days={len(days)} publishes={publishes} compared={compared} clean_percent={clean}"
 
 

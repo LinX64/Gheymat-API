@@ -391,8 +391,8 @@ class Loop:
         child.update(extra)
         return child
 
-    def run_visible(self, argv, *secrets, timeout=None, **extra):
-        code, output = self.env.run(argv, env=self.child_env(*secrets, **extra), timeout=self.bounded(timeout))
+    def run_visible(self, argv, *secrets, timeout=None):
+        code, output = self.env.run(argv, env=self.child_env(*secrets), timeout=self.bounded(timeout))
         self.output = output
         for line in output.splitlines():
             self.say(line)
@@ -602,7 +602,7 @@ class Loop:
             return 91
         self.env.clear_top("dist", KEPT_IN_DIST)
         self.env.touch("dist/.nojekyll")
-        code = self.run_visible(self.snapshot_argv(), *BUILD_SECRETS, **{split_checks.FLAG: "1"})
+        code = self.run_visible(self.snapshot_argv("--split-check"), *BUILD_SECRETS)
         self.split = split_checks.found(self.output)
         if code == 0:
             code = self.verify_dist()
@@ -655,35 +655,30 @@ class Loop:
         self.site_seconds = self.env.now() - began
         return True, log
 
-    def record_deploy(self):
+    def update_state_file(self, name, updated, warning):
         directory = self.environ.get("GHEYMAT_STATE_DIR", "")
         if not directory:
             return
-        path = f"{directory}/{deploy_times.FILE_NAME}"
+        path = f"{directory}/{name}"
         try:
             try:
                 text = self.env.read_text(path)
             except (OSError, ValueError):
                 text = ""
             self.env.mkdir(directory)
-            self.env.write_text(path, deploy_times.added(text, self.env.now()))
+            self.env.write_text(path, updated(text))
         except Exception:
-            self.say("::warning::Deploy time could not be saved")
+            self.say(f"::warning::{warning} could not be saved")
+
+    def record_deploy(self):
+        self.update_state_file(
+            deploy_times.FILE_NAME, lambda text: deploy_times.added(text, self.env.now()), "Deploy time")
 
     def record_publish(self, now):
-        directory = self.environ.get("GHEYMAT_STATE_DIR", "")
-        if not directory or self.split is None or not cadence.in_day_window(now):
+        if self.split is None or not cadence.in_day_window(now):
             return
-        path = f"{directory}/{split_checks.FILE_NAME}"
-        try:
-            try:
-                text = self.env.read_text(path)
-            except (OSError, ValueError):
-                text = ""
-            self.env.mkdir(directory)
-            self.env.write_text(path, split_checks.added(text, now, *self.split))
-        except Exception:
-            self.say("::warning::Agreement count could not be saved")
+        self.update_state_file(
+            split_checks.FILE_NAME, lambda text: split_checks.added(text, now, *self.split), "Agreement count")
 
     def deploy_cloudflare(self, now, build_seconds, ready, log):
         deployed = ready
