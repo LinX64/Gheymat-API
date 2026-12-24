@@ -34,6 +34,9 @@ jobs:
       - name: Source libraries and test tools
         run: pip install -q --require-hashes -r requirements.txt -r requirements-sources.txt -r requirements-dev.txt
 
+      - name: Lint
+        run: ruff check --output-format=concise tools tests
+
       - name: Tests (line coverage of tools/, Python only)
         env:
           COVERAGE_CORE: sysmon

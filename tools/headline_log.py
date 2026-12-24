@@ -8,11 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from archive_store import write_atomic
+from gheymat_seal import subkey
 
 FILE_NAME = "headline-log.jsonl"
 MAX_ROWS = 2000
@@ -43,7 +42,7 @@ def master_key(env=None) -> bytes | None:
 
 
 def derive(master: bytes, info: bytes = INFO) -> bytes:
-    return HKDF(algorithm=hashes.SHA256(), length=KEY_LEN, salt=None, info=info).derive(master)
+    return subkey(master, info)
 
 
 def state_keys(env=None, info: bytes = INFO) -> tuple[bytes, ...]:

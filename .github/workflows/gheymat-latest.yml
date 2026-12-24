@@ -74,14 +74,13 @@ jobs:
           fi
           cp "$RUNNER_TEMP/state-copy/state.bin" "$target"
 
-      - name: Restore package downloads
-        id: packages
+      - name: Restore deploy tool
+        id: tool
         if: steps.window.outputs.open == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.npm
-          key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
-          restore-keys: packages-${{ runner.os }}-${{ runner.arch }}-
+          path: tools/wrangler/node_modules
+          key: deploy-tool-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
 
       - name: Run loop
         id: publish
@@ -129,7 +128,7 @@ jobs:
           GHEYMAT_LIVE_STATE: .feed-state/live-guard.json
           GHEYMAT_STATE_DIR: .feed-state
           PUBLISH_LOOP_MINUTES: "3"
-          PUBLISH_HARD_SECONDS: "230"
+          PUBLISH_HARD_SECONDS: "239"
 
       - name: Tidy feed state
         if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'
@@ -144,13 +143,22 @@ jobs:
             .feed-state
           key: feed-state-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Save package downloads
-        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master' && steps.packages.outputs.cache-hit != 'true'
+      - name: Drop broken deploy tool
+        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master' && steps.tool.outputs.cache-hit == 'true' && hashFiles('tools/wrangler/.replace') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TOOL_KEY: deploy-tool-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
+        run: gh cache delete "$TOOL_KEY"
+
+      - name: Save deploy tool
+        if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master' && !(steps.tool.outputs.cache-hit == 'true' && hashFiles('tools/wrangler/.replace') == '') && hashFiles('tools/wrangler/node_modules/.installed') != ''
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.npm
-          key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
+          path: tools/wrangler/node_modules
+          key: deploy-tool-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
 
       - name: Drop old feed state
         if: always() && steps.window.outputs.open == 'true' && github.ref == 'refs/heads/master'

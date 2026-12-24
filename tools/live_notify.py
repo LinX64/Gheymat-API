@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import endpoints
-from archive_store import write_atomic
+from archive_store import read_object, write_atomic
 
 STATE_FILE = "live-notify.json"
 DEFAULT_URL = endpoints.LIVE_NOTIFY
@@ -71,21 +71,13 @@ def build_payload(rates, daily, today: str, as_of: str, last: dict, load_doc=Non
     return {"asOf": as_of, "rates": [row for _, _, row in rows[:MAX_CODES]]}
 
 
-def _load(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
 def run(env, state_dir, rates, daily, today: str, as_of: str, log=print, post=None, load_doc=None) -> bool:
     secret = (env or {}).get("LIVE_NOTIFY_SECRET")
     if not secret:
         return False
     try:
         path = Path(state_dir) / STATE_FILE if state_dir else None
-        last = _load(path) if path else {}
+        last = read_object(path) if path else {}
         payload = build_payload(rates, daily, today, as_of, last, load_doc)
         if payload is None:
             return False

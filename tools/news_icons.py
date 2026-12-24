@@ -199,7 +199,7 @@ def refresh(state_dir, urls, now: datetime, fetch=fetch_icon, clock=time.monoton
         if left < HOST_SECONDS:
             break
         try:
-            body = gheymat_news.call_bounded(lambda: fetch(hosts[key]), min(left, HOST_SECONDS + 1))
+            body = gheymat_news.call_bounded(lambda host=hosts[key]: fetch(host), min(left, HOST_SECONDS + 1))
         except Exception:
             body = None
         previous = (raw.get(key) or {}).get("png")

@@ -836,6 +836,114 @@ def start_models(make_http, key: str, pool: list[dict], capture: list | None = N
     return slots, halt
 
 
+def score_items(source: dict, got: list[dict], now: datetime, out_of_time) -> tuple[list[dict], bool]:
+    rows = []
+    cut = False
+    for cand in got:
+        if out_of_time():
+            cut = True
+            break
+        topics, hits = lexicon_topics(cand["title"] + " " + cand["desc"])
+        if source["keywords_only"] and not hits:
+            continue
+        rows.append({**cand, "category": source["category"], "topics": topics, "hit": hits > 0, "score": score_of(hits, source["category"], cand["published"], now)})
+    rows.sort(key=rank_key)
+    return rows[:source["max_items"]], cut
+
+
+def gather(sources: list[dict], fetched: list, now: datetime, out_of_time, log) -> tuple[list[dict], int, bool]:
+    candidates, reached, scoring_cut = [], 0, False
+    for number, (source, (got, outcome)) in enumerate(zip(sources, fetched), 1):
+        if got is None:
+            log(f"news: source #{number:02d} {outcome}")
+            continue
+        reached += 1
+        rows, cut = score_items(source, got, now, out_of_time)
+        scoring_cut = scoring_cut or cut
+        candidates.extend(rows)
+    return candidates, reached, scoring_cut
+
+
+def pick_fresh(candidates: list[dict], kept: list[dict], failed: dict, key: str) -> list[dict]:
+    seen = {i["id"] for i in kept}
+    titles = [i["tokens"] for i in kept]
+    fresh = []
+    best = sorted(candidates, key=rank_key)[:MAX_CANDIDATES]
+    for cand in sorted(best, key=lambda c: c["published"]):
+        if cand["id"] in seen or memo_key(key, cand["id"]) in failed or any(near_identical(cand["tokens"], t) for t in titles):
+            continue
+        seen.add(cand["id"])
+        titles.append(cand["tokens"])
+        fresh.append(cand)
+    return fresh
+
+
+def slot_ready(slot, model_deadline: float, out_of_time, clock, log) -> bool:
+    moment = clock()
+    if out_of_time(moment) or moment >= model_deadline:
+        return False
+    if not slot.done.wait(max(0.0, min(model_deadline - moment, MODEL_CALL_SECONDS))):
+        log("::warning::news: model call timed out")
+        return False
+    return True
+
+
+def read_slot(slot, stats: dict) -> dict | None:
+    if slot.error is not None:
+        raise slot.error
+    result, used_in, used_out = slot.value
+    stats["in"] += used_in
+    stats["out"] += used_out
+    if result is None:
+        stats["dropped"] += 1
+    else:
+        stats["new"] += 1
+    return result
+
+
+def collect_summaries(pool: list[dict], slots: list, halt, kept: list[dict], failed: dict, key: str,
+                      now: datetime, stats: dict, model_deadline: float, out_of_time, clock, log) -> bool:
+    api_errors = 0
+    cut = False
+    incomplete = False
+    try:
+        for cand, slot in zip(pool, slots):
+            if not cut and not slot_ready(slot, model_deadline, out_of_time, clock, log):
+                cut = True
+                incomplete = True
+                halt.set()
+            if cut and not slot.done.is_set():
+                continue
+            if isinstance(slot.error, ApiError):
+                incomplete = True
+                stats["dropped"] += 1
+                api_errors += 1
+                if api_errors >= MAX_CONSECUTIVE_API_ERRORS:
+                    raise ApiStop("errors")
+                continue
+            result = read_slot(slot, stats)
+            api_errors = 0
+            if result is None:
+                failed[memo_key(key, cand["id"])] = now
+            else:
+                kept.append({**cand, **result})
+    except ApiStop as stop:
+        incomplete = True
+        log(f"::warning::news: API stopped this run ({stop})")
+    finally:
+        halt.set()
+    return incomplete
+
+
+def ask_models(make_http, key: str, pool: list[dict], kept: list[dict], failed: dict, now: datetime, stats: dict,
+               out_of_time, clock, log) -> tuple[bool, list[dict]]:
+    capture: list[dict] = []
+    model_deadline = clock() + MODEL_SECONDS
+    slots, halt = start_models(make_http, key, pool, capture) if pool else ([], threading.Event())
+    stopped = collect_summaries(pool, slots, halt, kept, failed, key, now, stats, model_deadline, out_of_time, clock, log)
+    return stopped, list(capture)
+
+
 def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=None,
             budget_seconds: float = BUDGET_SECONDS, clock=time.monotonic, log=print, archive_root=None,
             refresh: bool = True) -> dict | None:
@@ -856,25 +964,13 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
         return sealed(write_doc, previous, kept, categories, now)
     make_http = (lambda: http) if http is not None else requests.Session
     started = clock()
+
+    def out_of_time(moment=None) -> bool:
+        return (clock() if moment is None else moment) - started > budget_seconds
+
     fetched = fetch_all(make_http, sources, now, clock)
     track_health(env, fetched, len(sources), now, log)
-    candidates, reached, scoring_cut = [], 0, False
-    for number, (source, (got, outcome)) in enumerate(zip(sources, fetched), 1):
-        if got is None:
-            log(f"news: source #{number:02d} {outcome}")
-            continue
-        reached += 1
-        rows = []
-        for cand in got:
-            if clock() - started > budget_seconds:
-                scoring_cut = True
-                break
-            topics, hits = lexicon_topics(cand["title"] + " " + cand["desc"])
-            if source["keywords_only"] and not hits:
-                continue
-            rows.append({**cand, "category": source["category"], "topics": topics, "hit": hits > 0, "score": score_of(hits, source["category"], cand["published"], now)})
-        rows.sort(key=rank_key)
-        candidates.extend(rows[:source["max_items"]])
+    candidates, reached, scoring_cut = gather(sources, fetched, now, out_of_time, log)
     if not reached:
         log(f"news: fetched 0/{len(sources)} ok, items 0, summarised 0, published 0")
         return sealed(write_doc, previous, kept, categories, now)
@@ -882,65 +978,14 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
         rescore(item, categories, now)
     failed = load_memo(env, now, key)
     memo_before = dict(failed)
-    seen = {i["id"] for i in kept}
-    titles = [i["tokens"] for i in kept]
-    fresh = []
-    best = sorted(candidates, key=rank_key)[:MAX_CANDIDATES]
-    for cand in sorted(best, key=lambda c: c["published"]):
-        if cand["id"] in seen or memo_key(key, cand["id"]) in failed or any(near_identical(cand["tokens"], t) for t in titles):
-            continue
-        seen.add(cand["id"])
-        titles.append(cand["tokens"])
-        fresh.append(cand)
+    fresh = pick_fresh(candidates, kept, failed, key)
     stats = {"new": 0, "dropped": 0, "in": 0, "out": 0}
-    api_errors = 0
-    incomplete = scoring_cut
     pool = choose(fresh, kept)
-    capture: list[dict] = []
-    model_deadline = clock() + MODEL_SECONDS
-    slots, halt = start_models(make_http, key, pool, capture) if pool else ([], threading.Event())
-    try:
-        cut = False
-        for cand, slot in zip(pool, slots):
-            if not cut:
-                moment = clock()
-                if moment - started > budget_seconds or moment >= model_deadline:
-                    cut = True
-                elif not slot.done.wait(max(0.0, min(model_deadline - moment, MODEL_CALL_SECONDS))):
-                    cut = True
-                    log("::warning::news: model call timed out")
-                if cut:
-                    incomplete = True
-                    halt.set()
-            if cut and not slot.done.is_set():
-                continue
-            if isinstance(slot.error, ApiError):
-                incomplete = True
-                stats["dropped"] += 1
-                api_errors += 1
-                if api_errors >= MAX_CONSECUTIVE_API_ERRORS:
-                    raise ApiStop("errors")
-                continue
-            if slot.error is not None:
-                raise slot.error
-            result, used_in, used_out = slot.value
-            api_errors = 0
-            stats["in"] += used_in
-            stats["out"] += used_out
-            if result is None:
-                stats["dropped"] += 1
-                failed[memo_key(key, cand["id"])] = now
-                continue
-            kept.append({**cand, **result})
-            stats["new"] += 1
-    except ApiStop as stop:
-        incomplete = True
-        log(f"::warning::news: API stopped this run ({stop})")
-    finally:
-        halt.set()
+    stopped, capture = ask_models(make_http, key, pool, kept, failed, now, stats, out_of_time, clock, log)
+    incomplete = scoring_cut or stopped
     if failed != memo_before:
         save_memo(env, failed, key)
-    headline_log.collect(list(capture), env, now, log)
+    headline_log.collect(capture, env, now, log)
     complete = not incomplete or stats["new"] > 0
     generated = now if complete else parse_date(previous.get("generatedAt") if isinstance(previous, dict) else None)
     if generated is None:
@@ -951,8 +996,7 @@ def publish(write_doc, load_doc, now: datetime | None = None, env=None, http=Non
     items = sorted(ranked, key=lambda i: (i["published"], i["id"]), reverse=True)
     published_ids = {i["id"] for i in items}
     stats["dropped"] += sum(1 for i in kept if i.get("shadowEffect") != "unknown" and i["id"] not in published_ids)
-    rendered = [render(i) for i in items]
-    write_doc(LOGICAL, with_icons({"generatedAt": iso(generated), "checkedAt": iso(now), "items": rendered},
+    write_doc(LOGICAL, with_icons({"generatedAt": iso(generated), "checkedAt": iso(now), "items": [render(i) for i in items]},
                                   news_icons.load(env.get("GHEYMAT_STATE_DIR"))))
     log(f"news: fetched {reached}/{len(sources)} ok, items {len(fresh)}, summarised {stats['new']}, published {len(items)}")
     log(f"news: dropped {stats['dropped']}")

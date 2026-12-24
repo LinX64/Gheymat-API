@@ -21,6 +21,8 @@ VERIFY = "tools/verify_sealed.py"
 ASSEMBLE = "tools/assemble_site.py"
 WRANGLER_DIR = "tools/wrangler"
 WRANGLER = f"{WRANGLER_DIR}/node_modules/.bin/wrangler"
+WRANGLER_READY = f"{WRANGLER_DIR}/node_modules/.installed"
+WRANGLER_REPLACE = f"{WRANGLER_DIR}/.replace"
 CLOUDFLARE_PROJECT = "gheymat-feed"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
@@ -37,6 +39,7 @@ STATE_MAX_AGE = 200
 CHAIN_RESERVE = 35
 ITERATION_MIN = 60
 INSTALL_CAP = 60
+TOOL_CHECK_CAP = 30
 FLUSH_MIN = 20
 NEWS_MIN_SECONDS = 40
 SLOW_MIN_SECONDS = 125
@@ -289,6 +292,8 @@ class Loop:
         self.hard = None
         self.push_timed_out = False
         self.save_warned = False
+        self.site_seconds = 0
+        self.tool_restored = False
 
     def bounded(self, timeout):
         if self.hard is None:
@@ -307,10 +312,10 @@ class Loop:
     def time_left(self):
         return None if self.hard is None else self.usable_end() - self.env.now()
 
-    def capped(self, timeout, cap=INSTALL_CAP):
+    def capped(self, timeout):
         if self.hard is None:
             return timeout
-        return self.bounded(min(timeout, cap))
+        return self.bounded(min(timeout, INSTALL_CAP))
 
     def mask(self, line):
         values = [self.environ.get(name) for name in ("GH_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FCM_SERVICE_ACCOUNT", *STORE_SECRETS)]
@@ -424,6 +429,19 @@ class Loop:
         self.setup_cloudflare()
         return True
 
+    def tool_works(self):
+        code, _ = self.env.run(
+            [WRANGLER, "--version"],
+            env=self.child_env(*APP_SECRETS, *CLOUDFLARE_SECRETS, WRANGLER_SEND_METRICS="false"),
+            timeout=self.bounded(TOOL_CHECK_CAP),
+        )
+        return code == 0
+
+    def replace_restored_tool(self):
+        self.tool_restored = False
+        self.env.remove(WRANGLER_READY)
+        self.env.touch(WRANGLER_REPLACE)
+
     def setup_cloudflare(self):
         if self.pages_mode == "off":
             self.mirror = False
@@ -432,6 +450,13 @@ class Loop:
             self.mirror = False
             self.say("::warning::Cloudflare deploy is off: repository secrets are missing")
             return
+        if self.env.exists(WRANGLER_READY):
+            self.tool_restored = True
+            if self.tool_works():
+                self.mirror = True
+                return
+            self.say("::warning::the saved deploy tool does not start, installing it again")
+            self.replace_restored_tool()
         install = ["npm", "ci", "--ignore-scripts", "--loglevel=error", "--prefix", WRANGLER_DIR]
         installed = False
         tried = 0
@@ -442,7 +467,7 @@ class Loop:
                 env=self.child_env(*APP_SECRETS, *CLOUDFLARE_SECRETS),
                 timeout=self.capped(300),
             )
-            if code == 0:
+            if code == 0 and self.tool_works():
                 installed = True
                 break
             if attempt < 3:
@@ -454,6 +479,7 @@ class Loop:
             self.mirror = False
             self.say(f"::error::Cloudflare deploy is off: Wrangler install failed{' 3 times' if tried == 3 else ''}")
             return
+        self.env.touch(WRANGLER_READY)
         self.mirror = True
 
     def apply_knobs(self):
@@ -634,6 +660,7 @@ class Loop:
         return code == 0
 
     def assemble_site(self):
+        began = self.env.now()
         log = []
         self.env.rmtree("site")
         scrub_assemble = ("GH_TOKEN", "ANTHROPIC_API_KEY", "GHEYMAT_AI_SOURCES", "GHEYMAT_AI_SOURCES_EXTRA", "GHEYMAT_AI_SOURCES_MORE", "MARKET_CAPS_KEY",
@@ -648,6 +675,7 @@ class Loop:
             log.extend(output.splitlines())
             if code != 0:
                 return False, log
+        self.site_seconds = self.env.now() - began
         return True, log
 
     def deploy_cloudflare(self, now, build_seconds, ready, log):
@@ -671,7 +699,7 @@ class Loop:
             code, output = self.env.run(
                 [WRANGLER, "pages", "deploy", "site", "--project-name", CLOUDFLARE_PROJECT, "--branch", "master"],
                 env=self.child_env(*scrub_deploy, WRANGLER_SEND_METRICS="false"),
-                timeout=self.capped(300, DEPLOY_CAP),
+                timeout=self.bounded(DEPLOY_CAP),
             )
             log.extend(output.splitlines())
             deployed = code == 0
@@ -679,10 +707,12 @@ class Loop:
             self.cf_failures = 0
             self.say(
                 f"#{self.iteration} cloudflare {self.clock(self.env.now())} "
-                f"(build {build_seconds}s, live {self.env.now() - now}s after detection)"
+                f"(build {build_seconds}s, site {self.site_seconds}s, live {self.env.now() - now}s after detection)"
             )
         else:
             self.cf_failures += 1
+            if ready and self.tool_restored:
+                self.replace_restored_tool()
             self.say(f"::warning::#{self.iteration} Cloudflare deploy failed ({self.cf_failures} in a row)")
             for line in log[-8:]:
                 self.say("| " + line.replace("##[", "## ["))
@@ -793,97 +823,69 @@ class Loop:
             self.force_slow = True
             self.say(f"#{self.iteration} news refreshed")
 
-    def run_iteration(self, now, mark):
-        self.iteration += 1
-        self.force = False
+    def publish_channels(self, now, build_seconds):
         cf_ok = False
         store_ok = False
-        gh_ok = False
-        gh_skip = False
-        failures_before = self.failures
-        nothing_before = self.nothing
-        if self.want_fetch:
-            self.restore()
-        self.clean = False
-        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
-        if slow_first and self.have_dist:
-            self.run_slow_lane(now)
-        code = self.build()
-        build_seconds = self.env.now() - now
-        if code == 0:
-            self.clean = True
-            self.send_alerts(now)
-            pages_wanted = self.pages_mode == "every" or (self.pages_mode == "shell" and not self.pages_tried)
-            if pages_wanted:
-                self.pages_tried = True
-            pages_run = pages_wanted and self.mirror
-            ready = False
-            log = []
-            if pages_run or self.store_active():
-                ready, log = self.assemble_site()
-            if pages_run:
-                cf_ok = self.deploy_cloudflare(now, build_seconds, ready, log)
-            elif (
-                pages_wanted
-                and self.environ.get("CLOUDFLARE_API_TOKEN")
-                and self.environ.get("CLOUDFLARE_ACCOUNT_ID")
-            ):
-                self.cf_failures += 1
-                self.say(f"::warning::#{self.iteration} Cloudflare deploy unavailable ({self.cf_failures} in a row)")
-            if self.store_active():
-                store_ok = self.sync_store(now, self.slow_pending, ready)
-                if store_ok:
-                    self.slow_pending = False
-                if self.store_mode == "on":
-                    self.store_failures = 0 if store_ok else self.store_failures + 1
-            if pages_run or self.store_active():
-                self.env.rmtree("site")
-            outcome = self.publish_github(now)
-            gh_ok = outcome == "ok"
-            gh_skip = outcome == "skipped"
-            self.env.rmtree("dist/.git")
-        else:
-            self.failures += 1
-            if code != 2:
-                self.have_dist = False
-                self.want_fetch = True
-            self.say_err(f"#{self.iteration} failed (code {code}, {self.failures} in a row)")
-        store_ok = store_ok and self.store_mode == "on"
-        published = store_ok or cf_ok or gh_ok
+        self.send_alerts(now)
+        pages_wanted = self.pages_mode == "every" or (self.pages_mode == "shell" and not self.pages_tried)
+        if pages_wanted:
+            self.pages_tried = True
+        pages_run = pages_wanted and self.mirror
+        ready = False
+        log = []
+        if pages_run or self.store_active():
+            ready, log = self.assemble_site()
+        if pages_run:
+            cf_ok = self.deploy_cloudflare(now, build_seconds, ready, log)
+        elif (
+            pages_wanted
+            and self.environ.get("CLOUDFLARE_API_TOKEN")
+            and self.environ.get("CLOUDFLARE_ACCOUNT_ID")
+        ):
+            self.cf_failures += 1
+            self.say(f"::warning::#{self.iteration} Cloudflare deploy unavailable ({self.cf_failures} in a row)")
+        if self.store_active():
+            store_ok = self.sync_store(now, self.slow_pending, ready)
+            if store_ok:
+                self.slow_pending = False
+            if self.store_mode == "on":
+                self.store_failures = 0 if store_ok else self.store_failures + 1
+        if pages_run or self.store_active():
+            self.env.rmtree("site")
+        outcome = self.publish_github(now)
+        self.env.rmtree("dist/.git")
+        return cf_ok, store_ok and self.store_mode == "on", outcome
+
+    def note_build_failure(self, code):
+        self.failures += 1
+        if code != 2:
+            self.have_dist = False
+            self.want_fetch = True
+        self.say_err(f"#{self.iteration} failed (code {code}, {self.failures} in a row)")
+
+    def app_updated(self, cf_ok, store_ok, gh_ok):
         if self.store_mode == "on":
-            app_published = store_ok
-        elif self.mirror and self.pages_mode == "every":
-            app_published = cf_ok
-        else:
-            app_published = gh_ok
-        self.fast_ok = app_published
+            return store_ok
+        if self.mirror and self.pages_mode == "every":
+            return cf_ok
+        return gh_ok
+
+    def plan_retry(self, app_published, published, failures_before, nothing_before):
         if app_published:
-            self.send_hint()
-            self.notify()
-        if published:
-            self.nothing = 0
-        elif code != 0 or not gh_skip:
-            self.nothing += 1
-        if app_published:
-            self.last_mark = mark
             self.fast_retry = True
             self.grace = False
+            return
+        if self.grace and not published:
+            self.failures = failures_before
+            self.nothing = nothing_before
+        if self.fast_retry:
+            self.force = True
+            self.fast_retry = False
+            self.grace = True
         else:
-            if self.grace and not published:
-                self.failures = failures_before
-                self.nothing = nothing_before
-            self.last_mark = mark
-            if self.fast_retry:
-                self.force = True
-                self.fast_retry = False
-                self.grace = True
-            else:
-                self.grace = False
-        self.last_publish = now
-        if code == 0 and not self.force:
-            if not slow_first and self.run_slow_lane(now):
-                self.force = True
-            self.refresh_news()
+            self.grace = False
+
+    def raise_alarms(self):
         if not self.slow_alarm and self.env.now() - self.slow_ok_at > SLOW_LANE_ALARM:
             self.say("::error::The slow lane has not succeeded for 90 minutes")
             self.red = True
@@ -907,6 +909,46 @@ class Loop:
             self.say("::error::Restore, build or GitHub publish failed 5 times in a row")
             self.red = True
             self.alert(ALERT_BUILD, "Restore, build or the GitHub publish has failed 5 times in a row.")
+
+    def run_iteration(self, now, mark):
+        self.iteration += 1
+        self.force = False
+        cf_ok = False
+        store_ok = False
+        outcome = ""
+        failures_before = self.failures
+        nothing_before = self.nothing
+        if self.want_fetch:
+            self.restore()
+        self.clean = False
+        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
+        if slow_first and self.have_dist:
+            self.run_slow_lane(now)
+        code = self.build()
+        if code == 0:
+            self.clean = True
+            cf_ok, store_ok, outcome = self.publish_channels(now, self.env.now() - now)
+        else:
+            self.note_build_failure(code)
+        gh_ok = outcome == "ok"
+        published = store_ok or cf_ok or gh_ok
+        app_published = self.app_updated(cf_ok, store_ok, gh_ok)
+        self.fast_ok = app_published
+        if app_published:
+            self.send_hint()
+            self.notify()
+        if published:
+            self.nothing = 0
+        elif code != 0 or outcome != "skipped":
+            self.nothing += 1
+        self.last_mark = mark
+        self.plan_retry(app_published, published, failures_before, nothing_before)
+        self.last_publish = now
+        if code == 0 and not self.force:
+            if not slow_first and self.run_slow_lane(now):
+                self.force = True
+            self.refresh_news()
+        self.raise_alarms()
         if self.nothing >= 5:
             self.say("::error::Nothing could be published 5 times in a row")
             return False

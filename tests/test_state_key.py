@@ -1,9 +1,8 @@
 import base64
 import json
 import pathlib
-import re
 import sys
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 import pytest
 

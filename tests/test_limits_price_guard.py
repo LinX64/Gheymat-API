@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from test_live_first import INSTRUMENTS, clean_env, mod
+from test_live_first import clean_env, mod
 
 NOW = 1_000_000.0
 KEY = base64.b64encode(b"k" * 32).decode("ascii")
