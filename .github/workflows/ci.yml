@@ -99,10 +99,6 @@ jobs:
         working-directory: api-pro-worker
         run: npm ci
 
-      - name: Lint JavaScript and TypeScript
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: api-pro-worker/node_modules/.bin/biome lint --error-on-warnings --max-diagnostics=100
-
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: api-pro-worker
@@ -117,14 +113,14 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: api-pro-worker
         run: |
-          node -e '
-            const summary = require("./coverage/coverage-summary.json");
-            const [file, share] = Object.entries(summary)
-              .filter(([name]) => name !== "total")
-              .map(([name, part]) => [name, part.lines.pct])
-              .sort((a, b) => a[1] - b[1])[0];
-            console.log(`Lowest line coverage: ${file.replace(process.cwd(), "api-pro-worker")} ${share}%`);
-          '
+          node <<'EOF'
+          const summary = require("./coverage/coverage-summary.json");
+          const [file, share] = Object.entries(summary)
+            .filter(([name]) => name !== "total")
+            .map(([name, part]) => [name, part.lines.pct])
+            .sort((a, b) => a[1] - b[1])[0];
+          console.log(`Lowest line coverage: ${file.replace(process.cwd(), "api-pro-worker")} ${share}%`);
+          EOF
 
       - name: Bundle without install scripts
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}

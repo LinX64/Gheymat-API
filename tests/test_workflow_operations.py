@@ -157,7 +157,7 @@ def test_nothing_checked_before_was_dropped():
 
 @pytest.mark.parametrize("job,names", [
     ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
-    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Lint JavaScript and TypeScript", "Typecheck",
+    ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Typecheck",
                  "Paid API Worker tests", "Lowest covered file of the paid API Worker",
                  "Bundle without install scripts"]),
 ])

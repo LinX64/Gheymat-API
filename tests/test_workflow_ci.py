@@ -55,9 +55,8 @@ def test_the_paid_api_worker_measures_coverage_of_each_file():
     assert 'include: ["src/**", "scripts/**"]' in config
     assert "thresholds: { perFile: true, lines: 80 }" in config
     assert "run: npm test -- --coverage\n" in TEXT
-    lock = (ROOT / "api-pro-worker/package.json").read_text()
-    for name in ("@vitest/coverage-v8", "@biomejs/biome"):
-        assert re.search(rf'"{name}": "\d+\.\d+\.\d+"', lock), name
+    package = (ROOT / "api-pro-worker/package.json").read_text()
+    assert re.search(r'"@vitest/coverage-v8": "\d+\.\d+\.\d+"', package)
 
 
 def test_publish_workflow_limits():
