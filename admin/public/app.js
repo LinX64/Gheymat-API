@@ -94,6 +94,10 @@ function ask({ title, who, text, form, go, red = false }, done) {
       next?.();
     } catch (error) {
       element.querySelector(".cerr").textContent = message(error);
+      if (!dialog.open) {
+        warn.textContent = message(error);
+        warn.hidden = false;
+      }
       send.disabled = cancel.disabled = false;
       if (error.code === "code_needed") state.unlockedUntil = 0;
     }
@@ -184,7 +188,7 @@ async function load() {
 }
 
 addEventListener("hashchange", () => {
-  if (dialog.open) dialog.close();
+  if (dialog.open && !dialog.querySelector("[type=submit]")?.disabled) dialog.close();
   show();
   scrollTo(0, 0);
 });

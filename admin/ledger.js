@@ -21,7 +21,7 @@ export class Ledger {
 
   async unlock({ step, who, token, now }) {
     const stored = await this.storage.get("tries");
-    const tries = stored && now < stored.until ? stored : { count: 0, until: now + LOCK_MS, locks: stored?.locks ?? 0 };
+    const tries = stored && (now < stored.until || stored.count < ATTEMPTS) ? stored : { count: 0, until: now + LOCK_MS, locks: stored?.locks ?? 0 };
     if (tries.count >= ATTEMPTS) return { ok: false, error: "locked", until: tries.until };
     const last = (await this.storage.get("step")) ?? 0;
     if (step === null || step <= last) {

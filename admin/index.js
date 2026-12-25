@@ -95,7 +95,8 @@ async function give({ env, input, now }) {
   const { plan, until } = input;
   const email = typeof input.email === "string" ? input.email.trim() : "";
   if (!email || email.length > 254) return reply(400, { error: "bad_request" });
-  const uid = await env.USERS.confirmed(email).catch(() => null);
+  const uid = await env.USERS.confirmed(email).catch(() => undefined);
+  if (uid === undefined) return reply(502, { error: "no_email" });
   const action = { type: "free", plan, until };
   const work = () => (uid ? env.API.change(uid, action) : env.API.giveByEmail(email, plan, until));
   return recorded(env, now, { id: uid ?? "", email, action, why: note(input) }, work);

@@ -220,6 +220,16 @@ test("locks get longer until a right code, and show in the history", async () =>
   assert.deepEqual((await entries()).map((e) => e.action.type), ["locked", "locked"]);
 });
 
+test("slow guessing locks too", async () => {
+  const { send } = world();
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    seen.push((await send("/api/unlock", { body: { code: "x" } })).status);
+    if (i < 4) clock += 60 * 60_000;
+  }
+  assert.deepEqual(seen, [403, 403, 403, 403, 403, 429]);
+});
+
 test("a block still works when emails are down, a delete does not", async () => {
   const w = world();
   const cookie = await w.cookie();
@@ -228,8 +238,8 @@ test("a block still works when emails are down, a delete does not", async () => 
   };
   assert.equal((await w.send("/api/change", { body: { id: "u1", email: "u1@example.com", action: { type: "block" } }, cookie })).status, 200);
   assert.equal((await w.send("/api/change", { body: { id: "u1", email: "u1@example.com", action: { type: "delete" }, confirm: "u1@example.com" }, cookie })).status, 502);
-  assert.equal((await w.send("/api/give", { body: { email: "known@example.com", plan: "pro", until: null }, cookie })).status, 200);
-  assert.deepEqual(w.calls.map(([name]) => name), ["change", "give"]);
+  assert.equal((await w.send("/api/give", { body: { email: "known@example.com", plan: "pro", until: null }, cookie })).status, 502);
+  assert.deepEqual(w.calls.map(([name]) => name), ["change"]);
 });
 
 test("every change is in the history, also when it fails", async () => {

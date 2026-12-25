@@ -33,7 +33,7 @@ export const ERRORS = {
   wrong_code: "That code is not right, or it was already used. Wait for the next one.",
   locked: "Too many wrong codes. Try again later.",
   code_needed: "Your 10 minutes are over. Close this and start again.",
-  no_email: "Their email could not be checked, so nothing was deleted. Try again later.",
+  no_email: "Their email could not be checked, so nothing was changed. Try again later.",
   bad_request: "Something in the form is not valid.",
 };
 
