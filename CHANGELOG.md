@@ -6,6 +6,8 @@
 - Cars can carry their body type and fuel. A value is left out when no source states it.
 - Cars can carry a brand and a model name in English and Persian, and the document lists the brands in use.
 - Added photos for 28 more cars, each with its credit. Two photos that showed another version of an electric car are gone.
+- Added a private record of market ideas with fixed rules for scoring. It is off by default and publishes nothing.
+- Two Invest documents can be published from that record, each behind its own switch. Both are off.
 
 ## 3.0.0 (2026-12-25)
 
