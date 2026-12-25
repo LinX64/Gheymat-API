@@ -15,7 +15,7 @@ from suggestion_score import DAY, HOUR, OPEN_STATES, RULES, SCORE, end_of, gate,
 
 INFO = b"suggestion-record"
 ARTIFACT, CLAIM = "suggestion-record", "suggestion-claim"
-REQUIRED = frozenset({"day", "made", "as_of", "engine", "previous", "markets", "candles", "baselines", "settled", "gate", "withdrawn", "cost"})
+REQUIRED = frozenset({"day", "made", "as_of", "engine", "previous", "markets", "candles", "baselines", "settled", "gate", "withdrawn", "cost", "lost"})
 KEEP_COPIES, PAGES = 3, 10
 BRANCH = "master"
 CLAIM_FILE = "claim.bin"
@@ -107,6 +107,10 @@ def spent(records: list[dict], claimed: list[str], today: str, worst_day: float)
     costs = {r["day"]: r["cost"] for r in records if r["day"][:7] == today[:7]}
     lost = sum(claimed.count(day) - (day in costs or day == today) for day in set(claimed) if day[:7] == today[:7])
     return sum(costs.values()) + lost * worst_day
+
+
+def lost_days(records: list[dict], claimed: list[str], today: str) -> list[str]:
+    return sorted({day for day in claimed if day < today} - {body["day"] for body in records})
 
 
 def known_candles(records: list[dict]) -> dict[str, dict]:

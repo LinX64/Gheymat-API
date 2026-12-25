@@ -132,7 +132,7 @@ def build(env, http, records: list[dict], claimed: list[str], clock, now: float)
     body = {"day": today, "as_of": as_of, "engine": sa.ENGINE, "model": sa.MODEL, "prompt": sa.PROMPT_ID, "rules": sa.rules_id(),
             "candles": {code: rows for code, rows in fresh.items() if rows}, "settled": settled,
             "gate": sh.gate_of(own, track, candles, now), "baselines": simple_ideas(ready, simple),
-            "withdrawn": withdrawn(env, records), "past": [test for one in ready.values() for test in one.get("past", [])]}
+            "withdrawn": withdrawn(env, records), "lost": sh.lost_days(records, claimed, today), "past": [test for one in ready.values() for test in one.get("past", [])]}
     busy = sh.busy(track)
     wanted = {code: one["body"] for code, one in ready.items() if "body" in one and code not in busy}
     wait = min(LONGEST_ANSWER, SECONDS - (clock() - now))
@@ -147,8 +147,7 @@ def build(env, http, records: list[dict], claimed: list[str], clock, now: float)
 
 def counts(body: dict) -> str:
     outcomes = [found["outcome"] for found in body["markets"].values()]
-    return (f"markets {len(outcomes)}, asked {sum(o in sh.ASKED for o in outcomes)}, "
-            f"without prices {outcomes.count('source problem')}, no answer {outcomes.count('no answer')}")
+    return (f"markets {len(outcomes)}, without prices {outcomes.count('source problem')}, no answer {outcomes.count('no answer')}")
 
 
 def claimed_with(hub: dr.GitHub, ident: str) -> list[dict]:

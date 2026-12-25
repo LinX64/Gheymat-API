@@ -339,6 +339,17 @@ def test_lost_days_stop_the_run(monkeypatch):
     assert model.asked == []
 
 
+def test_a_newest_day_that_vanished_is_named_in_the_next_one():
+    hub = Hub()
+    for i in range(3):
+        run_day(hub, Model({}), NOW + i * DAY)
+    del hub.items[sh.ARTIFACT][-1]
+    run_day(hub, Model({}), NOW + 3 * DAY)
+    records = bodies(hub)
+    assert [r["lost"] for r in records] == [[], [], [sh.day_of(NOW + 2 * DAY)]]
+    assert sd.record_of(records, records[-1]["gate"])["days_lost"] == 1
+
+
 def test_own_copies_are_found_behind_many_others():
     hub = Hub()
     run_day(hub, Model({}))
