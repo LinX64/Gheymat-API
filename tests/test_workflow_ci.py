@@ -8,7 +8,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
 MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest\.config\.mjs|"
-            r"(scheduler|giveaway)/index\.js")
+            r"(scheduler|giveaway)/index\.js|account-mail/(index|template)\.js")
 
 
 def test_pytest_step_prints_python_coverage_with_an_exact_pin():
