@@ -1,5 +1,5 @@
 import { accountOperation } from "../src/accounts";
-import { LOCK_TTL_MS, callRecover, callSync, callTrialKeyOp } from "../src/claim";
+import { LOCK_TTL_MS, callAccountOp, callRecover, callSync, callTrialKeyOp } from "../src/claim";
 import { CLEAR_AFTER_MS } from "../src/daily";
 import { GoogleKeys } from "../src/firebase";
 import { handle } from "../src/index";
@@ -127,6 +127,7 @@ describe("account routes while switched off", () => {
     const form = new URLSearchParams(String(calls.find((c) => c.url.endsWith("/v1/checkout/sessions"))?.init?.body));
     expect(form.get("customer_email")).toBe("other@example.com");
     expect(form.get("metadata[uid]")).toBeNull();
+    expect(form.get("cancel_url")).toBe(`${ORIGIN}/api`);
     const required = makeEnv({ ACCOUNT_REQUIRED: "on" });
     expect((await handle(new Request("https://data.test/v1/checkout", { method: "POST", headers: { origin: ORIGIN } }), required, deps)).status).toBe(400);
   });
@@ -258,6 +259,7 @@ describe("account routes", () => {
     expect(form.get("customer_email")).toBe("a@example.com");
     expect(form.get("metadata[uid]")).toBe("uid-1");
     expect(form.get("subscription_data[metadata][uid]")).toBe("uid-1");
+    expect(form.get("cancel_url")).toBe(`${ORIGIN}/account`);
     stripeRoutes["/v1/checkout/sessions/cs_test_abcdefgh"] = {
       status: "complete",
       payment_status: "paid",
@@ -860,6 +862,43 @@ describe("paid order without a key", () => {
     } finally {
       stripeRoutes[route] = renewing;
     }
+  });
+
+  it("closes an open checkout before linking an older key, and refuses a paid one", async () => {
+    const { env, deps, token, calls } = await abandonedCheckout(false);
+    const { key } = await provision(env, "pro");
+    await expectError(await call(env, deps, "POST", "/account/link", token, { key }), 409, "already_linked");
+    stripeRoutes[SESSION] = { status: "open" };
+    stripeRoutes[`${SESSION}/expire`] = {};
+    expect((await call(env, deps, "POST", "/account/link", token, { key })).status).toBe(200);
+    expect(calls.filter((c) => c.url.endsWith(`${SESSION}/expire`))).toHaveLength(1);
+    delete stripeRoutes[`${SESSION}/expire`];
+  });
+
+  it("ends a replaced paid key when the account is deleted", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const { key, hash } = await provision(env, "pro");
+    await call(env, deps, "POST", "/account/link", token, { key });
+    const newer = "b".repeat(64);
+    const record = { plan: "pro", status: "active", stripeCustomer: "cus_2", stripeSubscription: "sub_2", created: 1, uid: "uid-1" };
+    await env.KEYS.put(`key:${newer}`, JSON.stringify(record));
+    await env.KEYS.put("sub:sub_2", newer);
+    await callAccountOp(env.CLAIM, "uid-1", { op: "attach", hash: newer });
+    const route = "/v1/subscriptions/sub_2";
+    const renewing = stripeRoutes[route];
+    stripeRoutes[route] = { id: "sub_2", status: "active", cancel_at_period_end: true };
+    try {
+      await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+      await withSubscription({ ...ACTIVE_SUB_1, cancel_at_period_end: true }, async () => {
+        expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+      });
+    } finally {
+      stripeRoutes[route] = renewing;
+    }
+    const stored = JSON.parse(env.KEYS.data.get(`key:${hash}`) ?? "{}");
+    expect([stored.status, stored.uid]).toEqual(["revoked", undefined]);
+    await expectError(await handle(api("/v1/rates", key), env, deps), 403, "disabled_key");
   });
 
   it("returns billing to the account page and shows no renewal date for a paused key", async () => {

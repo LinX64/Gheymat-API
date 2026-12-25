@@ -4,6 +4,7 @@ const KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken
 const KEY_REFRESH_COOLDOWN_MS = 60_000;
 const DEFAULT_MAX_AGE_MS = 300_000;
 const KEY_TIMEOUT_MS = 5_000;
+const MAX_KEY_AGE_MS = 86_400_000;
 const MAX_TOKEN_CHARS = 8192;
 const MAX_CLOCK_SKEW_S = 60;
 const MAX_UID_CHARS = 128;
@@ -22,6 +23,9 @@ export class GoogleKeys {
   private keys = new Map<string, CryptoKey>();
   private expiresAt = 0;
   private lastAttempt = Number.NEGATIVE_INFINITY;
+  private fetchedAt = Number.NEGATIVE_INFINITY;
+  private failed = false;
+  private pending: Promise<void> | null = null;
   private readonly fetcher: typeof fetch;
   private readonly url: string;
 
@@ -31,10 +35,30 @@ export class GoogleKeys {
   }
 
   async key(kid: string, now: number): Promise<CryptoKey | null> {
-    const stale = now >= this.expiresAt;
-    const unknown = !this.keys.has(kid) && now - this.lastAttempt >= KEY_REFRESH_COOLDOWN_MS;
-    if (stale || unknown) await this.refresh(now);
-    return this.keys.get(kid) ?? null;
+    const usable = now - this.fetchedAt < MAX_KEY_AGE_MS;
+    const wanted = !usable || now >= this.expiresAt || !this.keys.has(kid);
+    if (wanted && (this.pending !== null || !usable || now - this.lastAttempt >= KEY_REFRESH_COOLDOWN_MS)) await this.sharedRefresh(now);
+    if (now - this.fetchedAt >= MAX_KEY_AGE_MS) throw new KeyUnavailable("old");
+    const found = this.keys.get(kid);
+    if (found) return found;
+    if (this.failed) throw new KeyUnavailable("refresh");
+    return null;
+  }
+
+  private sharedRefresh(now: number): Promise<void> {
+    this.pending ??= this.refresh(now)
+      .then(
+        () => {
+          this.failed = false;
+        },
+        () => {
+          this.failed = true;
+        },
+      )
+      .finally(() => {
+        this.pending = null;
+      });
+    return this.pending;
   }
 
   private async refresh(now: number): Promise<void> {
@@ -57,6 +81,7 @@ export class GoogleKeys {
     const maxAge = /max-age=(\d+)/.exec(response.headers.get("cache-control") ?? "");
     this.expiresAt = now + (maxAge ? Number(maxAge[1]) * 1000 : DEFAULT_MAX_AGE_MS);
     this.keys = next;
+    this.fetchedAt = now;
   }
 }
 

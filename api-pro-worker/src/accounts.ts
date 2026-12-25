@@ -8,6 +8,7 @@ export interface AccountRecord {
   keyHash: string | null;
   trialMeter: string | null;
   pastMeters?: string[];
+  pastSubscriptions?: string[];
   checkout?: string;
 }
 
@@ -95,9 +96,13 @@ async function attach(env: Env, storage: DurableObjectStorage, account: AccountR
   const incoming = await getRecord(env, hash);
   if (incoming?.status === "revoked") return { ok: true, account };
   const pastMeters = [...(account.pastMeters ?? [])];
+  const pastSubscriptions = new Set(account.pastSubscriptions);
   if (account.keyHash !== null && account.keyHash !== hash) {
     const previous = await getRecord(env, account.keyHash);
     pastMeters.push(previous === null ? account.keyHash : meterOf(account.keyHash, previous));
+    if (previous?.uid && previous.stripeSubscription && previous.stripeSubscription !== incoming?.stripeSubscription) {
+      pastSubscriptions.add(previous.stripeSubscription);
+    }
     if (previous !== null && previous.status !== "revoked") {
       if (previous.plan === "trial") {
         await putRecord(env, account.keyHash, closedRecord(previous));
@@ -106,7 +111,7 @@ async function attach(env: Env, storage: DurableObjectStorage, account: AccountR
       }
     }
   }
-  return save(storage, { ...account, keyHash: hash, pastMeters });
+  return save(storage, { ...account, keyHash: hash, pastMeters, pastSubscriptions: [...pastSubscriptions] });
 }
 
 export async function trialKeyOperation(env: Env, storage: DurableObjectStorage, op: KeyOp): Promise<KeyResult> {

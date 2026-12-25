@@ -7,7 +7,7 @@ import { canonicalIps } from "./ip";
 import { bearer, getRecord, KEY_FORMAT, limitFor, meterOf, newKey, newMeter, nextUtcMidnight, sha256Hex, TRIAL_LIMIT, utcDay, type KeyOp, type KeyRecord, type KeyStatus } from "./keys";
 import { callUsage } from "./daily";
 import { callLimiter } from "./limiter";
-import { createPortalSession, retrieveCustomerEmail } from "./stripe";
+import { createPortalSession, retrieveCustomerEmail, standingOrder } from "./stripe";
 
 const MAX_ACCOUNT_BODY = 4096;
 const CHANGE_LIMIT = 30;
@@ -200,6 +200,10 @@ async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUse
   if (record.status !== "active") return fail(403, "disabled_key", cors);
   const customerEmail = await retrieveCustomerEmail(env, record.stripeCustomer);
   if (customerEmail === null || customerEmail.toLowerCase() !== user.email.toLowerCase()) return fail(403, "forbidden", cors);
+  if (account.checkout && account.keyHash !== hash) {
+    const order = await standingOrder(env, account.checkout);
+    if (order !== null && order !== record.stripeSubscription) return fail(409, "already_linked", cors);
+  }
   const result = await callKeyOp(env.CLAIM, record.stripeSubscription, { type: "link", hash, uid: user.uid, hint: presented.slice(-4) });
   if (!result.ok) return fail(result.status, result.error, cors);
   const moved = await callAccountOp(env.CLAIM, user.uid, { op: "attach", hash });
@@ -240,13 +244,14 @@ async function billing(env: Env, user: VerifiedUser, cors: Record<string, string
 
 async function closeAccount(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
   if (seconds(deps.now()) - user.authTime > RECENT_SIGN_IN_S) return fail(403, "recent_sign_in_required", cors);
-  const { keyHash } = await readAccount(env, user.uid);
+  const { keyHash, pastSubscriptions = [] } = await readAccount(env, user.uid);
   const record = keyHash === null ? null : await getRecord(env, keyHash);
   if (keyHash !== null && record === null) return fail(503, "data_unavailable", cors);
   const allowed = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: false });
   if (!allowed.ok) return fail(allowed.status, allowed.error, cors);
-  if (record?.stripeSubscription) {
-    const closed = await callKeyOp(env.CLAIM, record.stripeSubscription, { type: "close", uid: user.uid });
+  for (const subscription of new Set([...pastSubscriptions, record?.stripeSubscription])) {
+    if (!subscription) continue;
+    const closed = await callKeyOp(env.CLAIM, subscription, { type: "close", uid: user.uid });
     if (!closed.ok && closed.error !== "no_key") return fail(closed.status, closed.error, cors);
   }
   const result = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: true });

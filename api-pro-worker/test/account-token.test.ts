@@ -96,6 +96,46 @@ describe("Firebase ID token check", () => {
     expect(counter.n).toBe(2);
   });
 
+  function switching(jwk: JsonWebKey) {
+    const state = { n: 0, down: false };
+    const keys = new GoogleKeys(async () => {
+      state.n++;
+      if (state.down) return new Response("no", { status: 500 });
+      return new Response(JSON.stringify({ keys: [jwk] }), { headers: { "cache-control": "max-age=3600" } });
+    });
+    return { keys, state };
+  }
+
+  const tokenAt = (privateKey: CryptoKey, at: number, header?: Record<string, unknown>) =>
+    mint(privateKey, claims({ iat: Math.floor(at / 1000) - 10, exp: Math.floor(at / 1000) + 3600 }), header);
+
+  it("serves the last good keys while a refresh fails, asking once a minute, for at most a day", async () => {
+    const s = await signer();
+    const { keys, state } = switching(s.jwk);
+    await verifyIdToken(await tokenAt(s.privateKey, NOW), PROJECT, keys, NOW);
+    state.down = true;
+    const stale = NOW + 3_601_000;
+    const token = await tokenAt(s.privateKey, stale);
+    expect(await verifyIdToken(token, PROJECT, keys, stale)).toMatchObject({ uid: "uid-1" });
+    expect(await verifyIdToken(token, PROJECT, keys, stale + 1000)).toMatchObject({ uid: "uid-1" });
+    expect(state.n).toBe(2);
+    const unknown = await tokenAt(s.privateKey, stale, { alg: "RS256", kid: "nope" });
+    await expect(verifyIdToken(unknown, PROJECT, keys, stale + 2000)).rejects.toBeInstanceOf(KeyUnavailable);
+    const old = NOW + 86_400_000;
+    await expect(verifyIdToken(await tokenAt(s.privateKey, old), PROJECT, keys, old)).rejects.toBeInstanceOf(KeyUnavailable);
+    state.down = false;
+    expect(await verifyIdToken(await tokenAt(s.privateKey, old + 1000), PROJECT, keys, old + 1000)).toMatchObject({ uid: "uid-1" });
+  });
+
+  it("shares one refresh between callers that arrive together", async () => {
+    const s = await signer();
+    const { keys, state } = switching(s.jwk);
+    const token = await tokenAt(s.privateKey, NOW);
+    const both = await Promise.all([verifyIdToken(token, PROJECT, keys, NOW), verifyIdToken(token, PROJECT, keys, NOW)]);
+    expect(both.map((user) => user?.uid)).toEqual(["uid-1", "uid-1"]);
+    expect(state.n).toBe(1);
+  });
+
   it("reports an unavailable key download instead of an invalid token", async () => {
     const s = await signer();
     const token = await mint(s.privateKey, claims());
