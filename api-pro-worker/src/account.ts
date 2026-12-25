@@ -211,11 +211,13 @@ async function closeAccount(env: Env, deps: Deps, user: VerifiedUser, cors: Reco
   const { keyHash } = await readAccount(env, user.uid);
   const record = keyHash === null ? null : await getRecord(env, keyHash);
   if (keyHash !== null && record === null) return fail(503, "data_unavailable", cors);
-  if (record?.stripeSubscription && record.status !== "revoked") {
+  const allowed = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: false });
+  if (!allowed.ok) return fail(allowed.status, allowed.error, cors);
+  if (record?.stripeSubscription) {
     const closed = await callKeyOp(env.CLAIM, record.stripeSubscription, { type: "close", uid: user.uid });
     if (!closed.ok && closed.error !== "no_key") return fail(closed.status, closed.error, cors);
   }
-  const result = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash });
+  const result = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: true });
   if (!result.ok) return fail(result.status, result.error, cors);
   return json(200, { deleted: true }, cors);
 }

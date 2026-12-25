@@ -15,7 +15,7 @@ export type AccountCall =
   | { op: "attach"; hash: string }
   | { op: "follow"; retired: string[]; hash: string }
   | { op: "checkout"; session: string }
-  | { op: "close"; hash: string | null };
+  | { op: "close"; hash: string | null; final: boolean };
 
 const EMPTY: AccountRecord = { keyHash: null, trialMeter: null };
 
@@ -25,7 +25,7 @@ export async function accountOperation(env: Env, storage: DurableObjectStorage, 
   if (call.op === "trial") return createTrial(env, storage, account, call);
   if (call.op === "attach") return attach(env, storage, account, call.hash);
   if (call.op === "follow") return follow(storage, account, call);
-  if (call.op === "close") return close(env, storage, account, call.hash);
+  if (call.op === "close") return close(env, storage, account, call);
   return startCheckout(env, storage, account, call.session);
 }
 
@@ -48,11 +48,20 @@ async function startCheckout(env: Env, storage: DurableObjectStorage, account: A
   return save(storage, { ...account, checkout: session });
 }
 
-async function close(env: Env, storage: DurableObjectStorage, account: AccountRecord, hash: string | null): Promise<Outcome<{ account: AccountRecord }>> {
+async function close(
+  env: Env,
+  storage: DurableObjectStorage,
+  account: AccountRecord,
+  { hash, final }: Extract<AccountCall, { op: "close" }>,
+): Promise<Outcome<{ account: AccountRecord }>> {
   if (account.keyHash !== hash) return refuse(503, "data_unavailable");
   if (account.checkout && !(await closeCheckout(env, account.checkout, true))) return refuse(409, "subscription_active");
-  const record = hash === null ? null : await getRecord(env, hash);
-  if (hash !== null && record?.plan === "trial") await putRecord(env, hash, closedRecord(record));
+  if (!final) return { ok: true, account };
+  if (hash !== null) {
+    const record = await getRecord(env, hash);
+    if (record === null) return refuse(503, "data_unavailable");
+    if (record.plan === "trial") await putRecord(env, hash, closedRecord(record));
+  }
   await storage.delete("account");
   return { ok: true, account: EMPTY };
 }
@@ -83,7 +92,7 @@ async function attach(env: Env, storage: DurableObjectStorage, account: AccountR
     const previous = await getRecord(env, account.keyHash);
     if (previous !== null && previous.status !== "revoked") {
       if (previous.plan === "trial") {
-        await putRecord(env, account.keyHash, { ...previous, status: "revoked" });
+        await putRecord(env, account.keyHash, closedRecord(previous));
       } else {
         console.log(`paid_key_replaced subscription=${previous.stripeSubscription}`);
       }
@@ -103,7 +112,7 @@ export async function trialKeyOperation(env: Env, storage: DurableObjectStorage,
   if (base === null || result.hash === account.keyHash) return result;
   const retired = account.keyHash;
   await storage.put("account", { ...account, keyHash: result.hash });
-  await finishChange("trial", () => putRecord(env, retired, { ...base, status: "revoked" }));
+  await finishChange("trial", () => putRecord(env, retired, closedRecord(base)));
   return result;
 }
 

@@ -526,6 +526,48 @@ describe("account key changes", () => {
     expect([stored.status, stored.uid]).toEqual(["revoked", undefined]);
   });
 
+  it("clears the personal fields when the subscription has already ended, also on replaced keys", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key, hash: first } = await provision(env, "pro");
+    const token = await as();
+    await call(env, deps, "POST", "/account/link", token, { key });
+    await call(env, deps, "PUT", "/account/ips", token, { ips: ["203.0.113.0/24"] });
+    const { key: second } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
+    await withSubscription({ ...ACTIVE_SUB_1, status: "canceled" }, async () => {
+      await callSync(env.CLAIM, "sub_1");
+      expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+    });
+    for (const hash of [first, await sha256Hex(second)]) {
+      const { status, ips, uid } = JSON.parse(env.KEYS.data.get(`key:${hash}`) ?? "{}");
+      expect([status, ips, uid]).toEqual(["revoked", [], undefined]);
+    }
+  });
+
+  it("refuses to delete when the key was revoked by hand but the plan still renews", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key, hash } = await provision(env, "pro");
+    const token = await as();
+    await call(env, deps, "POST", "/account/link", token, { key });
+    const stored = JSON.parse(env.KEYS.data.get(`key:${hash}`) ?? "{}");
+    await env.KEYS.put(`key:${hash}`, JSON.stringify({ ...stored, status: "revoked" }));
+    await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+  });
+
+  it("keeps a linked key working when an unclaimed paid checkout blocks the delete", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const session = "/v1/checkout/sessions/cs_test_abcdefgh";
+    expect((await checkout(env, deps, token)).status).toBe(200);
+    const { key } = await provision(env, "pro");
+    await call(env, deps, "POST", "/account/link", token, { key });
+    stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "active" } };
+    await withSubscription({ ...ACTIVE_SUB_1, cancel_at_period_end: true }, async () => {
+      await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+      expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+    });
+    delete stripeRoutes[session];
+  });
+
   it("refuses to delete while a paid checkout has not been claimed", async () => {
     const { env, deps, as } = await accountSetup();
     const token = await as("uid-7", "g@example.com");

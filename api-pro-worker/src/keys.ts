@@ -151,13 +151,10 @@ export function closedRecord(record: KeyRecord): KeyRecord {
 }
 
 export function applyKeyOp(op: KeyOp, hash: string, base: KeyRecord | null): KeyResult {
-  if (base === null || (op.type !== "link" && base.status === "revoked")) return refuse(409, "no_key");
-  if (op.type !== "link" && base.uid !== op.uid) return refuse(409, "no_key");
+  if (base === null || (op.type !== "link" && base.uid !== op.uid)) return refuse(409, "no_key");
+  if (op.type === "close") return { ok: true, hash, record: closedRecord(base) };
+  if (op.type !== "link" && base.status === "revoked") return refuse(409, "no_key");
   if (op.type === "ips") return { ok: true, hash, record: { ...base, ips: op.ips } };
-  if (op.type === "close") {
-    if (base.plan !== "trial" && base.cancelAtPeriodEnd !== true) return refuse(409, "subscription_active");
-    return { ok: true, hash, record: closedRecord(base) };
-  }
   if (op.type === "rotate") {
     return {
       ok: true,

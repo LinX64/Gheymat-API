@@ -562,7 +562,7 @@
             }
           },
           "409": {
-            "description": "The subscription still renews. Cancel it first.",
+            "description": "The subscription still renews: cancel it first. Also sent while a paid checkout has not been claimed: contact support.",
             "content": {
               "application/json": {
                 "schema": {
@@ -606,7 +606,7 @@
             }
           },
           "503": {
-            "description": "The payment provider is unavailable.",
+            "description": "The payment provider is unavailable, or the key changed during the request. Try again.",
             "content": {
               "application/json": {
                 "schema": {
