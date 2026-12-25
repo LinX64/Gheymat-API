@@ -3,6 +3,7 @@ import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -10,6 +11,7 @@ from suggestion_samples import NOW, Hub, Model, found_at, none_reply, reason, re
 
 import day_record as dr
 import feed_publish
+import gheymat_markets
 import gheymat_seal
 import gheymat_snapshot
 import headline_log
@@ -241,6 +243,7 @@ def stored(two_days, tmp_path, monkeypatch):
     monkeypatch.setattr(feed_publish, "PLAIN_ALSO", False)
     monkeypatch.setattr(feed_publish, "_DIST_ROOT", None)
     monkeypatch.setattr(feed_publish, "SEALER", gheymat_seal.Sealer(b"p" * 32, Ed25519PrivateKey.generate()))
+    monkeypatch.setattr(sd, "time", sd.time)
     dr.STATE.mkdir()
     files, before = {}, None
     for body in two_days:
@@ -252,7 +255,7 @@ def stored(two_days, tmp_path, monkeypatch):
 
 
 def run_docs(hub, switches, now=LATER):
-    lines = []
+    lines, sd.time = [], SimpleNamespace(time=lambda: now)
     code = sd.main({**ENV, **switches}, lines.append, now, hub)
     gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
     shown = {name: gheymat_seal.load_published(Path("dist"), name, feed_publish.SEALER) for name in sd.SWITCHES}
@@ -285,17 +288,40 @@ def test_a_broken_record_publishes_nothing_and_says_only_the_kind(stored):
     assert run_docs(stored, ON) == (1, ["::warning::suggestion documents: not made (NotReady)"], {})
 
 
+def test_an_old_copy_leaves_the_feed_when_no_new_one_can_be_made(stored):
+    shown = run_docs(stored, ON)[2]
+    stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
+    assert run_docs(stored, ON, LATER + DAY)[::2] == (1, shown)
+    assert run_docs(stored, ON, LATER + 2 * DAY)[::2] == (1, {})
+
+
+def test_a_switched_off_document_leaves_even_when_the_record_is_broken(stored):
+    assert len(run_docs(stored, ON)[2]) == 2
+    stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
+    assert run_docs(stored, {"SUGGESTION_FACTS_SHOW": "on"})[::2] == (1, {})
+
+
+def test_the_market_step_of_the_price_build_publishes_them(stored, monkeypatch):
+    called = []
+    monkeypatch.setattr(sd, "publish", lambda out, state_dir, *_: called.append((out, state_dir)))
+    monkeypatch.setattr(gheymat_markets, "publish", lambda *_: 1 / 0)
+    gheymat_snapshot.markets_step(Path("dist"), ".feed-state")
+    assert called == [(Path("dist"), ".feed-state")]
+
+
 def test_an_empty_record_publishes_nothing(stored):
     assert run_docs(Hub(), ON) == (0, ["suggestion documents: 0 made"], {})
 
 
-def test_a_broken_copy_never_stops_the_prices(stored, capsys):
+def test_a_broken_copy_never_stops_the_prices_and_is_replaced(stored, monkeypatch, capsys):
     (dr.STATE / sd.STORED).write_bytes(b"broken")
     gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
-    assert capsys.readouterr().out.startswith("invest: skipped: ")
     gheymat_snapshot.invest_step(Path("dist"), None)
     assert not Path("dist").exists()
     assert run_docs(stored, ON)[1] == ["suggestion documents: 2 made"]
+    monkeypatch.setattr(sd, "publish", lambda *_: 1 / 0)
+    gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
+    assert capsys.readouterr().out == "invest: skipped: ZeroDivisionError\n"
 
 
 def test_the_stored_copy_is_never_sealed_with_the_key_the_apps_hold(stored):

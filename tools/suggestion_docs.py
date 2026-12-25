@@ -254,26 +254,21 @@ def state_keys(env) -> tuple[bytes, ...]:
 
 
 def held(state_dir, keys) -> dict:
-    path = Path(state_dir) / STORED
-    return dr.opened(path.read_bytes(), keys, FIELDS) if keys and path.is_file() else {"day": None, "wanted": [], "documents": {}}
+    try:
+        return dr.opened((Path(state_dir) / STORED).read_bytes(), keys, FIELDS)
+    except Exception:
+        return {"day": None, "wanted": [], "documents": {}}
 
 
 def publish(out: Path, state_dir, write, sealer) -> None:
-    made = held(state_dir, state_keys(os.environ))["documents"] if state_dir else {}
+    copy = held(state_dir or "", state_keys(os.environ))
+    made = copy["documents"] if copy["day"] and copy["day"] >= sh.day_of(time.time() - DAY) else {}
     for name in SWITCHES:
         if name in made:
             write(name, made[name])
         else:
             for path in (name, *([sealer.opaque_path(name)] if sealer else [])):
                 (out / path).unlink(missing_ok=True)
-
-
-def made_today(keys, now: float, wanted: list[str]) -> bool:
-    try:
-        before = held(dr.STATE, keys)
-    except Exception:
-        return False
-    return (before["day"], before["wanted"]) == (sh.day_of(now), wanted)
 
 
 def main(env=None, log=print, now=None, hub=None) -> int:
@@ -284,9 +279,12 @@ def main(env=None, log=print, now=None, hub=None) -> int:
         path.unlink(missing_ok=True)
         log("suggestion documents: off")
         return 0
-    if made_today(keys, now, wanted):
+    before = held(dr.STATE, keys)
+    if (before["day"], before["wanted"]) == (sh.day_of(now), wanted):
         log("suggestion documents: already made today")
         return 0
+    if not set(before["wanted"]) <= set(wanted):
+        path.unlink()
     try:
         _, records = sh.loaded(hub or dr.GitHub(env), keys)
         body = {"day": max((r["day"] for r in records), default=None), "wanted": wanted, "documents": documents(env, records, now)}
