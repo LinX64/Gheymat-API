@@ -153,17 +153,31 @@ def steps(job):
     return dict(zip(parts[1::2], parts[2::2]))
 
 
-def test_a_pull_request_shows_exactly_three_checks_that_always_report():
+def checks_started(event):
+    return {name for name, body in jobs(CHECKS).items()
+            if condition(body) is None or holds(condition(body), {"github.event_name": event})}
+
+
+def test_a_pull_request_starts_exactly_three_jobs_that_always_report():
     head = CHECKS.split("\njobs:\n")[0]
     assert "  pull_request:\n    branches: [develop, master]\n" in head
     assert "paths" not in head and "matrix" not in CHECKS
-    assert list(jobs(CHECKS)) == ["checks", "workers", "mutation"]
-    for name in ("checks", "workers"):
-        assert condition(jobs(CHECKS)[name]) is None
-    assert condition(jobs(CHECKS)["mutation"]) == "github.event_name != 'push'"
+    assert list(jobs(CHECKS)) == ["checks", "workers", "mutation", "codeql"]
+    for event in ("pull_request", "push"):
+        assert checks_started(event) == {"checks", "workers", "codeql"}
+    for event in ("schedule", "workflow_dispatch"):
+        assert checks_started(event) == {"checks", "workers", "mutation", "codeql"}
     for name, body in jobs(CHECKS).items():
         assert not re.search(r"^    needs:", body, re.MULTILINE) and "\n    timeout-minutes: 5\n" in body
         assert name not in jobs(OPERATIONS)
+
+
+def test_one_job_scans_every_language():
+    body = jobs(CHECKS)["codeql"]
+    assert "      contents: read\n      security-events: write\n" in body
+    assert "languages: actions, javascript-typescript, python\n" in body
+    pins = re.findall(r"github/codeql-action/(init|analyze)@([0-9a-f]{40}) ", body)
+    assert [step for step, _ in pins] == ["init", "analyze"] and len({sha for _, sha in pins}) == 1
 
 
 def test_nothing_checked_before_was_dropped():
@@ -180,7 +194,7 @@ def test_nothing_checked_before_was_dropped():
 
 
 @pytest.mark.parametrize("job,names", [
-    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
+    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows", "Mutation check of the merged lines"]),
     ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Lint JavaScript and TypeScript", "Typecheck",
                  "Paid API Worker tests", "Lowest covered file of the paid API Worker",
                  "Bundle without install scripts"]),
@@ -191,11 +205,15 @@ def test_every_independent_step_runs_after_an_earlier_failure(job, names):
     assert "continue-on-error" not in jobs(CHECKS)[job]
 
 
-def test_mutation_runs_once_per_head():
+def test_mutation_runs_weekly_or_by_hand_on_every_target():
     head = CHECKS.split("\njobs:\n")[0]
-    assert "cancel-in-progress: true" in head and "github.event.pull_request.number" in head
+    assert "cancel-in-progress: true" in head and "github.event.pull_request.number || github.sha }}" in head
     assert "    - cron: '17 2 * * 6'\n" in head and "  workflow_dispatch:\n" in head
-    body = jobs(CHECKS)["mutation"]
-    assert "fetch-depth: 2\n" in body
-    assert "github.event_name == 'pull_request' && 'HEAD^1' || ''" in body
-    assert condition(steps("mutation")["Mutation check"].replace("        if:", "    if:")) == "github.base_ref != 'master'"
+    assert "        run: python tests/mutation/mutate.py\n" in steps("mutation")["Mutation check"]
+
+
+def test_a_merge_to_develop_checks_its_own_lines_inside_the_first_job():
+    step = steps("checks")["Mutation check of the merged lines"]
+    assert "github.event_name == 'push' && steps.tools.outcome == 'success'" in step
+    assert "        run: python tests/mutation/mutate.py --base HEAD^1\n" in step
+    assert "          fetch-depth: 2\n" in steps("checks")["Checkout"]

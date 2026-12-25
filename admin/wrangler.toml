@@ -1,0 +1,41 @@
+name = "gheymat-admin"
+main = "index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "admin.gheymatapp.com", custom_domain = true }
+]
+
+[vars]
+GOOGLE_CLIENT_ID = "445417248416-4t9p4ipfopssei6riljmb0jmb99ft45g.apps.googleusercontent.com"
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[services]]
+binding = "API"
+service = "gheymat-data-api"
+entrypoint = "AdminApi"
+
+[[services]]
+binding = "USERS"
+service = "gheymat-account-mail"
+entrypoint = "AdminUsers"
+
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Ledger"]
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false

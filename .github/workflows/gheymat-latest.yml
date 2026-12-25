@@ -11,6 +11,10 @@ on:
         description: 'Run id whose state copy to bring back'
         type: string
         default: ''
+      quiet:
+        description: 'Publish now, also outside the hours, and post nothing to the channels'
+        type: boolean
+        default: false
   push:
     branches: [master]
     paths:
@@ -41,7 +45,7 @@ jobs:
 
       - id: window
         env:
-          GHEYMAT_HOURS: ${{ vars.GHEYMAT_HOURS || 'on' }}
+          GHEYMAT_HOURS: ${{ inputs.quiet && 'off' || vars.GHEYMAT_HOURS || 'on' }}
         run: python3 tools/window.py
 
       - name: Python and dependencies
@@ -111,7 +115,7 @@ jobs:
           GHEYMAT_SERVER_ALERTS: ${{ vars.GHEYMAT_SERVER_ALERTS || 'off' }}
           ALERTS_NOTIFY_URL: ${{ vars.ALERTS_NOTIFY_URL }}
           GHEYMAT_LONG_HISTORY_REBUILD: ${{ vars.GHEYMAT_LONG_HISTORY_REBUILD || 'off' }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ !inputs.quiet && secrets.TELEGRAM_BOT_TOKEN || '' }}
           TELEGRAM_ANDROID_LIVE: ${{ vars.TELEGRAM_ANDROID_LIVE }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -126,7 +130,7 @@ jobs:
           GHEYMAT_ORDER: ${{ vars.GHEYMAT_ORDER || 'default' }}
           GHEYMAT_LIVE_FIRST_FROM: ${{ vars.GHEYMAT_LIVE_FIRST_FROM || '' }}
           FLOOR_SECONDS: ${{ vars.GHEYMAT_FLOOR_SECONDS || '90' }}
-          GHEYMAT_HOURS: ${{ vars.GHEYMAT_HOURS || 'on' }}
+          GHEYMAT_HOURS: ${{ inputs.quiet && 'off' || vars.GHEYMAT_HOURS || 'on' }}
           GHEYMAT_CADENCE_TIERS: ${{ vars.GHEYMAT_CADENCE_TIERS || 'on' }}
           GHEYMAT_SIGNAL_SHADOW: ${{ vars.GHEYMAT_SIGNAL_SHADOW }}
           GHEYMAT_PRICE_CHECK: ${{ vars.GHEYMAT_PRICE_CHECK || 'off' }}
@@ -208,4 +212,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
+          INSTAGRAM_TOKEN: ${{ !inputs.quiet && secrets.INSTAGRAM_TOKEN || '' }}

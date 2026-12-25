@@ -78,7 +78,7 @@ export function bearer(request: Request): string | null {
 
 export type KeyLookup =
   | { ok: true; hash: string; record: KeyRecord }
-  | { ok: false; status: number; error: "missing_key" | "invalid_key" | "disabled_key" };
+  | { ok: false; status: number; error: "missing_key" | "invalid_key" };
 
 export async function lookupKey(request: Request, env: Env): Promise<KeyLookup> {
   const presented = bearer(request);
@@ -89,7 +89,6 @@ export async function lookupKey(request: Request, env: Env): Promise<KeyLookup> 
   const hash = await sha256Hex(presented);
   const record = await env.KEYS.get<KeyRecord>(`key:${hash}`, { type: "json", cacheTtl: 60 });
   if (!record || !isKeyPlan(record.plan)) return { ok: false, status: 401, error: "invalid_key" };
-  if (record.status !== "active") return { ok: false, status: 403, error: "disabled_key" };
   return { ok: true, hash, record };
 }
 
@@ -109,16 +108,20 @@ export async function getRecord(env: Env, hash: string): Promise<KeyRecord | nul
 const KV_WRITE_GAP_MS = 1100;
 
 export async function putRecord(env: Env, hash: string, record: KeyRecord): Promise<void> {
-  await env.KEYS.put(`key:${hash}`, JSON.stringify(record));
+  await env.KEYS.put(`key:${hash}`, JSON.stringify(record), { metadata: { status: record.status } });
 }
 
-export async function finishChange(label: string, step: () => Promise<void>): Promise<void> {
+export async function retryOnce(step: () => Promise<void>): Promise<void> {
   try {
     await step();
   } catch {
     await new Promise((resolve) => setTimeout(resolve, KV_WRITE_GAP_MS));
-    await step().catch(() => console.log(`key_change_unfinished ${label}`));
+    await step();
   }
+}
+
+export async function finishChange(label: string, step: () => Promise<void>): Promise<void> {
+  await retryOnce(step).catch(() => console.log(`key_change_unfinished ${label}`));
 }
 
 export interface Refusal {
