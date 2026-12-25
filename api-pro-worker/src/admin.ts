@@ -9,6 +9,7 @@ import { listSubscriptions, type ListedSubscription } from "./stripe";
 
 const MAX_CUSTOMERS = 250;
 const MAX_LIMIT = 1_000_000;
+const MAX_UNTIL = Date.UTC(2100, 0, 1) / 1000;
 const PAYING = ["active", "trialing"];
 const EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]+$/;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -53,29 +54,30 @@ export type AdminAction =
   | { type: "unblock" }
   | { type: "delete" };
 
-function statusOf(found: Found, access: Access, nowMs: number): CustomerStatus {
+function statusOf(found: Found, access: Access, granted: Grant | null): CustomerStatus {
   const { record, subscription } = found;
   if (access.blocked) return "blocked";
   if (record === null || record.status === "revoked") {
-    if (liveGrant(access, nowMs)) return "free";
+    if (granted) return "free";
     return record === null && PAYING.includes(subscription?.status ?? "") ? "nokey" : "ended";
   }
   if (record.status === "disabled") return "late";
-  if (record.plan === "trial") return liveGrant(access, nowMs) ? "free" : "active";
+  if (record.plan === "trial") return granted ? "free" : "active";
   return record.cancelAtPeriodEnd ? "ending" : "active";
 }
 
 async function present(env: Env, nowMs: number, found: Found): Promise<Customer> {
   const { id, uid, email, hash, record, subscription } = found;
   const access = await callAccess(env, id);
-  const granted = liveGrant(access, nowMs);
+  const usable = uid !== null || (record !== null && record.status !== "revoked");
+  const granted = usable ? liveGrant(access, nowMs) : null;
   const right = record === null ? null : entitlement(env, record, access, nowMs);
   return {
     id,
     uid,
     email,
     plan: right?.plan ?? granted?.plan ?? null,
-    status: statusOf(found, access, nowMs),
+    status: statusOf(found, access, granted),
     hint: record?.hint || null,
     created: record?.created ?? subscription?.created ?? null,
     periodEnd: record?.periodEnd ?? null,
@@ -94,8 +96,8 @@ async function names(env: Env, prefix: string): Promise<string[]> {
   const found: string[] = [];
   let cursor: string | undefined;
   do {
-    const page: KVNamespaceListResult<unknown> = await env.KEYS.list({ prefix, cursor });
-    found.push(...page.keys.map(({ name }) => name.slice(prefix.length)));
+    const page: KVNamespaceListResult<{ status?: string }> = await env.KEYS.list<{ status?: string }>({ prefix, cursor });
+    found.push(...page.keys.filter(({ metadata }) => metadata?.status !== "revoked").map(({ name }) => name.slice(prefix.length)));
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   return found;
@@ -103,7 +105,11 @@ async function names(env: Env, prefix: string): Promise<string[]> {
 
 function better(next: Found, old: Found | undefined): boolean {
   if (old === undefined) return true;
-  const rank = ({ record }: Found) => (record === null ? 0 : record.status === "revoked" ? 1 : record.plan === "trial" ? 2 : 3);
+  const rank = ({ record, subscription }: Found) => {
+    if (record === null) return PAYING.includes(subscription?.status ?? "") ? 3 : 0;
+    if (record.status === "revoked") return 1;
+    return record.plan === "trial" ? 2 : 4;
+  };
   return rank(next) !== rank(old) ? rank(next) > rank(old) : (next.record?.created ?? 0) > (old.record?.created ?? 0);
 }
 
@@ -115,8 +121,8 @@ async function fromSubscription(env: Env, subscription: ListedSubscription): Pro
   return { id: uid ?? subscription.id, uid, email: subscription.email, hash, record, subscription };
 }
 
-async function collect(env: Env): Promise<Found[]> {
-  const [subscriptions, hashes, owners] = await Promise.all([listSubscriptions(env), names(env, "key:"), names(env, "access:")]);
+async function collect(env: Env): Promise<{ found: Found[]; more: boolean }> {
+  const [{ subscriptions, more }, hashes, owners] = await Promise.all([listSubscriptions(env), names(env, "key:"), names(env, "access:")]);
   const people = new Map<string, Found>();
   const add = (found: Found | null) => {
     if (found === null) return;
@@ -133,7 +139,7 @@ async function collect(env: Env): Promise<Found[]> {
   for (const id of owners) {
     if (!people.has(id)) people.set(id, { id, uid: id.startsWith("sub_") ? null : id, email: null, hash: null, record: null, subscription: null });
   }
-  return [...people.values()];
+  return { found: [...people.values()], more };
 }
 
 function waitingCustomer(name: string, grant: EmailGrant): Customer {
@@ -142,7 +148,7 @@ function waitingCustomer(name: string, grant: EmailGrant): Customer {
 }
 
 export async function listCustomers(env: Env, nowMs: number): Promise<{ customers: Customer[]; truncated: boolean }> {
-  const [found, grants] = await Promise.all([collect(env), names(env, "grant:")]);
+  const [{ found, more }, grants] = await Promise.all([collect(env), names(env, "grant:")]);
   found.sort((a, b) => (b.record?.created ?? 0) - (a.record?.created ?? 0));
   const customers = await Promise.all(found.slice(0, MAX_CUSTOMERS).map((one) => present(env, nowMs, one)));
   const waiting = await Promise.all(
@@ -151,7 +157,7 @@ export async function listCustomers(env: Env, nowMs: number): Promise<{ customer
       return grant === null || liveGrant({ grant }, nowMs) === null ? [] : [waitingCustomer(name, grant)];
     }),
   );
-  return { customers: [...waiting.flat(), ...customers], truncated: found.length > MAX_CUSTOMERS || grants.length > MAX_CUSTOMERS };
+  return { customers: [...waiting.flat(), ...customers], truncated: more || found.length > MAX_CUSTOMERS || grants.length > MAX_CUSTOMERS };
 }
 
 async function currentRecord(env: Env, id: string): Promise<KeyRecord | null> {
@@ -172,7 +178,7 @@ async function currentRecord(env: Env, id: string): Promise<KeyRecord | null> {
 function validGrant(plan: unknown, until: unknown, nowMs: number): Grant | null {
   if (!isTier(plan)) return null;
   if (until === null) return { plan, until };
-  return typeof until === "number" && Number.isInteger(until) && until * 1000 > nowMs ? { plan, until } : null;
+  return typeof until === "number" && Number.isInteger(until) && until * 1000 > nowMs && until <= MAX_UNTIL ? { plan, until } : null;
 }
 
 export async function giveByEmail(env: Env, nowMs: number, email: string, plan: string, until: number | null): Promise<Outcome<object>> {
@@ -216,12 +222,20 @@ function accessPatch(action: AdminAction, nowMs: number): AccessPatch | null {
   return limit === null || (Number.isInteger(limit) && limit >= 1 && limit <= MAX_LIMIT) ? { limit } : null;
 }
 
+async function accessOwner(env: Env, id: string): Promise<string | null> {
+  if (!id.startsWith("sub_")) return id;
+  const record = await currentRecord(env, id);
+  return record?.uid ?? (record === null || record.status === "revoked" ? null : id);
+}
+
 export async function changeCustomer(env: Env, nowMs: number, id: string, action: AdminAction): Promise<Outcome<object>> {
-  if (!ID.test(id)) return refuse(400, "bad_request");
+  if (!ID.test(id) || id.startsWith("grant_")) return refuse(400, "bad_request");
   if (action.type === "ips" || action.type === "replaceKey") return changeKey(env, nowMs, id, action);
   if (action.type === "delete") return id.startsWith("sub_") ? refuse(409, "not_linked") : closeUser(env, id);
   const patch = accessPatch(action, nowMs);
   if (patch === null) return refuse(400, "bad_request");
-  await callAccess(env, id, patch);
+  const owner = await accessOwner(env, id);
+  if (owner === null && Object.values(patch).some((value) => value !== null)) return refuse(409, "no_key");
+  await callAccess(env, owner ?? id, patch);
   return { ok: true };
 }

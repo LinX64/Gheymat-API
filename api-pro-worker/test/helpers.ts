@@ -48,20 +48,24 @@ export function seal(logical: string, doc: unknown, issued = ISSUED, kid = 1, no
 export class FakeKV {
   data = new Map<string, string>();
   ttl = new Map<string, number | undefined>();
+  expiration = new Map<string, number | undefined>();
+  metadata = new Map<string, unknown>();
   async get(key: string, options?: { type?: string }) {
     const v = this.data.get(key);
     if (v === undefined) return null;
     return options?.type === "json" ? JSON.parse(v) : v;
   }
-  async put(key: string, value: string, options?: { expirationTtl?: number }) {
+  async put(key: string, value: string, options?: { expirationTtl?: number; expiration?: number; metadata?: unknown }) {
     this.data.set(key, value);
     this.ttl.set(key, options?.expirationTtl);
+    this.expiration.set(key, options?.expiration);
+    this.metadata.set(key, options?.metadata);
   }
   async delete(key: string) {
     this.data.delete(key);
   }
   async list({ prefix = "" }: { prefix?: string } = {}) {
-    return { keys: [...this.data.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
+    return { keys: [...this.data.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name, metadata: this.metadata.get(name) })), list_complete: true };
   }
 }
 

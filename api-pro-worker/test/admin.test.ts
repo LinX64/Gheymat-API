@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { callAccess } from "../src/access";
+import { accessFor, callAccess, pickGrant } from "../src/access";
 import { cancelByEmail, changeCustomer, giveByEmail, listCustomers } from "../src/admin";
 import { AdminApi } from "../src/admin-entry";
-import { callSync } from "../src/claim";
+import { callAccountOp, callKeyOp, callSync } from "../src/claim";
 import { GoogleKeys } from "../src/firebase";
 import { handle } from "../src/index";
-import { api, feedFetch, LATEST, makeDeps, makeEnv, NOW, provision, stubFetch } from "./helpers";
+import { api, failPutOnce, feedFetch, LATEST, makeDeps, makeEnv, NOW, provision, stubFetch } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -76,6 +76,50 @@ describe("free access", () => {
     expect([...env.KEYS.data.keys()].filter((name) => name.startsWith("grant:"))).toEqual([]);
     expect((await view("u9")).plan.tier).toBe("pro");
   });
+  it("goes to one account when two sign in at once", async () => {
+    const { env } = await setup();
+    await giveByEmail(env, NOW, "a@example.com", "pro", null);
+    const both = await Promise.all([accessFor(env, "u1", "a+1@example.com", NOW), accessFor(env, "u2", "a+2@example.com", NOW)]);
+    expect(both.filter((one) => one.grant)).toHaveLength(1);
+  });
+  it("does not come back from an old copy of the index after it ended", async () => {
+    const { env, change } = await setup();
+    await giveByEmail(env, NOW, "a@example.com", "pro", null);
+    const [[name, value]] = [...env.KEYS.data].filter(([key]) => key.startsWith("grant:"));
+    await accessFor(env, "u1", "a@example.com", NOW);
+    await change("u1", { type: "endFree" });
+    await env.KEYS.put(name, value);
+    expect(await accessFor(env, "u1", "a@example.com", NOW)).toEqual({});
+    expect(env.KEYS.data.has(name)).toBe(false);
+  });
+  it("reaches the same account again when the first try failed half way", async () => {
+    const { env } = await setup();
+    await giveByEmail(env, NOW, "a@example.com", "pro", null);
+    const put = vi.spyOn(env.KEYS, "put").mockRejectedValue(new Error("kv"));
+    await expect(accessFor(env, "u1", "a@example.com", NOW)).rejects.toThrow();
+    put.mockRestore();
+    expect(await accessFor(env, "u2", "a+2@example.com", NOW)).toEqual({});
+    expect(await accessFor(env, "u1", "a@example.com", NOW)).toEqual({ grant: { plan: "pro", until: null } });
+  });
+  it("keeps better or later free access and drops an expired offer", async () => {
+    const { env, change } = await setup();
+    const pro = { plan: "pro", until: LATER } as const;
+    const forever = { plan: "starter", until: null } as const;
+    expect(pickGrant({ grant: pro }, forever, NOW)).toEqual(pro);
+    expect(pickGrant({ grant: forever }, pro, NOW)).toEqual(forever);
+    expect(pickGrant({ grant: pro }, { plan: "business", until: null }, NOW)).toEqual({ plan: "business", until: null });
+    expect(pickGrant({ grant: pro }, forever, LATER * 1000 + 1)).toEqual(forever);
+    await change("u1", { type: "free", ...forever });
+    await giveByEmail(env, NOW, "a@example.com", "pro", LATER);
+    expect(await accessFor(env, "u1", "a@example.com", LATER * 1000 + 1)).toEqual({ grant: forever });
+    expect([...env.KEYS.data.keys()].filter((name) => name.startsWith("grant:"))).toEqual([]);
+  });
+  it("gives a dated offer an end in the index", async () => {
+    const { env } = await setup();
+    const until = Math.floor(Date.now() / 1000) + 86_400;
+    await giveByEmail(env, NOW, "a@example.com", "pro", until);
+    expect([...env.KEYS.expiration].filter(([name]) => name.startsWith("grant:")).map(([, end]) => end)).toEqual([until]);
+  });
   it("can be taken back before the person signs up", async () => {
     const { env } = await setup();
     await giveByEmail(env, NOW, "a@example.com", "pro", null);
@@ -88,7 +132,6 @@ describe("free access", () => {
     subscribe("sub_1", "active", "u1");
     const { hash } = await provision(env);
     await env.KEYS.put(`key:${hash}`, JSON.stringify({ plan: "starter", status: "active", stripeCustomer: "cus_1", stripeSubscription: "sub_1", created: 1, uid: "u1" }));
-    const { callAccountOp } = await import("../src/claim");
     await callAccountOp(env.CLAIM, "u1", { op: "attach", hash });
     subs.get("sub_1")!.status = "canceled";
     await callSync(env.CLAIM, "sub_1");
@@ -147,6 +190,52 @@ describe("other changes", () => {
     await Promise.all([change("u1", { type: "block" }), change("u1", { type: "limit", limit: 9 }), change("u1", { type: "free", plan: "pro", until: null })]);
     expect(await callAccess(env, "u1")).toEqual({ blocked: true, limit: 9, grant: { plan: "pro", until: null } });
   });
+  it("blocks when the first copy to KV fails", async () => {
+    const { env, trial, rates, change } = await setup();
+    const key = await trial("u1");
+    failPutOnce(env.KEYS, "access:");
+    expect(await change("u1", { type: "block" })).toEqual({ ok: true });
+    expect((await rates(key)).status).toBe(403);
+  });
+  it("saves nothing when the copy to KV keeps failing", async () => {
+    const { env, change } = await setup();
+    await change("u1", { type: "limit", limit: 7 });
+    const put = vi.spyOn(env.KEYS, "put").mockRejectedValue(new Error("kv"));
+    await expect(change("u1", { type: "block" })).rejects.toThrow();
+    put.mockRestore();
+    expect(await callAccess(env, "u1")).toEqual({ limit: 7 });
+  });
+  it("sends a change on a subscription to its account and refuses one that ended", async () => {
+    const { env, subs, subscribe, rates, change } = await setup();
+    subscribe("sub_1");
+    const { key, hash } = await provision(env);
+    await callKeyOp(env.CLAIM, "sub_1", { type: "link", hash, uid: "u1", hint: "" });
+    expect(await change("sub_1", { type: "block" })).toEqual({ ok: true });
+    expect(await callAccess(env, "u1")).toEqual({ blocked: true });
+    expect((await rates(key)).status).toBe(403);
+    subs.get("sub_1")!.status = "canceled";
+    await callSync(env.CLAIM, "sub_1");
+    for (const id of ["sub_1", "sub_9"]) {
+      expect(await change(id, { type: "free", plan: "pro", until: null })).toMatchObject({ status: 409, error: "no_key" });
+      expect(await change(id, { type: "block" })).toMatchObject({ status: 409, error: "no_key" });
+      expect(await change(id, { type: "unblock" })).toEqual({ ok: true });
+    }
+  });
+  it("moves live free access and a limit to the account when a key is linked", async () => {
+    const { env, subscribe, as, change } = await setup();
+    subscribe("sub_1");
+    const { key } = await provision(env);
+    await callAccess(env, "u1", { grant: { plan: "business", until: 5 } });
+    await change("sub_1", { type: "free", plan: "pro", until: LATER });
+    await change("sub_1", { type: "limit", limit: 9 });
+    const listed = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/v1/customers/") ? Response.json({ email: "u1@example.com" }) : listed(input, init),
+    );
+    expect((await as("u1", "/v1/account/link", "POST", undefined, { key })).status).toBe(200);
+    expect(await callAccess(env, "u1")).toEqual({ limit: 9, grant: { plan: "pro", until: LATER } });
+    expect(await callAccess(env, "sub_1")).toEqual({});
+  });
   it("replaces a key without showing it, edits addresses and deletes", async () => {
     const { env, trial, rates, change, view } = await setup();
     const key = await trial("u1");
@@ -166,6 +255,8 @@ describe("other changes", () => {
     expect(await change("sub_1", { type: "delete" })).toMatchObject({ error: "not_linked" });
     expect(await change("u5", { type: "replaceKey" })).toMatchObject({ error: "no_key" });
     expect(await change("../x", { type: "block" })).toMatchObject({ status: 400 });
+    expect(await change("grant_abc", { type: "block" })).toMatchObject({ status: 400 });
+    expect(await change("u5", { type: "free", plan: "pro", until: 9e12 })).toMatchObject({ status: 400 });
     expect(await change("u5", { type: "nope" } as never)).toMatchObject({ status: 400 });
     expect(await change("u5", { type: "free", plan: "trial", until: null })).toMatchObject({ status: 400 });
     expect(await change("u5", { type: "free", plan: "pro", until: 5 })).toMatchObject({ status: 400 });
@@ -183,7 +274,7 @@ describe("customer list", () => {
     const paid = await provision(env, "starter", "disabled");
     subscribe("sub_2", "active", "u2");
     subscribe("sub_3", "canceled");
-    const list = await new AdminApi(undefined as never, env).list();
+    const list = await listCustomers(env, NOW);
     const by = Object.fromEntries(list.customers.map((one) => [one.id, one]));
     expect(Object.keys(by).sort()).toEqual(["sub_1", "u1", "u2"]);
     expect(by.sub_1).toMatchObject({ status: "late", email: "sub_1@example.com", plan: "starter", uid: null });
@@ -192,6 +283,38 @@ describe("customer list", () => {
     const sent = JSON.stringify(list);
     for (const secret of [key, paid.key, paid.hash]) expect(sent).not.toContain(secret);
   });
+  it("does not call an ended customer without an account free", async () => {
+    const { env, subs, subscribe, change } = await setup();
+    subscribe("sub_1");
+    await provision(env);
+    await change("sub_1", { type: "free", plan: "pro", until: null });
+    subs.get("sub_1")!.status = "canceled";
+    await callSync(env.CLAIM, "sub_1");
+    expect((await listCustomers(env, NOW)).customers).toMatchObject([{ id: "sub_1", status: "ended", free: false }]);
+  });
+  it("says when Stripe has more subscriptions than it read", async () => {
+    const { env } = await setup();
+    let page = 0;
+    const calls = stubFetch([() => Response.json({ has_more: true, data: [{ id: `sub_p${page++}`, status: "canceled", created: 1, customer: { id: "cus_1" } }] })]);
+    expect(await listCustomers(env, NOW)).toEqual({ customers: [], truncated: true });
+    expect(calls).toHaveLength(5);
+    expect(calls[4].url).toContain("starting_after=sub_p3");
+  });
+  it("shows a paid order without a key instead of the trial", async () => {
+    const { env, subscribe, trial } = await setup();
+    await trial("u1");
+    subscribe("sub_1", "active", "u1");
+    expect((await listCustomers(env, NOW)).customers).toMatchObject([{ id: "u1", status: "nokey" }]);
+  });
+  it("does not read keys that were replaced", async () => {
+    const { env, trial, change } = await setup();
+    await trial("u1");
+    const [old] = [...env.KEYS.data.keys()].filter((name) => name.startsWith("key:"));
+    await change("u1", { type: "replaceKey" });
+    const get = vi.spyOn(env.KEYS, "get");
+    expect((await listCustomers(env, NOW)).customers).toHaveLength(1);
+    expect(get.mock.calls.map(([name]) => name)).not.toContain(old);
+  });
   it("is not reachable over the web", async () => {
     const { env, deps } = await setup();
     for (const path of ["/v1/admin", "/v1/admin/list", "/admin"]) expect((await handle(api(path), env, deps)).status).toBeGreaterThanOrEqual(400);
@@ -199,6 +322,7 @@ describe("customer list", () => {
   it("passes changes through the entry", async () => {
     const { env } = await setup();
     const entry = new AdminApi(undefined as never, env);
+    expect(await entry.list()).toEqual({ customers: [], truncated: false });
     expect(await entry.change("u1", { type: "block" })).toEqual({ ok: true });
     expect(await entry.giveByEmail("a@example.com", "pro", null)).toEqual({ ok: true });
     expect(await entry.cancelByEmail("a@example.com")).toEqual({ ok: true });
