@@ -151,6 +151,35 @@ export async function retrieveCustomerEmail(env: Env, customer: string): Promise
   return typeof found.email === "string" ? found.email : null;
 }
 
+export interface ListedSubscription {
+  id: string;
+  status: string;
+  created: number;
+  customer: string;
+  email: string | null;
+  uid: string | null;
+}
+
+interface SubscriptionPage {
+  has_more?: boolean;
+  data?: { id: string; status: string; created: number; customer: { id: string; email?: string | null }; metadata?: Record<string, string> }[];
+}
+
+const SUBSCRIPTION_PAGES = 5;
+
+export async function listSubscriptions(env: Env): Promise<ListedSubscription[]> {
+  const found: ListedSubscription[] = [];
+  for (let page = 0; page < SUBSCRIPTION_PAGES; page++) {
+    const after = found.length > 0 ? `&starting_after=${encodeURIComponent(found[found.length - 1].id)}` : "";
+    const { data = [], has_more } = (await call(env, `/subscriptions?status=all&limit=100&expand[]=data.customer${after}`)) as SubscriptionPage;
+    for (const { id, status, created, customer, metadata } of data) {
+      found.push({ id, status, created, customer: customer.id, email: customer.email ?? null, uid: metadata?.uid ?? null });
+    }
+    if (!has_more || data.length === 0) break;
+  }
+  return found;
+}
+
 export async function retrieveSubscription(env: Env, id: string): Promise<StripeSubscription> {
   return (await call(env, `/subscriptions/${encodeURIComponent(id)}`)) as StripeSubscription;
 }

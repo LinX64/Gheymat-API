@@ -57,6 +57,12 @@ export class FakeKV {
     this.data.set(key, value);
     this.ttl.set(key, options?.expirationTtl);
   }
+  async delete(key: string) {
+    this.data.delete(key);
+  }
+  async list({ prefix = "" }: { prefix?: string } = {}) {
+    return { keys: [...this.data.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
+  }
 }
 
 export interface FakeObject {

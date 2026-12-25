@@ -78,7 +78,7 @@ export function bearer(request: Request): string | null {
 
 export type KeyLookup =
   | { ok: true; hash: string; record: KeyRecord }
-  | { ok: false; status: number; error: "missing_key" | "invalid_key" | "disabled_key" };
+  | { ok: false; status: number; error: "missing_key" | "invalid_key" };
 
 export async function lookupKey(request: Request, env: Env): Promise<KeyLookup> {
   const presented = bearer(request);
@@ -89,7 +89,6 @@ export async function lookupKey(request: Request, env: Env): Promise<KeyLookup> 
   const hash = await sha256Hex(presented);
   const record = await env.KEYS.get<KeyRecord>(`key:${hash}`, { type: "json", cacheTtl: 60 });
   if (!record || !isKeyPlan(record.plan)) return { ok: false, status: 401, error: "invalid_key" };
-  if (record.status !== "active") return { ok: false, status: 403, error: "disabled_key" };
   return { ok: true, hash, record };
 }
 

@@ -1,19 +1,21 @@
 import { callAccountOp, callClaim, callRegister, ClaimSession } from "./claim";
 import { hasPaidKey, handleAccount, signedIn, accountCors } from "./account";
+import { cachedAccess, callAccess, entitlement, ownerOf } from "./access";
+import { AdminApi } from "./admin-entry";
 import { callDaily, DailyCounter } from "./daily";
 import type { Deps, Env } from "./env";
 import { googleKeys } from "./firebase";
 import { FeedNotFound, FeedUnavailable, isStale, loadFeed } from "./feed";
 import { fail, json, readCapped } from "./http";
 import { ipBucket, listAllows } from "./ip";
-import { limitFor, lookupKey, meterOf, nextUtcMidnight, refuse, sha256Hex, type Tier, utcDay } from "./keys";
+import { lookupKey, meterOf, nextUtcMidnight, refuse, sha256Hex, type Tier, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
 import spec from "../openapi.json";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
 import { createCheckoutSession, expireSession, verifyWebhook } from "./stripe";
 import { handleEvent } from "./webhook";
 
-export { ClaimSession, DailyCounter, RateLimiter };
+export { AdminApi, ClaimSession, DailyCounter, RateLimiter };
 
 const MAX_CHECKOUT_BODY = 4096;
 const MAX_WEBHOOK_BODY = 512 * 1024;
@@ -69,6 +71,7 @@ async function handleCheckout(request: Request, env: Env, deps: Deps): Promise<R
   if (buyer instanceof Response) return buyer;
   if (accounts && buyer === null && env.ACCOUNT_REQUIRED === "on") return fail(401, "account_required", cors);
   if (buyer !== null && (await hasPaidKey(env, buyer.uid))) return fail(409, "already_linked", cors);
+  if (buyer !== null && (await callAccess(env, buyer.uid)).blocked) return fail(403, "disabled_key", cors);
   const raw = await readCapped(request, MAX_CHECKOUT_BODY);
   if (raw === null) return fail(413, "payload_too_large", cors);
   let body: unknown;
@@ -192,16 +195,16 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
 
   const failures = `authfail:${clientBucket(request)}`;
   const auth = await lookupKey(request, env);
-  if (!auth.ok) {
+  const now = deps.now();
+  const right = auth.ok ? entitlement(env, auth.record, await cachedAccess(env, ownerOf(auth.record)), now) : null;
+  if (!auth.ok || !right?.allowed) {
     const allowed = await callLimiter(env.LIMITER, failures, "hit", FAILURE_LIMIT, MINUTE_MS);
     if (!allowed.ok) return fail(429, "too_many_requests");
-    return fail(auth.status, auth.error);
+    return auth.ok ? fail(403, "disabled_key") : fail(auth.status, auth.error);
   }
-  const now = deps.now();
   if (!listAllows(auth.record.ips ?? [], request.headers.get("cf-connecting-ip"))) return fail(403, "ip_not_allowed");
-  const lifetime = auth.record.plan === "trial";
   const meter = meterOf(auth.hash, auth.record);
-  const limit = limitFor(env, auth.record.plan);
+  const { lifetime, limit } = right;
   const reset = String(nextUtcMidnight(now));
   const quota: Record<string, string> = lifetime
     ? { "x-ratelimit-limit": String(limit) }
