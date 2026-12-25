@@ -339,6 +339,13 @@ def test_lost_days_stop_the_run(monkeypatch):
     assert model.asked == []
 
 
+def test_the_public_line_does_not_tell_how_many_ideas_are_open():
+    hub = Hub()
+    run_day(hub, Model({}))
+    said = sr.counts(bodies(hub)[0])
+    assert said == "markets 4, without prices 0, no answer 0"
+
+
 def test_a_newest_day_that_vanished_is_named_in_the_next_one():
     hub = Hub()
     for i in range(3):

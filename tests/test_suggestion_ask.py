@@ -12,7 +12,10 @@ import suggestion_ask as sa
 import suggestion_facts
 import suggestion_history
 import suggestion_market
+import suggestion_record
 import suggestion_score
+from day_record import bands_at, next_day_returns
+from gheymat_forecast import quantile
 from suggestion_score import HOUR, RULES, whole_hour
 
 FOUND, FACTS, DATA = prepared()
@@ -149,26 +152,28 @@ def test_a_number_from_a_level_that_is_not_used_may_not_be_named(changes):
     "You can\u2019t lose", "It is risk\u2011free", "It is sure to rise", "A sure bet", "100% safe", "No way to lose", "It cannot fail",
     "This will certainly rise", "ضمانت سود", "مطمئناً بالا می\u200cرود", "یقیناً رشد می\u200cکند", "بی\u200cشک سود دارد", "بدون شک", "۱۰۰٪ سود",
     "بدون ريسك", "قطعاً", "صد در صد", "بدون هیچ خطر", "This is a certain profit", "This trade will make money", "Profit is assured", "This cannot go wrong",
-    "هیچ خطری ندارد", "این معامله ضرر ندارد"])
+    "هیچ خطری ندارد", "این معامله ضرر ندارد", "It is bound to win", "You will profit", "Not cheap, but guaranteed"])
 def test_a_promise_is_found_in_every_spelling(text):
     assert sa.promises(text)
 
 
 @pytest.mark.parametrize("text", ["It is not certain", "Below a certain level", "The trend is uncertain", "Not sure to hold",
-                                  "روند هنوز روشن نیست", "خطر افت هست"])
+                                  "روند هنوز روشن نیست", "خطر افت هست", "It is not guaranteed", "There is no guarantee",
+                                  "Nothing is certain", "A gain is never assured", "This is not without risk", "هیچ تضمینی نیست",
+                                  "روند هنوز قطعی نیست", "این بازار حد ضرر ندارد"])
 def test_careful_words_are_allowed(text):
     assert not sa.promises(text)
 
 
 @pytest.mark.parametrize("text", [
     "Up a hundred percent", "It could double", "It lost ½ of it", "It lost half", "A move of twenty-one", "دویست هزار دلار", "هزاران دلار",
-    "پانصد دلار", "بیست و یک روز", "دو برابر شد"])
+    "پانصد دلار", "بیست و یک روز", "دو برابر شد", "It fell by a third", "A tenth of the move", "نیم درصد", "یک سوم"])
 def test_a_number_written_as_a_word_or_a_fraction_is_found(text):
     assert sa.loose_number(text)
     assert sa.text_of(both(text), 140, {"1", "2", "20", "21", "100", "200000", "500"}) is None
 
 
-@pytest.mark.parametrize("text", ["A double top formed", "Sales of 2 billion", "۲ میلیارد دلار", "در برابر دلار", "قصد فروش", "سی روز"])
+@pytest.mark.parametrize("text", ["A double top formed", "A double-bottom may form", "Support held twice", "After the halving", "A third test", "Sales of 2 billion", "۲ میلیارد دلار", "در برابر دلار", "قصد فروش", "سی روز"])
 def test_ordinary_words_are_not_loose_numbers(text):
     assert not sa.loose_number(text)
 
@@ -181,10 +186,11 @@ def test_the_age_of_a_headline_is_no_number_to_quote():
 
 
 def test_changed_scoring_or_checks_need_a_new_version():
-    modules = (suggestion_facts, suggestion_history, suggestion_market, suggestion_score, sa)
+    modules = (suggestion_facts, suggestion_history, suggestion_market, suggestion_record, suggestion_score, sa)
     parts = [Path(m.__file__).read_text(encoding="utf-8") for m in modules]
-    parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary)]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (1, "1fbdc10cfbcf")
+    parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, quantile, bands_at, next_day_returns)]
+    parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (1, "5038ffb7a3df")
 
 
 def test_numbers_from_the_input_or_the_own_levels_may_be_used():
