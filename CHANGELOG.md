@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The website can ask for the designed confirmation and password emails too.
+- The unpublished suggestions document can carry 400 daily closes for each market and the rules behind the confidence level.
 - Links in those emails open the website's own page.
 - A paid API buyer who closed the page before getting the key can get it from the account.
 
