@@ -79,7 +79,7 @@ afterEach(() => {
   console.error = realError;
 });
 
-test("reset sends our design with the link from Firebase", async () => {
+test("reset sends our design with links to our own page", async () => {
   const response = await run(post("/v1/account/reset", { email: " Someone@Example.com " }));
   assert.equal(response.status, 200);
   const [sent] = to("resend");
@@ -87,7 +87,11 @@ test("reset sends our design with the link from Firebase", async () => {
   assert.ok(sent.headers["user-agent"]);
   assert.equal(sent.body.from, "Gheymat AI <noreply@gheymatapp.com>");
   assert.equal(sent.body.reply_to, "support@gheymatapp.com");
-  assert.ok(sent.body.text.includes(LINK));
+  for (const place of ["", "/fa"]) {
+    assert.ok(sent.body.text.includes(`https://gheymatapp.com${place}/account#mode=reset&code=abc`));
+    assert.ok(sent.body.html.includes(`href="https://gheymatapp.com${place}/account#mode=reset&#38;code=abc"`));
+  }
+  assert.ok(!`${sent.body.text}${sent.body.html}`.includes("firebaseapp.com"));
   assert.equal(to("sendOobCode").length, 1);
 });
 
@@ -227,8 +231,9 @@ test("only the website may call from a browser", async () => {
 });
 
 test("the mail escapes the address and the link", () => {
-  const { html } = mail("reset", "a&b@example.com", 'https://x.test/?a=1&b="2"');
+  const { html } = mail("reset", "a&b@example.com", 'https://x.test/?a=1&oobCode=%22%3C2');
   assert.ok(html.includes("a&#38;b@example.com"));
-  assert.ok(html.includes("?a=1&#38;b=&#34;2&#34;"));
+  assert.ok(html.includes("#mode=reset&#38;code=%22%3C2"));
+  assert.throws(() => mail("reset", "a@example.com", "https://x.test/?a=1"), /link_without_code/);
   assert.ok(mail("verify", "a@example.com", LINK).subject.startsWith("Confirm your email"));
 });

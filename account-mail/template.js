@@ -1,6 +1,7 @@
 const LATIN = "Lexend,-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
 const PERSIAN = "Vazirmatn,-apple-system,'Segoe UI',Roboto,Tahoma,sans-serif";
-const FONTS = "https://gheymatapp.com/fonts/";
+const SITE = "https://gheymatapp.com";
+const FONTS = `${SITE}/fonts/`;
 const FACES = [
   ["Lexend", "lexend-latin", "U+0000-00FF,U+2000-206F"],
   ["Vazirmatn", "vazirmatn-latin", "U+0000-00FF"],
@@ -60,19 +61,23 @@ function section({ copy, rtl, email, link }) {
 
 export function mail(kind, email, link) {
   const { subject, en, fa } = MAILS[kind];
-  const safe = { email: escapeHtml(email), link: escapeHtml(link) };
+  const code = new URL(link).searchParams.get("oobCode");
+  if (!code) throw new Error("link_without_code");
+  const page = `account#${new URLSearchParams({ mode: kind, code })}`;
+  const links = { en: `${SITE}/${page}`, fa: `${SITE}/fa/${page}` };
+  const safe = escapeHtml(email);
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${FACES}</style></head><body style="margin:0;background:#F2F2F7">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F2F2F7" style="background:#F2F2F7"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px">
 <tr><td align="center" style="padding:0 0 20px"><img src="https://gheymatapp.com/img/icon-192.png" width="56" height="56" alt="Gheymat AI" style="display:block;border:0;border-radius:14px"></td></tr>
 <tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="background:#FFFFFF;border-radius:24px">
-${section({ copy: en, rtl: false, ...safe })}
+${section({ copy: en, rtl: false, email: safe, link: escapeHtml(links.en) })}
 <tr><td style="padding:28px 28px 0"><div style="height:1px;line-height:1px;font-size:1px;background:#E5E5EA">&nbsp;</div></td></tr>
-${section({ copy: fa, rtl: true, ...safe })}
+${section({ copy: fa, rtl: true, email: safe, link: escapeHtml(links.fa) })}
 <tr><td style="padding:0 0 28px;font-size:1px;line-height:1px">&nbsp;</td></tr>
 </table></td></tr>
 <tr><td align="center" style="padding:20px 16px 0;font-family:${LATIN};font-size:14px;line-height:22px;color:#6B6B70">Gheymat AI<br><a href="mailto:support@gheymatapp.com" style="color:#6B6B70">support@gheymatapp.com</a></td></tr>
 </table></td></tr></table></body></html>`;
-  const text = [en, fa].map((copy) => `${copy.title}\n\n${copy.text} ${email}\n\n${copy.button}: ${link}\n\n${copy.note}`).join("\n\n---\n\n");
+  const text = [[en, links.en], [fa, links.fa]].map(([copy, url]) => `${copy.title}\n\n${copy.text} ${email}\n\n${copy.button}: ${url}\n\n${copy.note}`).join("\n\n---\n\n");
   return { subject, html, text };
 }

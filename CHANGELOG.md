@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The website can ask for the designed confirmation and password emails too.
+- Links in those emails open the website's own page.
 
 ## 3.1.0 (2026-12-25)
 
