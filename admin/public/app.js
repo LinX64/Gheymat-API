@@ -120,7 +120,7 @@ function change(customer, type) {
 }
 
 function give() {
-  const text = "If this person has no account yet, access starts when they sign in to the dashboard with this email.";
+  const text = "If this person has no account yet, access starts when they sign in to the dashboard with this email. A better free plan they already have stays.";
   ask({ title: "Give free access", text, form: input("email", "Email", "", 'type="email" required autofocus') + freeForm() + why(), go: "Give access" }, async (form) => {
     const { plan, until } = free(form);
     await call("/api/give", { email: form.email, plan, until, why: form.why });

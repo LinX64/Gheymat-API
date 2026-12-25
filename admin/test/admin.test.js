@@ -267,6 +267,6 @@ test("the pages show customer text as text", () => {
   for (const html of pages) assert.doesNotMatch(html, /<img|<b>[^\d]|<b><|style=|onerror="/);
   assert.match(list([c], "Late", ""), /No customer found/);
   assert.deepEqual(actions({ ...c, status: "waiting" }), ["endFree"]);
-  assert.deepEqual(actions({ ...c, uid: null, status: "ended" }), []);
+  for (const status of ["ended", "nokey"]) assert.deepEqual(actions({ ...c, uid: null, status }), []);
   assert.deepEqual(actions({ ...c, uid: null, status: "blocked", free: true }), ["free", "endFree", "limit", "unblock"]);
 });

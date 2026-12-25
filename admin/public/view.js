@@ -134,7 +134,7 @@ export function list(all, filter, query) {
 
 export function actions(c) {
   if (c.status === "waiting") return ["endFree"];
-  if (!c.uid && c.status === "ended") return [];
+  if (!c.uid && ["ended", "nokey"].includes(c.status)) return [];
   const key = c.uid && c.limit && c.status !== "ended";
   return ["free", ...(c.free ? ["endFree"] : []), ...(c.limit ? ["limit"] : []), ...(key ? ["ips", "replaceKey"] : []), c.status === "blocked" ? "unblock" : "block", ...(c.uid ? ["delete"] : [])];
 }
@@ -158,7 +158,7 @@ ${hero}<section class="acCard" id="acChart"><div class="acHead"><h2>${icon("bars
 <section class="acCard ${["pro", "business"].includes(c.plan) ? "acGold" : ""}"><h2>${icon("card")} Plan and key</h2><div class="acRow"><span class="acIco acPlanIco">${icon("crown")}</span><div><h3>${title(c.plan)}</h3><p>${when(c)}</p></div>${pill(c.status)}</div><div class="acRow"><span class="acIco">${icon("key")}</span><div><h3>Key</h3><p>${c.hint ? `Ends in ${esc(c.hint)}` : "Not opened yet"}</p></div></div></section>
 ${card("shield", "Allowed IP addresses", addresses || "<p>None set, so every address is allowed.</p>")}
 ${card("user", "Account", pairs([["Email", esc(name(c))], ["Joined", c.joined ? day(c.joined) : "Not yet"], ["Payments", payments]]))}
-${card("box", "Actions", buttons.join("") || "<p>Nothing to change. This key has ended and has no account.</p>")}
+${card("box", "Actions", buttons.join("") || "<p>Nothing to change here: there is no working key and no account.</p>")}
 ${card("bars", "History", history(entries.filter((entry) => entry.id === c.id)), "mgFull")}`;
 }
 
