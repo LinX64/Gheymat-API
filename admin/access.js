@@ -2,7 +2,10 @@ const RSA = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 const KEYS_TTL_MS = 3_600_000;
 const REFETCH_MS = 60_000;
 const TIMEOUT_MS = 5000;
-const MAX_TOKEN = 8192;
+const MAX_TOKEN = 3500;
+const FRESH_S = 600;
+const KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+const ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 
 let cached = { keys: [], at: Number.NEGATIVE_INFINITY };
 
@@ -25,30 +28,28 @@ function parse(token) {
   }
 }
 
-async function publicKey(issuer, kid, now) {
+async function publicKey(kid, now) {
   const known = cached.keys.find((key) => key.kid === kid);
   const age = now - cached.at;
   if (known && age < KEYS_TTL_MS) return known;
   if (!known && age < REFETCH_MS) return null;
-  const response = await fetch(`${issuer}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!response.ok) throw new Error("access_keys_unavailable");
+  const response = await fetch(KEYS_URL, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!response.ok) throw new Error("google_keys_unavailable");
   cached = { keys: (await response.json()).keys ?? [], at: now };
   return cached.keys.find((key) => key.kid === kid) ?? null;
 }
 
-export async function owner(request, env, now) {
-  const token = request.headers.get("cf-access-jwt-assertion");
-  if (!token || token.length > MAX_TOKEN) return null;
-  const parsed = parse(token);
+export async function owner(credential, env, nonce, now) {
+  if (typeof credential !== "string" || credential.length > MAX_TOKEN) return null;
+  const parsed = parse(credential);
   if (parsed === null || parsed.header?.alg !== "RS256" || typeof parsed.header.kid !== "string") return null;
-  const { claims } = parsed;
-  const issuer = `https://${env.TEAM_DOMAIN}`;
-  const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  const claims = parsed.claims ?? {};
   const seconds = now / 1000;
-  if (claims.iss !== issuer || !audience.includes(env.ACCESS_AUD)) return null;
-  if (!(claims.exp > seconds) || claims.nbf > seconds + 60) return null;
-  if (typeof claims.email !== "string" || claims.email.toLowerCase() !== env.ADMIN_EMAIL.trim().toLowerCase()) return null;
-  const jwk = await publicKey(issuer, parsed.header.kid, now);
+  if (!ISSUERS.includes(claims.iss) || claims.aud !== env.GOOGLE_CLIENT_ID || (claims.azp ?? claims.aud) !== claims.aud || claims.nonce !== nonce) return null;
+  if (!(claims.exp > seconds) || !(claims.iat > seconds - FRESH_S) || claims.iat > seconds + 60) return null;
+  if (claims.email_verified !== true || typeof claims.email !== "string") return null;
+  if (claims.email.toLowerCase() !== env.ADMIN_EMAIL.trim().toLowerCase()) return null;
+  const jwk = await publicKey(parsed.header.kid, now);
   if (jwk === null) return null;
   const key = await crypto.subtle.importKey("jwk", { kty: "RSA", n: jwk.n, e: jwk.e, alg: "RS256", ext: true }, RSA, false, ["verify"]);
   const valid = await crypto.subtle.verify(RSA.name, key, parsed.signature, new TextEncoder().encode(parsed.signed));
