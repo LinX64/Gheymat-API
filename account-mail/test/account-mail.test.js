@@ -126,6 +126,19 @@ test("an address answers the same when both senders fail", async () => {
   assert.equal((await run(post("/v1/account/reset", { email: "someone@example.com" }))).status, 200);
 });
 
+test("the answer never waits for the email to go out", async () => {
+  const started = Promise.withResolvers();
+  world.resend = () => {
+    started.resolve();
+    return new Promise(() => {});
+  };
+  const pending = [];
+  const response = await worker.fetch(post("/v1/account/reset", { email: "someone@example.com" }), env(), { waitUntil: (work) => pending.push(work) });
+  assert.equal(response.status, 200);
+  assert.equal(pending.length, 1);
+  await started.promise;
+});
+
 test("an answer without a link sends nothing and uses no quota", async () => {
   world.code = () => json(200, {});
   const bindings = env({ DAILY_LIMIT: "1" });

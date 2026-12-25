@@ -10,6 +10,7 @@ const MAX_BODY = 8192;
 const DAY_MS = 86_400_000;
 const REPLY_FLOOR_MS = 1500;
 const TIMEOUT_MS = 4000;
+const RESET_TIMEOUT_MS = 15_000;
 const KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const KEYS_TTL_MS = 3_600_000;
 const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
@@ -118,7 +119,7 @@ async function deliver(env, kind, email, link) {
     method: "POST",
     headers: { "content-type": "application/json", "user-agent": "gheymat-account-mail/1.0", authorization: `Bearer ${env.RESEND_API_KEY}` },
     body: JSON.stringify({ from: FROM, to: [email], reply_to: REPLY_TO, subject, html, text }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(kind === "reset" ? RESET_TIMEOUT_MS : TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`resend_${response.status}`);
 }
