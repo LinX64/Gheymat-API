@@ -253,7 +253,7 @@ test("only a JSON request is read, and others use no quota", async () => {
   assert.equal(response.status, 200);
 });
 
-test("Gmail spellings of one mailbox share a quota and mail goes to the address given", async () => {
+test("spellings of one mailbox share a quota and mail goes to the address given", async () => {
   const bindings = env({ ADDRESS_LIMIT: "2" });
   const reset = (email) => run(post("/v1/account/reset", { email }), bindings);
   assert.equal((await reset("some.one@gmail.com")).status, 200);
@@ -262,4 +262,6 @@ test("Gmail spellings of one mailbox share a quota and mail goes to the address 
   assert.deepEqual(to("resend").map((call) => call.body.to[0]), ["some.one@gmail.com", "someone+news@googlemail.com"]);
   assert.equal((await reset("some.one@example.com")).status, 200);
   assert.equal((await reset("someone@example.com")).status, 200);
+  assert.equal((await reset("someone+news@example.com")).status, 200);
+  assert.equal((await reset("someone+shop@example.com")).status, 429);
 });

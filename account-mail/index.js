@@ -163,9 +163,10 @@ async function deliverReset(env, email, oobLink, userIp) {
 }
 
 function mailbox(email) {
-  const [local, domain] = email.split("@");
-  if (domain !== "gmail.com" && domain !== "googlemail.com") return email;
-  return `${local.split("+")[0].replaceAll(".", "")}@gmail.com`;
+  const [name, domain] = email.split("@");
+  const local = name.split("+")[0] || name;
+  if (domain !== "gmail.com" && domain !== "googlemail.com") return `${local}@${domain}`;
+  return `${local.replaceAll(".", "")}@gmail.com`;
 }
 
 async function reset({ env, input, ctx, ip }) {
