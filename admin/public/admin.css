@@ -1,0 +1,51 @@
+.nav .wrap{max-width:1200px}
+.mgNav{display:flex;gap:4px;margin-inline:auto 0}
+.mgNav a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:999px;color:var(--sec);font-size:16px;font-weight:500;text-decoration:none}
+.mgNav a:hover{color:var(--ink)}
+.mgNav a[aria-current]{background:var(--raised);color:var(--ink)}
+.in .api.acct.pg #acDash>.acHi{display:block;overflow-wrap:anywhere}
+.in .api.acct #acDash>.mgFull{grid-column:1/-1}
+.in .api.acct #acDash>.mgBare{padding:0;margin:0}
+.mgBack{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--sec);font-size:16px;font-weight:500;text-decoration:none}
+.mgBack:hover{color:var(--ink)}
+a.acRow{color:inherit;text-decoration:none;border-radius:16px}
+a.acRow:hover h3{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.api.acct .acRow>div{flex:1}
+.api.acct .acRow .acPill{margin-inline-start:0}
+.mgList .mgPill{flex:none;width:136px;text-align:end}
+.in .api.acct.pg a.acRow h3{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mgUse{flex:none;width:180px;white-space:nowrap;text-align:end;font-size:14px;line-height:20px;color:var(--sec);font-variant-numeric:tabular-nums}
+.mgUse progress{width:100%!important;margin:6px 0 0!important}
+.mgList .acRow+.acRow{border-top:1px solid var(--hair);border-radius:0}
+.mgTools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:8px}
+.mgTools input{flex:1 1 260px;min-height:52px;padding:0 20px;border:0;border-radius:999px;background:var(--inner);color:var(--ink);font:inherit;font-size:17px}
+.mgTools input:focus-visible,.mgNav a:focus-visible,.mgBack:focus-visible,a.acRow:focus-visible,.mgChips button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.mgChips{display:flex;flex-wrap:wrap;gap:4px}
+.mgChips button{min-height:44px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--sec);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.mgChips button[aria-pressed=true]{background:var(--inner);color:var(--ink)}
+.mgKv{display:grid;gap:12px;margin:12px 0 0}
+.mgKv div{display:flex;justify-content:space-between;gap:16px;font-size:16px;line-height:22px}
+.mgKv dt{color:var(--sec)}
+.mgKv dd{margin:0;text-align:end;font-weight:500;overflow-wrap:anywhere}
+.api.acct button.acRow{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer;border-radius:16px}
+button.acRow:hover h3{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+button.acRow:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.mgRed .acIco,.mgRed h3{color:var(--downTag)!important}
+#dlg fieldset{margin:20px 0 0;padding:0;border:0;min-width:0}
+#dlg legend{padding:0;margin-bottom:6px;font-size:14px;color:var(--sec)}
+#dlg .mgPick{display:flex;flex-wrap:wrap;gap:8px}
+#dlg .mgPick:has(label:nth-child(4)){display:grid;grid-template-columns:1fr 1fr}
+#dlg .mgCode{text-align:center;font-size:24px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
+#dlg .mgPick label{position:relative;flex:1 1 auto}
+#dlg .mgPick input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+#dlg .mgPick span{display:grid;place-items:center;min-height:44px;padding:0 14px;border-radius:999px;background:var(--inner);font-size:15px;font-weight:500}
+#dlg .mgPick input:checked+span{background:var(--ctaBg);color:var(--ctaFg)}
+#dlg .mgPick input:focus-visible+span{outline:2px solid var(--ink);outline-offset:2px}
+#dlg .mgIn{width:100%;min-height:52px;padding:0 18px;border:0;border-radius:20px;background:var(--inner);color:var(--ink);font:inherit;font-size:17px}
+#dlg .mgIn:focus-visible{outline:2px solid var(--ink)}
+.mgEmpty{padding:40px 0;text-align:center;color:var(--sec)}
+.mgNote{margin:32px 0 0;text-align:center;font-size:14px;line-height:20px;color:var(--sec)}
+@media(max-width:899px){.in .api.acct #acDash>.acHi{margin:8px 0 12px;font-size:28px;line-height:34px;font-weight:600;color:var(--ink)}}
+@media(max-width:600px){.nav .brand span{display:none}.mgUse{display:none}.mgNav{gap:0}.mgNav a{padding:0 11px;font-size:15px}.mgList .mgPill{width:auto}.mgList .acIco{display:none}.mgChips{flex-wrap:nowrap;width:100%;gap:0;overflow-x:auto;scrollbar-width:none}.mgChips button{padding:0 10px;font-size:14px;white-space:nowrap}}
+.mgGive{margin-bottom:12px}
+.mgWarn{margin:0 0 16px;text-align:center;font-size:15px;color:var(--sec)}
