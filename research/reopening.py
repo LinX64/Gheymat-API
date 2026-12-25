@@ -181,9 +181,13 @@ def dates_check(closes: pd.DataFrame, daily: pd.DataFrame) -> dict:
             "years": years.to_dict("index")}
 
 
-def date_months(closes: pd.DataFrame, daily: pd.DataFrame) -> dict:
+def date_table(closes: pd.DataFrame, daily: pd.DataFrame) -> dict:
     distance = date_distances(closes, daily)
-    return distance.groupby(distance.index.get_level_values(0).strftime("%Y-%m")).mean().to_dict("index")
+    days, codes = (distance.index.get_level_values(level) for level in (0, 1))
+    far = distance[distance[0] > NEAR]
+    return {"months": distance.groupby(days.strftime("%Y-%m")).mean().to_dict("index"),
+            "coins": distance.groupby(codes + days.strftime(" %Y-%m")).mean().to_dict("index"),
+            "far": [[f"{day:%Y-%m-%d}", code, *row] for (day, code), row in zip(far.index, far.to_numpy().tolist())]}
 
 
 def gain(plain: np.ndarray, made: np.ndarray) -> float:
@@ -272,7 +276,7 @@ def main(step: str) -> None:
     if step == "count":
         return
     world, expected = world_bitcoin(), EXPECTED
-    found = {"step": step, "months": date_months(inputs["closes"], inputs["daily"])}
+    found = {"step": step, "table": date_table(inputs["closes"], inputs["daily"])}
     if step != "run":
         found["real checks"] = checks_of(inputs, world)
         inputs = made_up(inputs, world)

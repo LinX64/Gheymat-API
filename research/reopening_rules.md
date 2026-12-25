@@ -35,7 +35,7 @@ Written before any tether value of these days was paired with any coin or dollar
 
 **One run.** No tuning. The same command is rerun only if no score was produced. The job refuses to run when an earlier result of the repaired study exists or when it cannot tell, and it refuses to score when the number of usable reopenings is not the one written here: **245**, counted before any score.
 
-**Readings that decide nothing.** Each coin; each year; without May to November 2023, where most tether dates are missing; one closed day and longer closures; 0.5 replaced by 1; the dollar. (repaired) Check 3 by month, coins against coins; it is looked at before the run. (changed) The second question of the first version, about the dollar, is only a reading now, and the other readings of that version are dropped. 18K gold was dropped after the count, before checks 1 to 3 and any score, because the snapshot has no closes for it.
+**Readings that decide nothing.** Each coin; each year; without May to November 2023, where most tether dates are missing; one closed day and longer closures; 0.5 replaced by 1; the dollar. (repaired) Check 3 by month and by coin, coins against coins; it is looked at before the run. (changed) The second question of the first version, about the dollar, is only a reading now, and the other readings of that version are dropped. 18K gold was dropped after the count, before checks 1 to 3 and any score, because the snapshot has no closes for it.
 
 **What a pass would show:** after closed days this fixed rule beat "no change" on five years of past closes. **What it would not show:** anything about ordinary days, where the forecast stays "no change", about direction in general, or that it holds live. The live record decides whether it lasts.
 

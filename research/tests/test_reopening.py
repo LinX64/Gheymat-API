@@ -186,8 +186,12 @@ def test_closes_a_day_late_in_one_month_show_in_the_table_by_month():
     late = inputs["closes"].copy()
     late.loc["2022-03", study.COINS] = late[study.COINS].shift(1)
     assert study.dates_check(late, inputs["daily"])["holds"]
-    months = study.date_months(late, inputs["daily"])
-    assert [month for month, near in months.items() if min(near, key=near.get) != 0] == ["2022-03"]
+    table = study.date_table(late, inputs["daily"])
+    assert [month for month, near in table["months"].items() if min(near, key=near.get) != 0] == ["2022-03"]
+    assert {name for name, near in table["coins"].items() if min(near, key=near.get) != 0} == {
+        f"{code} 2022-03" for code in study.COINS}
+    assert {day[:7] for day, *_ in table["far"]} <= {"2022-03"}
+    assert json.dumps(table)
 
 
 def test_saved_coins_in_another_unit_show_as_a_year_without_dates():
