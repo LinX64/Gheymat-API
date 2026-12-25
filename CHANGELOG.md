@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pull requests start three checks instead of six. The mutation check runs weekly or by hand, and one job does the security scan.
 - The website can ask for the designed confirmation and password emails too.
 - The unpublished suggestions document can carry 400 daily closes for each market and the rules behind the confidence level.
 - Links in those emails open the website's own page.
