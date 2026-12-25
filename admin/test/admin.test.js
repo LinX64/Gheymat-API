@@ -40,6 +40,10 @@ function storage() {
 function world(extra = {}) {
   const ledger = new Ledger({ storage: storage() });
   const calls = [];
+  const answer = (name) => async (...args) => {
+    calls.push([name, ...args]);
+    return { ok: true };
+  };
   const people = [{ id: "u1", uid: "u1", email: null, plan: "trial", status: "active", created: 5, ips: [], usage: null }];
   const env = {
     TEAM_DOMAIN: TEAM,
@@ -50,9 +54,9 @@ function world(extra = {}) {
     ASSETS: { fetch: async () => new Response("page", { headers: { "content-type": "text/html" } }) },
     API: {
       list: async () => ({ customers: people, truncated: false }),
-      change: async (...args) => (calls.push(["change", ...args]), { ok: true }),
-      giveByEmail: async (...args) => (calls.push(["give", ...args]), { ok: true }),
-      cancelByEmail: async (...args) => (calls.push(["cancel", ...args]), { ok: true }),
+      change: answer("change"),
+      giveByEmail: answer("give"),
+      cancelByEmail: answer("cancel"),
     },
     USERS: { byId: async (ids) => Object.fromEntries(ids.map((id) => [id, { email: `${id}@example.com`, joined: 7 }])), confirmed: async (email) => (email === "known@example.com" ? "u7" : null) },
     ...extra,
