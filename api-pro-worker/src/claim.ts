@@ -23,6 +23,7 @@ interface Pending {
 const ACTIVE = ["active", "trialing"];
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const REGISTER_TTL_MS = 2 * PENDING_TTL_MS;
+export const LOCK_TTL_MS = 365 * PENDING_TTL_MS;
 const IV_BYTES = 12;
 const text = new TextEncoder();
 
@@ -102,6 +103,7 @@ export class ClaimSession {
   async alarm(): Promise<void> {
     await this.state.storage.delete("pending");
     await this.state.storage.delete("registered");
+    await this.state.storage.delete("locked");
   }
 
   private queue<T>(task: () => Promise<T>): Promise<T> {
@@ -113,6 +115,7 @@ export class ClaimSession {
   private async lock(): Promise<boolean> {
     if (await this.state.storage.get<boolean>("locked")) return false;
     await this.state.storage.put("locked", true);
+    await this.state.storage.setAlarm(Date.now() + LOCK_TTL_MS);
     return true;
   }
 

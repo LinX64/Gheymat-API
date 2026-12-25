@@ -1,6 +1,7 @@
 import { callLock, callUnlock } from "./claim";
+import { clearUsage } from "./daily";
 import type { Env } from "./env";
-import { applyKeyOp, closedRecord, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
+import { applyKeyOp, closedRecord, finishChange, getRecord, meterOf, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
 import { standingOrder } from "./stripe";
 
 export interface AccountRecord {
@@ -61,6 +62,8 @@ async function close(
   if (order !== null) return refuse(409, order === record?.stripeSubscription ? "subscription_active" : "order_open");
   if (!final) return { ok: true, account };
   if (hash !== null && record !== null && !record.stripeSubscription) await putRecord(env, hash, closedRecord(record));
+  const meters = [account.trialMeter, hash !== null && record !== null ? meterOf(hash, record) : null];
+  for (const meter of new Set(meters)) if (meter !== null) await clearUsage(env.DAILY, meter);
   await storage.delete("account");
   return { ok: true, account: EMPTY };
 }

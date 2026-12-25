@@ -1,8 +1,8 @@
-import { callSync, callTrialKeyOp } from "../src/claim";
+import { LOCK_TTL_MS, callSync, callTrialKeyOp } from "../src/claim";
 import { GoogleKeys } from "../src/firebase";
 import { handle } from "../src/index";
 import { sha256Hex } from "../src/keys";
-import { api, FORECAST, failPutOnce, feedFetch, HISTORY, LATEST, makeDeps, makeEnv, NOW, provision, stubFetch } from "./helpers";
+import { api, FORECAST, failPutOnce, fakeNamespace, feedFetch, HISTORY, LATEST, makeDeps, makeEnv, NOW, provision, stubFetch } from "./helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -500,6 +500,24 @@ describe("account key changes", () => {
     expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: null, key: null, ips: [] });
     await expectError(await call(env, deps, "POST", "/account/trial", await as("uid-new")), 409, "trial_used");
     expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+  });
+
+  it("clears the usage counters on delete and frees the mailbox after a year", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const key = await trialKey(env, deps, token);
+    const daily = env.DAILY as unknown as ReturnType<typeof fakeNamespace>;
+    const claims = env.CLAIM as unknown as ReturnType<typeof fakeNamespace>;
+    const counted = () => [...daily.stores.values()].filter((store) => store.size > 0).length;
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+    expect(counted()).toBe(1);
+    const from = Date.now();
+    expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+    expect(counted()).toBe(0);
+    const mark = [...claims.alarms.keys()].find((name) => name.startsWith("trial-mail:")) ?? "";
+    expect(Math.abs((claims.alarms.get(mark) ?? 0) - from - LOCK_TTL_MS)).toBeLessThan(60_000);
+    await claims.objs.get(mark)?.alarm?.();
+    expect((await call(env, deps, "POST", "/account/trial", await as("uid-new"))).status).toBe(201);
   });
 
   it("deletes only after a recent sign-in", async () => {
