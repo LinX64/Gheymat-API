@@ -13,7 +13,7 @@ async function signer() {
     true,
     ["sign", "verify"],
   )) as CryptoKeyPair;
-  const jwk: JsonWebKey = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey) as JsonWebKey), kid: "k1", alg: "RS256", use: "sig" };
+  const jwk: JsonWebKey & { kid: string } = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey) as JsonWebKey), kid: "k1", alg: "RS256", use: "sig" };
   return { privateKey: pair.privateKey, jwk };
 }
 
