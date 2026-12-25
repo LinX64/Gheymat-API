@@ -1,6 +1,6 @@
 # Publish scheduler
 
-A Cloudflare Worker that is the only thing that starts the publish workflow, on a one-minute cron. It also starts the nightly report, the day record and the range record of the live test. Each minute it checks whether a publish run is already active and whether the publishing window is open. If no run is active and the window is open, it dispatches the publish workflow. In the day window it also queues one run behind the run in progress, so the next one starts as soon as that one ends. Otherwise it does nothing.
+A Cloudflare Worker that is the only thing that starts the publish workflow, on a one-minute cron. It also starts the nightly report, the day record, the range record of the live test and the Invest record. Each minute it checks whether a publish run is already active and whether the publishing window is open. If no run is active and the window is open, it dispatches the publish workflow. In the day window it also queues one run behind the run in progress, so the next one starts as soon as that one ends. Otherwise it does nothing.
 
 The workflow's own window step stays authoritative. It still decides whether to publish, so the Worker only starts runs; it never publishes on its own.
 
@@ -31,6 +31,8 @@ All times are Tehran time.
 | 02:00 | report retry |
 | 03:30, 05:30 | day record retries |
 | 06:30 | range record retry |
+| 09:11 | Invest record dispatch |
+| 11:11 | Invest record retry |
 
 ## Short runs and the nightly report
 
@@ -38,6 +40,7 @@ All times are Tehran time.
 - At 01:00 and 02:00 (the first minute of each hour) the Worker dispatches the report workflow named by `REPORT_WORKFLOW` (default `report.yml`) on the same ref with the same token, and returns `report-dispatched`. It does this whatever the publish window says. The report is named after the trading day that just ended (the Tehran date 8 hours earlier), so both attempts share one name and the second is a safety net. The report workflow keeps its own crons as a backup.
 - At 01:30, 03:30 and 05:30 the Worker dispatches the same workflow with the input `job: day-record` on `RECORD_REF`, and returns `record-dispatched`. A day that is sealed already is left alone, so the retries only matter when the first run failed. After 08:00 the day can still be sealed by hand until midnight, but its forecast is marked late. `RECORD_REF` must be a branch whose `report.yml` has the `day-record` job.
 - At 00:30 and 06:30 the Worker dispatches the workflow `RANGE_WORKFLOW` on `RANGE_REF`, a study branch that never merges, and returns `range-dispatched`. It seals the next trading day's ranges for the live test. Only the first file of a day counts, so the second run matters only when the first one failed. On nights with nothing to seal it says so and ends green. The test ends on 30 September 2027; after 1 October remove `RANGE_SLOTS` and both settings together.
+- At 09:11 and 11:11, every day, the Worker dispatches the report workflow on `REF` with the input `job: suggestion-record`, and returns `invest-dispatched`. In the day window that minute starts no publish run; the next minute does. The job runs only while the repository variable `SUGGESTION_RECORD` is `on`, otherwise the run ends as skipped. A day that is stored already is left alone. The workflow keeps its own crons as a backup.
 - The report judges only the day window and skips when a short-run slot is active or starts within 15 minutes.
 
 ## Behaviour

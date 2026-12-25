@@ -11,6 +11,7 @@ const NIGHT_SLOT_MINUTES = 5;
 const REPORT_HOURS = [1, 2];
 const RECORD_SLOTS = [[1, 30], [3, 30], [5, 30]];
 const RANGE_SLOTS = [[0, 30], [6, 30]];
+const INVEST_SLOTS = [[9, 11], [11, 11]];
 const ACTIVE_WITHIN = 600;
 const FIRST_FAILURE_SECONDS = 120;
 const BACKOFF_SECONDS = 600;
@@ -91,6 +92,9 @@ function nightJob(env, nowSeconds) {
     return { name: "record", workflow, body: { ref: env.RECORD_REF, inputs: { job: "day-record" } } };
   }
   if (isSlotMinute(RANGE_SLOTS, nowSeconds)) return { name: "range", workflow: env.RANGE_WORKFLOW, body: { ref: env.RANGE_REF } };
+  if (isSlotMinute(INVEST_SLOTS, nowSeconds)) {
+    return { name: "invest", workflow, body: { ref: env.REF, inputs: { job: "suggestion-record" } } };
+  }
   return null;
 }
 
