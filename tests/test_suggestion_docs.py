@@ -132,6 +132,15 @@ def test_watching_and_markets(two_days, monkeypatch):
         assert daily["t"][-60:] == shown_days["t"] and daily["c"][-60:] == shown_days["c"]
 
 
+def test_a_record_made_before_the_daily_closes_still_gives_a_document(two_days, monkeypatch):
+    older = json.loads(json.dumps(two_days))
+    for record in older:
+        for market in record["markets"].values():
+            market.pop("daily", None)
+    doc = shown(older, monkeypatch, STATE)
+    assert doc["markets"] and all("daily" not in market and market["frames"] for market in doc["markets"])
+
+
 def test_the_record_carries_the_rules_of_confidence(two_days, monkeypatch):
     rules = shown(two_days, monkeypatch)["record"]["rules"]["confidence"]
     assert rules == {"medium": {"closed": 100, "above": 0.0}, "high": {"closed": 200, "above": 0.15}}

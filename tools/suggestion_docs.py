@@ -61,7 +61,7 @@ def market_row(market: str, found: dict) -> dict:
     return {"id": market, "name_key": f"market_{market}", "kind": KIND, "price": facts["price"], "decimals": facts["decimals"],
             "price_at": sh.stamp(facts["price_at"]), "change_percent": round(100 * (closes[-1] / closes[-25] - 1), 2),
             "frames": [frame(found, name) for name in STEPS],
-            "daily": {"t": [sh.stamp(t) for t, _ in found["daily"]], "c": [close for _, close in found["daily"]]}}
+            **({"daily": {"t": [sh.stamp(t) for t, _ in found["daily"]], "c": [close for _, close in found["daily"]]}} if "daily" in found else {})}
 
 
 def marked_candle(found: dict, level: float | None) -> int:
