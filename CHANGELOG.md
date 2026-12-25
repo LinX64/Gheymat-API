@@ -1,11 +1,16 @@
 # Changelog
 
-## Unreleased
+## 3.2.0 (2026-12-25)
 
-- The website can ask for the designed confirmation and password emails too.
-- The unpublished suggestions document can carry 400 daily closes for each market and the rules behind the confidence level.
-- Links in those emails open the website's own page.
+Invest and accounts follow-up. Installed apps keep working and need no update.
+
+- The unpublished suggestions document can carry 400 daily closes for each market and the rules behind the confidence level. It stays off.
 - A paid API buyer who closed the page before getting the key can get it from the account.
+- A signed-in buyer who leaves the checkout returns to the account page.
+- Deleting an account checks every paid subscription of the account first and then ends all its keys.
+- Linking a key closes an open checkout of the account first.
+- The website can ask for the designed confirmation and password emails too, and the links in them open the website's own page.
+- Request checks in the account mail and paid API Workers are tidied up. Both take effect with their own deploy.
 
 ## 3.1.0 (2026-12-25)
 
