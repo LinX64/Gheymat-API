@@ -2,6 +2,7 @@ const ATTEMPTS = 5;
 const LOCK_MS = 15 * 60_000;
 const LONGEST_LOCK_MS = 86_400_000;
 export const UNLOCK_MS = 10 * 60_000;
+export const SIGNED_MS = 8 * 3_600_000;
 const KEEP_MS = 364 * 86_400_000;
 const SHOWN = 200;
 const PRUNE = 100;
@@ -16,11 +17,11 @@ export class Ledger {
 
   async fetch(request) {
     const { op, ...input } = await request.json();
-    const operations = { unlock: this.unlock, unlocked: this.unlocked, start: this.start, finish: this.finish, history: this.history };
+    const operations = { unlock: this.unlock, unlocked: this.unlocked, signed: this.signed, signout: this.signout, start: this.start, finish: this.finish, history: this.history };
     return Response.json(await operations[op].call(this, input));
   }
 
-  async unlock({ step, who, token, now }) {
+  async unlock({ step, who, token, now, signin }) {
     const stored = await this.storage.get("tries");
     const tries = stored && (now < stored.until || stored.count < ATTEMPTS) ? stored : { count: 0, until: now + LOCK_MS, locks: stored?.locks ?? 0 };
     if (tries.count >= ATTEMPTS) return { ok: false, error: "locked", until: tries.until };
@@ -38,7 +39,23 @@ export class Ledger {
     const until = now + UNLOCK_MS;
     await this.storage.put({ step, session: { token, who, until } });
     await this.storage.delete("tries");
+    if (signin) await this.open({ ...signin, who, now });
     return { ok: true, until };
+  }
+
+  async open({ token, print, who, now }) {
+    for (const [key, old] of await this.storage.list({ prefix: "signin:" })) if (now >= old.until) await this.storage.delete(key);
+    await this.storage.put(`signin:${token}`, { who, print, until: now + SIGNED_MS });
+  }
+
+  async signed({ token, print, now }) {
+    const found = await this.storage.get(`signin:${token}`);
+    return { who: found && found.print === print && now < found.until ? found.who : null };
+  }
+
+  async signout() {
+    await this.storage.delete([...(await this.storage.list({ prefix: "signin:" })).keys(), "session"]);
+    return { ok: true };
   }
 
   async unlocked({ who, token, now }) {

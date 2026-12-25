@@ -7,6 +7,9 @@ routes = [
   { pattern = "admin.gheymatapp.com", custom_domain = true }
 ]
 
+[vars]
+GOOGLE_CLIENT_ID = "445417248416-4t9p4ipfopssei6riljmb0jmb99ft45g.apps.googleusercontent.com"
+
 [assets]
 directory = "public"
 binding = "ASSETS"

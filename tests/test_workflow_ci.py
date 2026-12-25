@@ -10,7 +10,7 @@ TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
 MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest\.config\.mjs|"
             r"(scheduler|giveaway)/index\.js|account-mail/(index|template|users)\.js|"
             r"admin/(index|access|ledger|totp)\.js|admin/public/(view|icons)\.js")
-UNMEASURED = {"account-mail/entry.js", "admin/public/app.js", "admin/scripts/setup.mjs"}
+UNMEASURED = {"account-mail/entry.js", "admin/public/app.js", "admin/public/signin.js", "admin/scripts/setup.mjs"}
 
 
 def test_pytest_step_prints_python_coverage_with_an_exact_pin():

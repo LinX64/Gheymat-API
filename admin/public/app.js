@@ -64,13 +64,10 @@ const MENU = {
 
 async function call(path, data) {
   const options = data ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {};
-  const response = await fetch(path, { ...options, redirect: "manual", credentials: "same-origin" });
-  if (response.type === "opaqueredirect") {
-    location.reload();
-    throw new Error("signed_out");
-  }
+  const response = await fetch(path, { ...options, credentials: "same-origin" });
   const answer = await response.json().catch(() => ({}));
   if (response.ok) return answer;
+  if (response.status === 401) location.assign("/signin");
   throw Object.assign(new Error(answer.error ?? "failed"), { code: answer.error });
 }
 
@@ -187,6 +184,15 @@ async function load() {
   }
 }
 
+document.getElementById("out").addEventListener("click", async () => {
+  try {
+    await call("/api/signout", {});
+    location.assign("/signin");
+  } catch {
+    warn.textContent = "Signing out did not work. Try again.";
+    warn.hidden = false;
+  }
+});
 addEventListener("hashchange", () => {
   if (dialog.open && !dialog.querySelector("[type=submit]")?.disabled) dialog.close();
   show();
