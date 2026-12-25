@@ -45,7 +45,7 @@ export async function owner(credential, env, nonce, now) {
   if (parsed === null || parsed.header?.alg !== "RS256" || typeof parsed.header.kid !== "string") return null;
   const claims = parsed.claims ?? {};
   const seconds = now / 1000;
-  if (!ISSUERS.includes(claims.iss) || claims.aud !== env.GOOGLE_CLIENT_ID || claims.nonce !== nonce) return null;
+  if (!ISSUERS.includes(claims.iss) || claims.aud !== env.GOOGLE_CLIENT_ID || (claims.azp ?? claims.aud) !== claims.aud || claims.nonce !== nonce) return null;
   if (!(claims.exp > seconds) || !(claims.iat > seconds - FRESH_S) || claims.iat > seconds + 60) return null;
   if (claims.email_verified !== true || typeof claims.email !== "string") return null;
   if (claims.email.toLowerCase() !== env.ADMIN_EMAIL.trim().toLowerCase()) return null;

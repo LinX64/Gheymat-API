@@ -34,10 +34,10 @@ function reply(status, body, cookies = []) {
 
 const setCookie = (name, value, seconds, site = "Strict") => `${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=${site}`;
 
-function readCookie(request, name) {
+function readCookie(request, name, length = 64) {
   const part = (request.headers.get("cookie") ?? "").split(/;\s*/).find((one) => one.startsWith(`${name}=`));
   const value = part?.slice(name.length + 1) ?? "";
-  return /^[a-f0-9]{64}$/.test(value) ? value : null;
+  return value.length === length && /^[a-f0-9]+$/.test(value) ? value : null;
 }
 
 const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -55,11 +55,14 @@ async function digest(value) {
 }
 
 const settings = (env) => digest(NEEDED.map((key) => env[key]).join("\n"));
+const sealed = async (value, print) => value + (await digest(`${value}\n${print}`));
 
 async function signedIn(request, env, now) {
-  const cookie = readCookie(request, SESSION);
+  const cookie = readCookie(request, SESSION, 128);
   if (cookie === null) return null;
-  return (await ledger(env, "signed", { token: await digest(cookie), print: await settings(env), now })).who;
+  const print = await settings(env);
+  if (cookie !== (await sealed(cookie.slice(0, 64), print))) return null;
+  return (await ledger(env, "signed", { token: await digest(cookie), print, now })).who;
 }
 
 async function start(request, env) {
@@ -80,10 +83,11 @@ async function signIn({ request, env, input, now }) {
   if (nonce === null) return reply(403, { error: "start_again" });
   const who = await owner(input.credential, env, await digest(nonce), now);
   if (who === null) return reply(403, { error: "wrong_account" });
-  const [session, secret] = [random(), random()];
+  const print = await settings(env);
+  const session = await sealed(random(), print);
+  const secret = random();
   const step = await matchingStep(env.TOTP_SECRET, input.code, now);
-  const signin = { token: await digest(session), print: await settings(env) };
-  const result = await ledger(env, "unlock", { step, who, token: await digest(secret), now, signin });
+  const result = await ledger(env, "unlock", { step, who, token: await digest(secret), now, print, signin: await digest(session) });
   if (!result.ok) return reply(result.error === "locked" ? 429 : 403, { error: result.error, until: result.until });
   return reply(200, { ok: true }, [setCookie(SESSION, session, SIGNED_MS / 1000, "Lax"), setCookie(UNLOCK, secret, UNLOCK_MS / 1000), setCookie(NONCE, "", 0)]);
 }
@@ -110,7 +114,7 @@ async function customers({ env, request, who, now }) {
 async function unlock({ env, input, who, now }) {
   const step = await matchingStep(env.TOTP_SECRET, input.code, now);
   const secret = random();
-  const result = await ledger(env, "unlock", { step, who, token: await digest(secret), now });
+  const result = await ledger(env, "unlock", { step, who, token: await digest(secret), now, print: await settings(env) });
   if (!result.ok) return reply(result.error === "locked" ? 429 : 403, { error: result.error, until: result.until });
   return reply(200, { unlockedUntil: result.until }, [setCookie(UNLOCK, secret, UNLOCK_MS / 1000)]);
 }
@@ -161,9 +165,20 @@ const READS = { "/api/customers": customers, "/api/history": async ({ env }) => 
 const WRITES = { "/api/session": signIn, "/api/signout": signOut, "/api/unlock": unlock, "/api/change": change, "/api/give": give };
 const CODED = new Set(["/api/change", "/api/give"]);
 
+async function readText(request) {
+  const parts = [];
+  let size = 0;
+  for await (const part of request.body ?? []) {
+    size += part.length;
+    if (size > MAX_BODY) return null;
+    parts.push(part);
+  }
+  return new Blob(parts).text();
+}
+
 async function body(request) {
-  const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+  const text = await readText(request);
+  if (text === null) return null;
   try {
     const value = JSON.parse(text);
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;

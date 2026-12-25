@@ -24,6 +24,7 @@ const b64 = (value) => Buffer.from(value).toString("base64url");
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const printOf = (env) => sha([env.GOOGLE_CLIENT_ID, env.ADMIN_EMAIL, env.TOTP_SECRET].join("\n"));
+const sealed = (value, env) => value + sha(`${value}\n${printOf(env)}`);
 const nonceCookie = `__Host-nonce=${NONCE}`;
 
 async function token(claims = {}, { key = pair.privateKey, header = {} } = {}) {
@@ -76,9 +77,10 @@ function world(extra = {}) {
     ...extra,
   };
   const seed = (cookie, who = "owner-1", until = clock + HOURS_8) => store.put(`signin:${sha(cookie)}`, { who, print: printOf(env), until });
-  seed(SEEDED);
+  const seeded = sealed(SEEDED, env);
+  seed(seeded);
   const send = async (path, { body, cookie, session = true, headers = {}, method } = {}) => {
-    const cookies = [session ? `__Host-session=${SEEDED}` : null, cookie].filter(Boolean).join("; ");
+    const cookies = [session ? `__Host-session=${seeded}` : null, cookie].filter(Boolean).join("; ");
     return worker.fetch(
       new Request(HOST + path, {
         method: method ?? (body === undefined ? "GET" : "POST"),
@@ -98,20 +100,18 @@ function world(extra = {}) {
   const signIn = async ({ credential, code: digits, ...options } = {}) =>
     send("/api/session", { body: { credential: credential === undefined ? await token() : credential, code: digits ?? (await code()) }, cookie: nonceCookie, session: false, ...options });
   const signins = async () => [...(await store.list({ prefix: "signin:" })).keys()];
-  return { env, calls, store, seed, send, unlock, cookie, entries, signIn, signins };
+  return { env, calls, store, seeded, seed, send, unlock, cookie, entries, signIn, signins };
 }
 
 const pairs = (response) => response.headers.getSetCookie().map((one) => one.split(";")[0]).join("; ");
 
 async function code(at = clock) {
-  for (let n = 0; n < 1_000_000; n++) {
-    const guess = String(n).padStart(6, "0");
-    if (known.has(`${Math.floor(at / 30_000)}:${guess}`)) return guess;
-  }
-  throw new Error("no code");
+  const found = known.get(Math.floor(at / 30_000));
+  if (!found) throw new Error("no code");
+  return found;
 }
 
-const known = new Set();
+const known = new Map();
 async function learn(at) {
   const { createHmac } = await import("node:crypto");
   const step = Math.floor(at / 30_000);
@@ -120,7 +120,7 @@ async function learn(at) {
   const mac = createHmac("sha1", "12345678901234567890").update(counter).digest();
   const value = mac.readUInt32BE(mac[19] & 15) & 0x7fffffff;
   const text = String(value % 1_000_000).padStart(6, "0");
-  known.add(`${step}:${text}`);
+  known.set(step, text);
   return text;
 }
 
@@ -166,6 +166,7 @@ async function badTokens() {
     { email_verified: "true" },
     { aud: "other" },
     { aud: [CLIENT] },
+    { azp: "other-client" },
     { iss: "https://evil.example" },
     { nonce: sha("c".repeat(64)) },
     { nonce: NONCE },
@@ -223,7 +224,7 @@ test("signing in starts at Google with a one-time nonce and ends in a change", a
   const signed = await w.signIn({ credential: await token({ nonce: hashed }), cookie: nonce });
   assert.deepEqual([signed.status, await signed.json()], [200, { ok: true }]);
   const [session, unlock, cleared] = signed.headers.getSetCookie();
-  assert.match(session, /^__Host-session=[a-f0-9]{64}; Path=\/; Max-Age=28800; Secure; HttpOnly; SameSite=Lax$/);
+  assert.match(session, /^__Host-session=[a-f0-9]{128}; Path=\/; Max-Age=28800; Secure; HttpOnly; SameSite=Lax$/);
   assert.match(unlock, /^__Host-unlock=[a-f0-9]{64}; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Strict$/);
   assert.equal(cleared, "__Host-nonce=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict");
   const change = await w.send("/api/change", { body: { id: "u1", action: { type: "block" } }, cookie: pairs(signed), session: false });
@@ -326,7 +327,7 @@ test("without a session only the sign-in files are served", async () => {
   const root = await w.send("/", { session: false });
   assert.deepEqual([root.status, root.headers.get("location")], [302, "/signin"]);
   const closed = ["/index.html", "/app.js", "/view.js", "/icons.js", "/signin.html", "/signin/", "/SIGNIN", "//signin", "/img/../app.js", "/%61pp.js", "/api/customers", "/api/history", "/api/none"];
-  const cookies = [undefined, "__Host-session=guess", `__Host-session=${"c".repeat(64)}`];
+  const cookies = [undefined, "__Host-session=guess", `__Host-session=${"c".repeat(64)}`, `__Host-session=${"c".repeat(128)}`];
   for (const cookie of cookies) {
     for (const path of closed) assert.deepEqual([path, (await w.send(path, { session: false, cookie })).status], [path, 401]);
     for (const path of ["/api/unlock", "/api/change", "/api/give", "/api/signout"]) assert.equal((await w.send(path, { body: {}, session: false, cookie })).status, 401);
@@ -350,6 +351,46 @@ test("sign-in and sign-out need the right origin and JSON", async () => {
   assert.equal((await w.signins()).length, 1);
 });
 
+test("a made-up session cookie never reaches the storage", async () => {
+  const w = world();
+  w.env.LEDGER.get = () => assert.fail("asked the storage");
+  assert.equal((await w.send("/api/customers", { session: false, cookie: `__Host-session=${"c".repeat(128)}` })).status, 401);
+});
+
+test("the first Google account that signs in stays the only one until a new setup", async () => {
+  const w = world();
+  assert.equal((await w.signIn()).status, 200);
+  clock += 60_000;
+  await learn(clock);
+  const swapped = await w.signIn({ credential: await token({ sub: "owner-2" }) });
+  assert.deepEqual([swapped.status, await swapped.json()], [403, { error: "wrong_account" }]);
+  w.env.ADMIN_EMAIL = "Owner@Example.com";
+  assert.equal((await w.signIn({ credential: await token({ sub: "owner-2" }) })).status, 200);
+});
+
+test("a new setup clears the lock", async () => {
+  const w = world();
+  for (let i = 0; i < 5; i++) await w.signIn({ code: "x" });
+  assert.equal((await w.signIn()).status, 429);
+  w.env.ADMIN_EMAIL = "Owner@Example.com";
+  assert.equal((await w.signIn()).status, 200);
+});
+
+test("a huge body is not read to the end", async () => {
+  const w = world();
+  let pulled = 0;
+  const endless = new ReadableStream({
+    pull(controller) {
+      pulled += 1;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  });
+  const headers = { origin: HOST, "content-type": "application/json", cookie: nonceCookie };
+  const request = new Request(`${HOST}/api/session`, { method: "POST", headers, body: endless, duplex: "half" });
+  assert.equal((await worker.fetch(request, w.env)).status, 400);
+  assert.ok(pulled < 10);
+});
+
 test("two devices can be signed in at once", async () => {
   const w = world();
   const phone = pairs(await w.signIn());
@@ -367,7 +408,7 @@ test("opening a session removes the expired ones", async () => {
   assert.equal((await w.signIn()).status, 200);
   const left = await w.signins();
   assert.equal(left.length, 2);
-  assert.ok(left.includes(`signin:${sha(SEEDED)}`));
+  assert.ok(left.includes(`signin:${sha(w.seeded)}`));
   assert.ok(!left.includes(`signin:${sha("old")}`) && !left.includes(`signin:${sha("ending")}`));
 });
 
@@ -388,7 +429,7 @@ test("every answer carries the safety headers", async () => {
 });
 
 test("changes need the code, the right origin, JSON and a small body", async () => {
-  const { send, cookie, calls, seed } = world();
+  const { env, send, cookie, calls, seed } = world();
   const body = { id: "u1", action: { type: "block" } };
   assert.equal((await send("/api/change", { body })).status, 403);
   assert.equal((await send("/api/give", { body: { email: "a@example.com" } })).status, 403);
@@ -399,8 +440,9 @@ test("changes need the code, the right origin, JSON and a small body", async () 
   assert.equal((await send("/api/change", { body: "x".repeat(5000), cookie: open })).status, 400);
   assert.equal((await send("/api/change", { body: "[]", cookie: open })).status, 400);
   assert.equal((await send("/api/change", { cookie: open })).status, 404);
-  seed("d".repeat(64), "owner-2");
-  assert.equal((await send("/api/change", { body, cookie: `__Host-session=${"d".repeat(64)}; ${open}`, session: false })).status, 403);
+  const second = sealed("d".repeat(64), env);
+  seed(second, "owner-2");
+  assert.equal((await send("/api/change", { body, cookie: `__Host-session=${second}; ${open}`, session: false })).status, 403);
   assert.deepEqual(calls, []);
   assert.equal((await send("/api/change", { body, cookie: open })).status, 200);
   assert.deepEqual(calls, [["change", "u1", { type: "block" }]]);

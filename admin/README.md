@@ -5,8 +5,9 @@ A private page at `admin.gheymatapp.com` where the owner sees the customers of t
 ## Safety
 
 - Signing in needs the owner's Google account and a 6-digit code. The Worker checks Google's token itself: signature, client, time, a one-time value kept in this browser, and the owner's confirmed email.
+- The first Google account that signs in is remembered, so the same email on another Google account is refused until the setup runs again.
 - Google comes first. A code is only looked at after that, so a stranger cannot trigger the lock.
-- A sign-in lasts 8 hours. Signing out ends it on every device, and running the setup again ends all of them. Without one, only the sign-in page and its style files are served.
+- A sign-in lasts 8 hours. Signing out ends it on every device, and running the setup again ends all of them and clears a lock. Without one, only the sign-in page and its style files are served.
 - Every change needs a 6-digit code from the last 10 minutes; the one from signing in counts. A code works once. Five wrong codes in a row, however slow, lock changes for 15 minutes, twice as long each next time up to a day, and leave a line in the history. A right one opens changes for 10 minutes, in this browser and for this person only.
 - Every change is written to the history before it runs, and its result after. Entries are kept for a year. Deleting a customer removes their email and notes from the history.
 - Without all three values below the Worker answers 503.

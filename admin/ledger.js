@@ -21,16 +21,19 @@ export class Ledger {
     return Response.json(await operations[op].call(this, input));
   }
 
-  async unlock({ step, who, token, now, signin }) {
-    const stored = await this.storage.get("tries");
-    const tries = stored && (now < stored.until || stored.count < ATTEMPTS) ? stored : { count: 0, until: now + LOCK_MS, locks: stored?.locks ?? 0 };
+  async unlock({ step, who, token, now, print, signin }) {
+    const pinned = await this.storage.get("owner");
+    if (signin && pinned?.print === print && pinned.who !== who) return { ok: false, error: "wrong_account" };
+    const before = await this.storage.get("tries");
+    const stored = before?.print === print ? before : null;
+    const tries = stored && (now < stored.until || stored.count < ATTEMPTS) ? stored : { count: 0, until: now + LOCK_MS, locks: stored?.locks ?? 0, print };
     if (tries.count >= ATTEMPTS) return { ok: false, error: "locked", until: tries.until };
     const last = (await this.storage.get("step")) ?? 0;
     if (step === null || step <= last) {
       const count = tries.count + 1;
       if (count < ATTEMPTS) await this.storage.put("tries", { ...tries, count });
       else {
-        await this.storage.put("tries", { count, until: now + Math.min(LOCK_MS * 2 ** tries.locks, LONGEST_LOCK_MS), locks: tries.locks + 1 });
+        await this.storage.put("tries", { count, until: now + Math.min(LOCK_MS * 2 ** tries.locks, LONGEST_LOCK_MS), locks: tries.locks + 1, print });
         const { key } = await this.start({ entry: { id: "", email: null, action: { type: "locked" }, why: "" }, now });
         await this.finish({ key });
       }
@@ -39,13 +42,13 @@ export class Ledger {
     const until = now + UNLOCK_MS;
     await this.storage.put({ step, session: { token, who, until } });
     await this.storage.delete("tries");
-    if (signin) await this.open({ ...signin, who, now });
+    if (signin) await this.open({ token: signin, print, who, now });
     return { ok: true, until };
   }
 
   async open({ token, print, who, now }) {
     for (const [key, old] of await this.storage.list({ prefix: "signin:" })) if (now >= old.until) await this.storage.delete(key);
-    await this.storage.put(`signin:${token}`, { who, print, until: now + SIGNED_MS });
+    await this.storage.put({ [`signin:${token}`]: { who, print, until: now + SIGNED_MS }, owner: { who, print } });
   }
 
   async signed({ token, print, now }) {
