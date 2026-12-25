@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The private record of market ideas runs on free price data only. The paid model is asked only when its own switch, `SUGGESTION_AI`, is on; without it there are no ideas.
 - The website can ask for the designed confirmation and password emails too.
 - The unpublished suggestions document can carry 400 daily closes for each market and the rules behind the confidence level.
 - Links in those emails open the website's own page.
