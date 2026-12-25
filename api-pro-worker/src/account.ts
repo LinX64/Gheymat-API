@@ -132,6 +132,7 @@ async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string 
     yourIp: ip,
     canManageBilling: Boolean(record?.stripeCustomer),
     paidOrder: await canRecover(env, user.uid, account, record).catch(() => false),
+    blocked: Boolean(access.blocked),
   };
 }
 

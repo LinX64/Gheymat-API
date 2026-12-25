@@ -26,7 +26,12 @@ async function token(claims = {}, { key = pair.privateKey, header = {} } = {}) {
 
 function storage() {
   const values = new Map();
+  let alarm = null;
   return {
+    getAlarm: async () => alarm,
+    setAlarm: async (at) => {
+      alarm = at;
+    },
     get: async (key) => values.get(key),
     put: async (key, value) => void (typeof key === "string" ? values.set(key, value) : Object.entries(key).map(([k, v]) => values.set(k, v))),
     delete: async (keys) => void [keys].flat().map((key) => values.delete(key)),
@@ -257,6 +262,20 @@ test("every change is in the history, also when it fails", async () => {
   assert.deepEqual(entries.map((e) => e.state).sort(), ["done", "failed", "failed"]);
   const limited = entries.find((e) => e.action.type === "limit");
   assert.deepEqual([limited.email, limited.why.length], ["u1@example.com", 80]);
+});
+
+test("history ends after a year without any new change", async () => {
+  const store = storage();
+  const ledger = new Ledger({ storage: store });
+  await ledger.start({ entry: { id: "u1" }, now: clock });
+  assert.equal(await store.getAlarm(), clock + 86_400_000);
+  clock += 364 * 86_400_000;
+  await ledger.alarm();
+  assert.equal((await ledger.history()).entries.length, 1);
+  assert.equal(await store.getAlarm(), clock + 86_400_000);
+  clock += 2 * 86_400_000;
+  await ledger.alarm();
+  assert.equal((await ledger.history()).entries.length, 0);
 });
 
 test("nothing runs when the history cannot be written", async () => {

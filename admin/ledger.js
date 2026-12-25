@@ -5,6 +5,7 @@ export const UNLOCK_MS = 10 * 60_000;
 const KEEP_MS = 365 * 86_400_000;
 const SHOWN = 200;
 const PRUNE = 100;
+const DAY_MS = 86_400_000;
 
 const name = (at) => `log:${String(at).padStart(15, "0")}`;
 
@@ -49,9 +50,18 @@ export class Ledger {
   async start({ entry, now }) {
     const key = `${name(now)}-${crypto.randomUUID()}`;
     await this.storage.put(key, { ...entry, at: now, state: "started" });
-    const old = await this.storage.list({ prefix: "log:", end: name(now - KEEP_MS), limit: PRUNE });
-    if (old.size > 0) await this.storage.delete([...old.keys()]);
+    if ((await this.storage.getAlarm()) === null) await this.storage.setAlarm(now + DAY_MS);
     return { key };
+  }
+
+  async alarm() {
+    const now = Date.now();
+    for (;;) {
+      const old = await this.storage.list({ prefix: "log:", end: name(now - KEEP_MS), limit: PRUNE });
+      if (old.size === 0) break;
+      await this.storage.delete([...old.keys()]);
+    }
+    if ((await this.storage.list({ prefix: "log:", limit: 1 })).size > 0) await this.storage.setAlarm(now + DAY_MS);
   }
 
   async finish({ key, error, forget }) {

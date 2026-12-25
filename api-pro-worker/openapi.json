@@ -1861,7 +1861,8 @@
           "ips",
           "yourIp",
           "canManageBilling",
-          "paidOrder"
+          "paidOrder",
+          "blocked"
         ],
         "properties": {
           "email": {
@@ -2003,6 +2004,9 @@
             "type": "boolean"
           },
           "paidOrder": {
+            "type": "boolean"
+          },
+          "blocked": {
             "type": "boolean"
           }
         }
