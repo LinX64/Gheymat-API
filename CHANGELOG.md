@@ -4,6 +4,7 @@
 
 - The scheduler starts the nightly range record of the live test, with one retry.
 - Cars can carry their body type and fuel. A value is left out when no source states it.
+- Cars can carry a brand and a model name in English and Persian, and the document lists the brands in use.
 
 ## 3.0.0 (2026-12-25)
 
