@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Pull requests start three jobs instead of six. The mutation check runs weekly or by hand, and one job does the security scan.
+- The paid API deploys by itself after a release, once its tests pass.
+
 ## 3.2.0 (2026-12-25)
 
 Invest and accounts follow-up. Installed apps keep working and need no update.
