@@ -37,7 +37,7 @@ function env(extra) {
 }
 
 function post(path, body, headers = {}) {
-  return new Request(`https://api.gheymatapp.com${path}`, { method: "POST", headers: { "cf-connecting-ip": "192.0.2.1", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  return new Request(`https://api.gheymatapp.com${path}`, { method: "POST", headers: { "cf-connecting-ip": "192.0.2.1", "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 }
 
 function idToken(extra = {}, key = signer.privateKey) {
@@ -236,4 +236,30 @@ test("the mail escapes the address and the link", () => {
   assert.ok(html.includes("#mode=reset&#38;code=%22%3C2"));
   assert.throws(() => mail("reset", "a@example.com", "https://x.test/?a=1"), /link_without_code/);
   assert.ok(mail("verify", "a@example.com", LINK).subject.startsWith("Confirm your email"));
+});
+
+test("only a JSON request is read, and others use no quota", async () => {
+  const bindings = env();
+  for (const path of ["/v1/account/reset", "/v1/account/verify"]) {
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "application/jsonp", ""]) {
+      const response = await run(post(path, { email: "someone@example.com" }, { "content-type": type }), bindings);
+      assert.equal(response.status, 415);
+      assert.deepEqual(await response.json(), { error: "unsupported_type" });
+    }
+  }
+  assert.equal(bindings.QUOTA.objects.size, 0);
+  assert.equal(world.calls.length, 0);
+  const response = await run(post("/v1/account/reset", { email: "someone@example.com" }, { "content-type": "Application/JSON; charset=utf-8" }), bindings);
+  assert.equal(response.status, 200);
+});
+
+test("Gmail spellings of one mailbox share a quota and mail goes to the address given", async () => {
+  const bindings = env({ ADDRESS_LIMIT: "2" });
+  const reset = (email) => run(post("/v1/account/reset", { email }), bindings);
+  assert.equal((await reset("some.one@gmail.com")).status, 200);
+  assert.equal((await reset("someone+news@googlemail.com")).status, 200);
+  assert.equal((await reset("s.o.meone@gmail.com")).status, 429);
+  assert.deepEqual(to("resend").map((call) => call.body.to[0]), ["some.one@gmail.com", "someone+news@googlemail.com"]);
+  assert.equal((await reset("some.one@example.com")).status, 200);
+  assert.equal((await reset("someone@example.com")).status, 200);
 });
