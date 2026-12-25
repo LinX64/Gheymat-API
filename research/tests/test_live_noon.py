@@ -20,10 +20,6 @@ def rested(**changes):
     return prices
 
 
-def scored(prices):
-    return base.errors([(day, noon.noon_row(prices, "emami", day)) for day in base.open_days(prices)])
-
-
 def test_the_shift_is_the_first_tests_and_the_target_is_the_price_at_noon():
     prices = rested(h11=205, h12=210, h13=220)
     shift, moved = noon.noon_row(prices, "emami", SATURDAY)
@@ -32,7 +28,7 @@ def test_the_shift_is_the_first_tests_and_the_target_is_the_price_at_noon():
 
 
 def test_a_coin_that_moves_only_after_noon_counts_and_the_forecast_loses():
-    found = scored(rested(h13=210))
+    found = noon.scored(rested(h13=210))
     assert found.index.tolist() == [SATURDAY]
     assert found.plain.tolist() == [0] and found.shifted.tolist() == pytest.approx([0.1 * np.log(1.03)])
 
@@ -40,17 +36,23 @@ def test_a_coin_that_moves_only_after_noon_counts_and_the_forecast_loses():
 def test_a_coin_without_a_price_near_noon_is_left_out():
     prices = rested(h13=210)
     prices.loc["2026-12-26 09:00":"2026-12-26 12:00", "emami"] = np.nan
-    assert base.open_days(prices) == [SATURDAY] and scored(prices).empty
+    assert base.open_days(prices) == [SATURDAY] and noon.scored(prices).empty
 
 
 def test_a_wrong_unit_at_noon_is_left_out():
-    assert scored(rested(h12=2000, h13=210)).empty
+    assert noon.scored(rested(h12=2000, h13=210)).empty
 
 
 def test_a_missing_evening_price_does_not_leave_a_coin_out():
     prices = first.step(rested(h12=210), "half", "2026-12-26 12:00", 101)
     prices.loc["2026-12-26 17:00":"2026-12-26 21:00", "emami"] = np.nan
-    assert scored(prices).plain.tolist() == pytest.approx([np.log(210 / 200)])
+    assert noon.scored(prices).plain.tolist() == pytest.approx([np.log(210 / 200)])
+
+
+def test_a_coin_that_rested_longer_than_five_days_is_left_out():
+    prices = first.step(first.still(9), "emami", "2026-12-25 17:00", 200)
+    first.step(prices, "emami", "2027-01-02 11:00", 210)
+    assert base.open_days(prices) == [SATURDAY + 7 * base.MIDNIGHT] and noon.scored(prices).empty
 
 
 @pytest.mark.parametrize("link, passes", [(1, True), (0, False)])
@@ -66,5 +68,6 @@ def test_the_job_prints_counts_and_seals_the_rest(monkeypatch, tmp_path, capsys)
     first.run(monkeypatch, tmp_path, [])
     capsys.readouterr()
     noon.main()
-    assert json.loads(Path("live-morning.bin").read_text()) == {"noon": {"openDays": 0, "looks": []}}
+    assert [path.name for path in tmp_path.iterdir()] == ["live-noon.bin"]
+    assert json.loads(Path("live-noon.bin").read_text()) == {"noon": {"openDays": 0, "looks": []}}
     assert capsys.readouterr().out == "live morning: noon 0 open days, 0 looks, 2 nights, 1 missing\n"
