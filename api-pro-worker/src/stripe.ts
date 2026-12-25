@@ -94,7 +94,7 @@ export interface StripeSession {
   payment_status?: string;
   customer?: string | null;
   metadata?: Record<string, string>;
-  subscription?: { id?: string; status?: string } | string | null;
+  subscription?: StripeSubscription | string | null;
 }
 
 export async function retrieveSession(env: Env, id: string): Promise<StripeSession> {
@@ -105,18 +105,23 @@ export async function expireSession(env: Env, id: string): Promise<void> {
   await call(env, `/checkout/sessions/${encodeURIComponent(id)}/expire`, { method: "POST" });
 }
 
-export async function closeCheckout(env: Env, id: string): Promise<boolean> {
+export function isEnding(subscription: StripeSubscription | null | undefined): boolean {
+  return subscription?.cancel_at_period_end === true || typeof subscription?.cancel_at === "number";
+}
+
+export async function standingOrder(env: Env, id: string, leaving = false): Promise<string | null> {
   let session: StripeSession;
   try {
     session = await retrieveSession(env, id);
   } catch (error) {
-    if (error instanceof StripeError && error.status === 404) return true;
+    if (error instanceof StripeError && error.status === 404) return null;
     throw error;
   }
   if (session.status === "open") await expireSession(env, id);
-  if (session.status !== "complete") return true;
+  if (session.status !== "complete") return null;
   const bought = typeof session.subscription === "object" ? session.subscription : null;
-  return ENDED.includes(bought?.status ?? "");
+  if (ENDED.includes(bought?.status ?? "") || (leaving && isEnding(bought))) return null;
+  return bought?.id ?? "unknown";
 }
 
 export interface StripeSubscription {

@@ -1,7 +1,7 @@
 import { callAccountOp } from "./claim";
 import type { Env } from "./env";
-import { applyKeyOp, finishChange, getRecord, keyStatusFor, putRecord, type KeyOp, type KeyRecord, type KeyResult, type Tier, type Written } from "./keys";
-import { retrieveSubscription, StripeError, type StripeSubscription } from "./stripe";
+import { applyKeyOp, closedRecord, finishChange, getRecord, keyStatusFor, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Tier, type Written } from "./keys";
+import { isEnding, retrieveSubscription, StripeError, type StripeSubscription } from "./stripe";
 
 export interface Held {
   hash: string;
@@ -15,6 +15,7 @@ interface Refreshed {
   record: KeyRecord;
   held: Held | null;
   mapped: string | null;
+  renews: boolean;
 }
 
 const RETIRED_LIMIT = 10;
@@ -63,10 +64,11 @@ async function refresh(env: Env, storage: DurableObjectStorage, id: string, clai
     ...base,
     status: terminal ? "revoked" : keyStatusFor(remote.status),
     plan: planForPrice(env, remote) ?? base.plan,
-    cancelAtPeriodEnd: remote.cancel_at_period_end === true || typeof remote.cancel_at === "number",
+    cancelAtPeriodEnd: isEnding(remote),
     ...(typeof periodEnd === "number" ? { periodEnd } : {}),
   };
-  return { hash, previous, record, held, mapped };
+  const ended = keyStatusFor(remote.status) === "revoked";
+  return { hash, previous, record: ended ? closedRecord(record) : record, held, mapped, renews: !ended && !isEnding(remote) };
 }
 
 async function store(env: Env, storage: DurableObjectStorage, prior: Refreshed, next: Written): Promise<string[]> {
@@ -87,7 +89,7 @@ async function follow(env: Env, id: string, prior: Refreshed, next: Written, ret
 
 async function revoke(env: Env, hash: string, held: Held | null): Promise<void> {
   const old = (await getRecord(env, hash)) ?? (held?.hash === hash ? held.record : null);
-  if (old !== null && old.status !== "revoked") await putRecord(env, hash, { ...old, status: "revoked" });
+  if (old !== null && old.status !== "revoked") await putRecord(env, hash, closedRecord(old));
 }
 
 export async function syncSubscription(env: Env, storage: DurableObjectStorage, id: string, issue?: Held): Promise<KeyRecord | null> {
@@ -100,7 +102,8 @@ export async function syncSubscription(env: Env, storage: DurableObjectStorage, 
 export async function keyOperation(env: Env, storage: DurableObjectStorage, id: string, op: KeyOp): Promise<KeyResult> {
   const prior = await refresh(env, storage, id, undefined, op.type === "link" ? op.hash : undefined);
   if (prior === null) return { ok: false, status: 409, error: "no_key" };
-  const result = applyKeyOp(op, prior.hash, prior.record);
+  const refused = op.type === "close" && prior.renews && prior.record.uid === op.uid;
+  const result = refused ? refuse(409, "subscription_active") : applyKeyOp(op, prior.hash, prior.record);
   const next = result.ok ? result : prior;
   const retired = await store(env, storage, prior, next);
   await finishChange(`subscription=${id}`, () => follow(env, id, prior, next, retired));

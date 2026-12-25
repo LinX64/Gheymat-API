@@ -74,6 +74,7 @@ describe("openapi spec stays in sync with the Worker", () => {
   it("documents the account routes with Firebase auth and no API key", () => {
     const account = operations.filter((o) => o.path.startsWith("/v1/account"));
     expect(account.map((o) => `${o.method.toUpperCase()} ${o.path}`).sort()).toEqual([
+      "DELETE /v1/account",
       "GET /v1/account",
       "POST /v1/account/billing",
       "POST /v1/account/key",

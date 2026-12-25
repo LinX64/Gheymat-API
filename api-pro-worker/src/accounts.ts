@@ -1,7 +1,7 @@
 import { callLock, callUnlock } from "./claim";
 import type { Env } from "./env";
-import { applyKeyOp, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
-import { closeCheckout } from "./stripe";
+import { applyKeyOp, closedRecord, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
+import { standingOrder } from "./stripe";
 
 export interface AccountRecord {
   keyHash: string | null;
@@ -14,7 +14,8 @@ export type AccountCall =
   | { op: "trial"; email: string; hash: string; meter: string; record: KeyRecord }
   | { op: "attach"; hash: string }
   | { op: "follow"; retired: string[]; hash: string }
-  | { op: "checkout"; session: string };
+  | { op: "checkout"; session: string }
+  | { op: "close"; hash: string | null; final: boolean };
 
 const EMPTY: AccountRecord = { keyHash: null, trialMeter: null };
 
@@ -24,6 +25,7 @@ export async function accountOperation(env: Env, storage: DurableObjectStorage, 
   if (call.op === "trial") return createTrial(env, storage, account, call);
   if (call.op === "attach") return attach(env, storage, account, call.hash);
   if (call.op === "follow") return follow(storage, account, call);
+  if (call.op === "close") return close(env, storage, account, call);
   return startCheckout(env, storage, account, call.session);
 }
 
@@ -42,8 +44,25 @@ async function follow(
 }
 
 async function startCheckout(env: Env, storage: DurableObjectStorage, account: AccountRecord, session: string): Promise<Outcome<{ account: AccountRecord }>> {
-  if (account.checkout && !(await closeCheckout(env, account.checkout))) return refuse(409, "already_linked");
+  if (account.checkout && (await standingOrder(env, account.checkout)) !== null) return refuse(409, "already_linked");
   return save(storage, { ...account, checkout: session });
+}
+
+async function close(
+  env: Env,
+  storage: DurableObjectStorage,
+  account: AccountRecord,
+  { hash, final }: Extract<AccountCall, { op: "close" }>,
+): Promise<Outcome<{ account: AccountRecord }>> {
+  if (account.keyHash !== hash) return refuse(503, "data_unavailable");
+  const record = hash === null ? null : await getRecord(env, hash);
+  if (hash !== null && record === null) return refuse(503, "data_unavailable");
+  const order = account.checkout ? await standingOrder(env, account.checkout, true) : null;
+  if (order !== null) return refuse(409, order === record?.stripeSubscription ? "subscription_active" : "order_open");
+  if (!final) return { ok: true, account };
+  if (hash !== null && record !== null && !record.stripeSubscription) await putRecord(env, hash, closedRecord(record));
+  await storage.delete("account");
+  return { ok: true, account: EMPTY };
 }
 
 async function createTrial(
@@ -72,7 +91,7 @@ async function attach(env: Env, storage: DurableObjectStorage, account: AccountR
     const previous = await getRecord(env, account.keyHash);
     if (previous !== null && previous.status !== "revoked") {
       if (previous.plan === "trial") {
-        await putRecord(env, account.keyHash, { ...previous, status: "revoked" });
+        await putRecord(env, account.keyHash, closedRecord(previous));
       } else {
         console.log(`paid_key_replaced subscription=${previous.stripeSubscription}`);
       }
@@ -92,7 +111,7 @@ export async function trialKeyOperation(env: Env, storage: DurableObjectStorage,
   if (base === null || result.hash === account.keyHash) return result;
   const retired = account.keyHash;
   await storage.put("account", { ...account, keyHash: result.hash });
-  await finishChange("trial", () => putRecord(env, retired, { ...base, status: "revoked" }));
+  await finishChange("trial", () => putRecord(env, retired, closedRecord(base)));
   return result;
 }
 

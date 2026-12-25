@@ -26,7 +26,7 @@ async function mint(privateKey: CryptoKey, claims: Record<string, unknown>, head
 
 function claims(over: Record<string, unknown> = {}): Record<string, unknown> {
   const iat = Math.floor(NOW / 1000) - 10;
-  return { aud: PROJECT, iss: `https://securetoken.google.com/${PROJECT}`, sub: "uid-1", email: "a@example.com", email_verified: true, iat, exp: iat + 3600, ...over };
+  return { aud: PROJECT, iss: `https://securetoken.google.com/${PROJECT}`, sub: "uid-1", email: "a@example.com", email_verified: true, iat, auth_time: iat, exp: iat + 3600, ...over };
 }
 
 function keysFor(jwk: JsonWebKey, counter = { n: 0 }): GoogleKeys {
@@ -46,6 +46,7 @@ describe("Firebase ID token check", () => {
       uid: "uid-1",
       email: "a@example.com",
       emailVerified: true,
+      authTime: Math.floor(NOW / 1000) - 10,
     });
     expect(await verifyIdToken(await mint(s.privateKey, claims({ email_verified: false })), PROJECT, keys, NOW)).toMatchObject({
       emailVerified: false,
