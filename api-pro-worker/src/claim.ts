@@ -1,3 +1,4 @@
+import { accessOperation, grantOperation, type AccessPatch, type GrantCall } from "./access";
 import { accountOperation, trialKeyOperation, type AccountCall, type AccountRecord } from "./accounts";
 import { decodeBase64, encodeBase64 } from "./b64";
 import type { Env } from "./env";
@@ -131,6 +132,14 @@ export class ClaimSession {
     if (pathname === "/account") {
       const call = (await request.json()) as AccountCall;
       return Response.json(await this.queue(() => accountOperation(this.env, this.state.storage, call)));
+    }
+    if (pathname === "/access") {
+      const { owner, patch } = (await request.json()) as { owner: string; patch: AccessPatch };
+      return Response.json(await this.queue(() => accessOperation(this.env, this.state.storage, owner, patch)));
+    }
+    if (pathname === "/grant") {
+      const call = (await request.json()) as GrantCall;
+      return Response.json(await this.queue(() => grantOperation(this.env, this.state.storage, call)));
     }
     if (pathname === "/lock") return Response.json({ locked: await this.queue(() => this.lock()) });
     if (pathname === "/unlock") {

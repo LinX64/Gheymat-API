@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The paid API can give a customer free access, a custom limit or a block, and can list customers for a private admin Worker. Nothing changes for customers without one of these.
 - Pull requests start three jobs instead of six. The mutation check tests the changed lines after a merge to develop and everything once a week, and one job does the security scan.
 - The paid API deploys by itself after a release, once its tests pass.
 

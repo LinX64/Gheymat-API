@@ -1,10 +1,11 @@
+import { type Access, accessFor, callAccess, entitlement, type Entitlement, liveGrant, pickGrant } from "./access";
 import { normaliseEmail, type AccountRecord } from "./accounts";
 import { callAccountOp, callKeyOp, callRecover, callTrialKeyOp, paidOrder } from "./claim";
 import type { Deps, Env } from "./env";
 import { KeyUnavailable, verifyIdToken, type VerifiedUser } from "./firebase";
 import { fail, json, readCapped } from "./http";
 import { canonicalIps } from "./ip";
-import { bearer, getRecord, KEY_FORMAT, limitFor, meterOf, newKey, newMeter, nextUtcMidnight, sha256Hex, TRIAL_LIMIT, utcDay, type KeyOp, type KeyRecord, type KeyStatus } from "./keys";
+import { bearer, getRecord, KEY_FORMAT, meterOf, newKey, newMeter, nextUtcMidnight, refuse, sha256Hex, TRIAL_LIMIT, utcDay, type KeyOp, type KeyRecord, type KeyStatus, type Outcome } from "./keys";
 import { callUsage } from "./daily";
 import { callLimiter } from "./limiter";
 import { createPortalSession, retrieveCustomerEmail, standingOrder } from "./stripe";
@@ -85,41 +86,47 @@ async function canRecover(env: Env, uid: string, account: AccountRecord, record:
   return issued === null || (issued.uid === uid && issued.status !== "revoked");
 }
 
-function planView(record: KeyRecord) {
+function planView(record: KeyRecord, access: Access, right: Entitlement) {
   const ending = record.cancelAtPeriodEnd === true || record.status === "revoked";
+  const renewsAt = ending || record.status === "disabled" ? null : iso(record.periodEnd);
+  const freeUntil = right.grant && renewsAt === null ? iso(right.grant.until ?? undefined) : null;
   return {
-    tier: record.plan,
-    status: PLAN_STATUS[record.status],
-    renewsAt: ending || record.status === "disabled" ? null : iso(record.periodEnd),
-    endsAt: ending ? iso(record.periodEnd) : null,
+    tier: right.plan,
+    status: access.blocked ? "blocked" : right.grant ? "active" : PLAN_STATUS[record.status],
+    renewsAt,
+    endsAt: right.grant ? freeUntil : ending ? iso(record.periodEnd) : null,
   };
 }
 
-async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string | null, account: AccountRecord, record: KeyRecord | null) {
+async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string | null, account: AccountRecord, stored: KeyRecord | null) {
+  const access = await accessFor(env, user.uid, user.email, deps.now());
+  const free = liveGrant(access, deps.now()) !== null;
+  const record = free && stored?.status === "revoked" ? null : stored;
+  const right = record === null ? null : entitlement(env, record, access, deps.now());
   const day = utcDay(deps.now());
   const usage =
     account.keyHash !== null && record !== null ? await callUsage(env.DAILY, meterOf(account.keyHash, record), day) : null;
   const trial = account.trialMeter === null ? null : await callUsage(env.DAILY, account.trialMeter, day);
-  const lifetime = record?.plan === "trial";
+  const trialLimit = right?.lifetime ? right.limit : TRIAL_LIMIT;
   return {
     email: user.email,
-    plan: record === null ? null : planView(record),
+    plan: record === null || right === null ? null : planView(record, access, right),
     key: record === null ? null : { hint: record.hint ?? null, created: iso(record.created) },
     usage:
-      usage === null || record === null
+      usage === null || right === null
         ? null
         : {
             today: usage.today,
-            limit: limitFor(env, record.plan),
-            resetsAt: lifetime ? null : iso(nextUtcMidnight(deps.now())),
+            limit: right.limit,
+            resetsAt: right.lifetime ? null : iso(nextUtcMidnight(deps.now())),
             total: usage.total,
             since: usage.since,
             days: usage.days,
           },
     trial: {
-      limit: TRIAL_LIMIT,
-      used: Math.min(trial?.total ?? 0, TRIAL_LIMIT),
-      available: account.trialMeter === null && account.keyHash === null,
+      limit: trialLimit,
+      used: Math.min(trial?.total ?? 0, trialLimit),
+      available: !access.blocked && (free ? record === null : account.trialMeter === null && account.keyHash === null),
     },
     ips: record?.ips ?? [],
     yourIp: ip,
@@ -141,6 +148,8 @@ async function jsonBody(request: Request, cors: Record<string, string>): Promise
 }
 
 async function createTrial(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
+  const access = await accessFor(env, user.uid, user.email, deps.now());
+  if (access.blocked) return fail(403, "disabled_key", cors);
   const key = newKey();
   const hash = await sha256Hex(key);
   const meter = newMeter();
@@ -149,6 +158,7 @@ async function createTrial(env: Env, deps: Deps, user: VerifiedUser, cors: Recor
     email: normaliseEmail(user.email),
     hash,
     meter,
+    free: liveGrant(access, deps.now()) !== null,
     record: {
       plan: "trial",
       status: "active",
@@ -165,7 +175,7 @@ async function createTrial(env: Env, deps: Deps, user: VerifiedUser, cors: Recor
   return json(201, { key }, cors);
 }
 
-async function runKeyOp(env: Env, uid: string, record: KeyRecord | null, op: KeyOp) {
+export async function runKeyOp(env: Env, uid: string, record: KeyRecord | null, op: KeyOp) {
   return record?.stripeSubscription ? callKeyOp(env.CLAIM, record.stripeSubscription, op) : callTrialKeyOp(env.CLAIM, uid, op);
 }
 
@@ -198,6 +208,8 @@ async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUse
   if (record.uid !== undefined && record.uid !== user.uid) return fail(409, "already_linked", cors);
   if (record.plan === "trial" || !record.stripeCustomer || !record.stripeSubscription) return fail(403, "forbidden", cors);
   if (record.status !== "active") return fail(403, "disabled_key", cors);
+  const held = await callAccess(env, record.stripeSubscription);
+  if (held.blocked) return fail(403, "disabled_key", cors);
   const customerEmail = await retrieveCustomerEmail(env, record.stripeCustomer);
   if (customerEmail === null || customerEmail.toLowerCase() !== user.email.toLowerCase()) return fail(403, "forbidden", cors);
   if (account.checkout && account.keyHash !== hash) {
@@ -208,6 +220,11 @@ async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUse
   if (!result.ok) return fail(result.status, result.error, cors);
   const moved = await callAccountOp(env.CLAIM, user.uid, { op: "attach", hash });
   if (!moved.ok) return fail(moved.status, moved.error, cors);
+  if (held.limit !== undefined || held.grant) {
+    const own = await callAccess(env, user.uid);
+    await callAccess(env, user.uid, { limit: own.limit ?? held.limit, grant: pickGrant(own, held.grant, deps.now()) });
+    await callAccess(env, record.stripeSubscription, { limit: null, grant: null });
+  }
   return json(200, await accountView(env, deps, user, ip, moved.account, result.record), cors);
 }
 
@@ -242,24 +259,30 @@ async function billing(env: Env, user: VerifiedUser, cors: Record<string, string
   }
 }
 
-async function closeAccount(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
-  if (seconds(deps.now()) - user.authTime > RECENT_SIGN_IN_S) return fail(403, "recent_sign_in_required", cors);
-  const { keyHash, pastSubscriptions = [] } = await readAccount(env, user.uid);
+export async function closeUser(env: Env, uid: string): Promise<Outcome<object>> {
+  const { keyHash, pastSubscriptions = [] } = await readAccount(env, uid);
   const record = keyHash === null ? null : await getRecord(env, keyHash);
-  if (keyHash !== null && record === null) return fail(503, "data_unavailable", cors);
-  const allowed = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: false });
-  if (!allowed.ok) return fail(allowed.status, allowed.error, cors);
+  if (keyHash !== null && record === null) return refuse(503, "data_unavailable");
+  const allowed = await callAccountOp(env.CLAIM, uid, { op: "close", hash: keyHash, final: false });
+  if (!allowed.ok) return allowed;
   const subscriptions = new Set([...pastSubscriptions, record?.stripeSubscription]);
   for (const check of [true, false]) {
     for (const subscription of subscriptions) {
       if (!subscription) continue;
-      const closed = await callKeyOp(env.CLAIM, subscription, { type: "close", uid: user.uid, check });
-      if (!closed.ok && closed.error !== "no_key") return fail(closed.status, closed.error, cors);
+      const closed = await callKeyOp(env.CLAIM, subscription, { type: "close", uid, check });
+      if (!closed.ok && closed.error !== "no_key") return closed;
     }
   }
-  const result = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: true });
-  if (!result.ok) return fail(result.status, result.error, cors);
-  return json(200, { deleted: true }, cors);
+  const result = await callAccountOp(env.CLAIM, uid, { op: "close", hash: keyHash, final: true });
+  if (!result.ok) return result;
+  await callAccess(env, uid, { limit: null, grant: null });
+  return { ok: true };
+}
+
+async function closeAccount(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
+  if (seconds(deps.now()) - user.authTime > RECENT_SIGN_IN_S) return fail(403, "recent_sign_in_required", cors);
+  const closed = await closeUser(env, user.uid);
+  return closed.ok ? json(200, { deleted: true }, cors) : fail(closed.status, closed.error, cors);
 }
 
 export async function handleAccount(request: Request, env: Env, deps: Deps, path: string, origin: string | null, ip: string | null): Promise<Response> {

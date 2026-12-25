@@ -14,7 +14,7 @@ export interface AccountRecord {
 
 export type AccountCall =
   | { op: "get" }
-  | { op: "trial"; email: string; hash: string; meter: string; record: KeyRecord }
+  | { op: "trial"; email: string; hash: string; meter: string; record: KeyRecord; free?: boolean }
   | { op: "attach"; hash: string; checkout?: string }
   | { op: "follow"; retired: string[]; hash: string }
   | { op: "checkout"; session: string }
@@ -79,6 +79,7 @@ async function createTrial(
   account: AccountRecord,
   call: Extract<AccountCall, { op: "trial" }>,
 ): Promise<Outcome<{ account: AccountRecord }>> {
+  if (call.free) return createFree(env, storage, account, call);
   if (account.keyHash !== null) return refuse(409, "already_linked");
   if (account.trialMeter !== null) return refuse(409, "trial_used");
   const mailLock = `trial-mail:${call.email}`;
@@ -90,6 +91,23 @@ async function createTrial(
     await callUnlock(env.CLAIM, mailLock);
     throw error;
   }
+}
+
+async function createFree(
+  env: Env,
+  storage: DurableObjectStorage,
+  account: AccountRecord,
+  call: Extract<AccountCall, { op: "trial" }>,
+): Promise<Outcome<{ account: AccountRecord }>> {
+  const previous = account.keyHash === null ? null : await getRecord(env, account.keyHash);
+  if (account.keyHash !== null && previous?.status !== "revoked") return refuse(409, "already_linked");
+  const pastMeters = [...(account.pastMeters ?? [])];
+  if (account.trialMeter !== null) pastMeters.push(account.trialMeter);
+  if (account.keyHash !== null && previous !== null) pastMeters.push(meterOf(account.keyHash, previous));
+  const pastSubscriptions = previous?.stripeSubscription ? [...new Set([...(account.pastSubscriptions ?? []), previous.stripeSubscription])] : account.pastSubscriptions;
+  await callLock(env.CLAIM, `trial-mail:${call.email}`);
+  await putRecord(env, call.hash, call.record);
+  return save(storage, { ...account, keyHash: call.hash, trialMeter: call.meter, pastMeters, pastSubscriptions });
 }
 
 async function attach(env: Env, storage: DurableObjectStorage, account: AccountRecord, hash: string): Promise<Outcome<{ account: AccountRecord }>> {
