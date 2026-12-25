@@ -573,6 +573,28 @@
               }
             }
           },
+          "429": {
+            "description": "More than 30 changes from this account in 10 minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "503": {
             "$ref": "#/components/responses/AccountUnavailable"
           }
@@ -691,6 +713,28 @@
               }
             }
           },
+          "429": {
+            "description": "More than 30 changes from this account in 10 minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "503": {
             "$ref": "#/components/responses/AccountUnavailable"
           }
@@ -716,6 +760,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or key is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request",
+                        "invalid_key"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
                 }
               }
             }
@@ -789,29 +856,6 @@
               }
             }
           },
-          "400": {
-            "description": "The body or key is not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "string",
-                      "enum": [
-                        "bad_request",
-                        "invalid_key"
-                      ]
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
           "409": {
             "description": "The account or the key is already linked.",
             "content": {
@@ -836,6 +880,28 @@
           },
           "413": {
             "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "More than 30 changes from this account in 10 minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/AccountUnavailable"
@@ -872,6 +938,28 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The list is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
                 }
               }
             }
@@ -943,28 +1031,6 @@
               }
             }
           },
-          "400": {
-            "description": "The list is not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "string",
-                      "enum": [
-                        "bad_request"
-                      ]
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
           "409": {
             "description": "The account has no active key.",
             "content": {
@@ -989,6 +1055,28 @@
           },
           "413": {
             "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "More than 30 changes from this account in 10 minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/AccountUnavailable"
@@ -1110,6 +1198,28 @@
                       "type": "string",
                       "enum": [
                         "no_key"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 30 changes from this account in 10 minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
                       ]
                     }
                   },

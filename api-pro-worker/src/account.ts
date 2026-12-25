@@ -6,9 +6,12 @@ import { fail, json, readCapped } from "./http";
 import { canonicalIps } from "./ip";
 import { bearer, getRecord, KEY_FORMAT, limitFor, meterOf, newKey, newMeter, nextUtcMidnight, sha256Hex, TRIAL_LIMIT, utcDay, type KeyOp, type KeyRecord, type KeyStatus } from "./keys";
 import { callUsage } from "./daily";
+import { callLimiter } from "./limiter";
 import { createPortalSession, retrieveCustomerEmail } from "./stripe";
 
 const MAX_ACCOUNT_BODY = 4096;
+const CHANGE_LIMIT = 30;
+const CHANGE_WINDOW_MS = 10 * 60 * 1000;
 const PLAN_STATUS: Record<KeyStatus, string> = { active: "active", disabled: "past_due", revoked: "canceled" };
 
 export function accountCors(origin: string): Record<string, string> {
@@ -150,10 +153,6 @@ async function rotateKey(env: Env, deps: Deps, user: VerifiedUser, cors: Record<
   const hash = await sha256Hex(key);
   const result = await runKeyOp(env, user.uid, current, { type: "rotate", hash, hint: key.slice(-4), created: seconds(deps.now()) });
   if (!result.ok) return fail(result.status, result.error, cors);
-  if (current.stripeSubscription) {
-    const moved = await callAccountOp(env.CLAIM, user.uid, { op: "attach", hash });
-    if (!moved.ok) return fail(moved.status, moved.error, cors);
-  }
   return json(200, { key }, cors);
 }
 
@@ -204,12 +203,16 @@ async function billing(env: Env, user: VerifiedUser, cors: Record<string, string
 }
 
 export async function handleAccount(request: Request, env: Env, deps: Deps, path: string, origin: string | null, ip: string | null): Promise<Response> {
-  if (origin === null) return fail(403, "forbidden_origin");
+  if (origin === null) return env.ACCOUNTS === "on" ? fail(403, "forbidden_origin") : fail(404, "not_found");
   const cors = accountCors(origin);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (env.ACCOUNTS !== "on") return fail(404, "not_found", cors);
   const user = await signedIn(request, env, deps, cors);
   if (user instanceof Response) return user;
+  if (request.method !== "GET") {
+    const hit = await callLimiter(env.LIMITER, `account:${user.uid}`, "hit", CHANGE_LIMIT, CHANGE_WINDOW_MS);
+    if (!hit.ok) return fail(429, "too_many_requests", cors);
+  }
   switch (`${request.method} ${path}`) {
     case "GET account": {
       const account = await readAccount(env, user.uid);

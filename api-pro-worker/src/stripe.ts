@@ -6,6 +6,7 @@ import type { Tier } from "./keys";
 
 export const WEBHOOK_TOLERANCE_SECONDS = 300;
 const API_BASE = "https://api.stripe.com";
+const ENDED = ["canceled", "incomplete_expired"];
 const text = new TextEncoder();
 
 export class StripeError extends Error {
@@ -98,6 +99,24 @@ export interface StripeSession {
 
 export async function retrieveSession(env: Env, id: string): Promise<StripeSession> {
   return (await call(env, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=subscription`)) as StripeSession;
+}
+
+export async function expireSession(env: Env, id: string): Promise<void> {
+  await call(env, `/checkout/sessions/${encodeURIComponent(id)}/expire`, { method: "POST" });
+}
+
+export async function closeCheckout(env: Env, id: string): Promise<boolean> {
+  let session: StripeSession;
+  try {
+    session = await retrieveSession(env, id);
+  } catch (error) {
+    if (error instanceof StripeError && error.status === 404) return true;
+    throw error;
+  }
+  if (session.status === "open") await expireSession(env, id);
+  if (session.status !== "complete") return true;
+  const bought = typeof session.subscription === "object" ? session.subscription : null;
+  return ENDED.includes(bought?.status ?? "");
 }
 
 export interface StripeSubscription {

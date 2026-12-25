@@ -121,7 +121,6 @@ export type Outcome<T> = ({ ok: true } & T) | Refusal;
 export interface Written {
   hash: string;
   record: KeyRecord;
-  revoke?: { hash: string; record: KeyRecord };
 }
 
 export type KeyResult = Outcome<Written>;
@@ -143,7 +142,6 @@ export function applyKeyOp(op: KeyOp, hash: string, base: KeyRecord | null): Key
       ok: true,
       hash: op.hash,
       record: { ...base, meter: meterOf(hash, base), hint: op.hint, created: op.created },
-      revoke: { hash, record: { ...base, status: "revoked" } },
     };
   }
   if (op.hash !== hash) return refuse(403, "disabled_key");

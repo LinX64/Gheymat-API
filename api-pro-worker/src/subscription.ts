@@ -1,3 +1,4 @@
+import { callAccountOp } from "./claim";
 import type { Env } from "./env";
 import { applyKeyOp, getRecord, keyStatusFor, putRecord, type KeyOp, type KeyRecord, type KeyResult, type Tier, type Written } from "./keys";
 import { retrieveSubscription, StripeError, type StripeSubscription } from "./stripe";
@@ -32,23 +33,29 @@ function currentHash(held: Held | null, mapped: string | null): string | null {
   return mapped;
 }
 
-async function refresh(env: Env, storage: DurableObjectStorage, id: string, issue?: Held, fallback?: string): Promise<Refreshed | null> {
+function withAccountFields(stored: KeyRecord | null, own: KeyRecord | null): KeyRecord | null {
+  if (stored === null || own === null) return stored ?? own;
+  return { ...stored, ips: own.ips, uid: own.uid, hint: own.hint ?? stored.hint };
+}
+
+async function refresh(env: Env, storage: DurableObjectStorage, id: string, claimed?: Held, fallback?: string): Promise<Refreshed | null> {
   let remote: StripeSubscription;
   try {
     remote = await retrieveSubscription(env, id);
   } catch (error) {
-    if (issue || !(error instanceof StripeError && error.status === 404)) throw error;
+    if (claimed || !(error instanceof StripeError && error.status === 404)) throw error;
     remote = { status: "canceled" };
   }
   if (typeof remote.status !== "string") throw new Error("subscription without status");
   const held = (await storage.get<Held>("held")) ?? null;
+  const issue = claimed && held?.retired?.includes(claimed.hash) ? undefined : claimed;
   const mapped = await env.KEYS.get(`sub:${id}`);
   const previous = currentHash(held, mapped);
   const hash = issue?.hash ?? previous ?? fallback ?? null;
   if (hash === null) return null;
   const stored = await getRecord(env, hash);
   const own = held?.hash === hash ? held.record : null;
-  const base = own ?? stored ?? issue?.record;
+  const base = withAccountFields(stored, own) ?? issue?.record;
   if (!base) return null;
   const terminal = own?.status === "revoked" || stored?.status === "revoked";
   const periodEnd = remote.current_period_end ?? remote.items?.data?.[0]?.current_period_end;
@@ -63,25 +70,25 @@ async function refresh(env: Env, storage: DurableObjectStorage, id: string, issu
 }
 
 async function commit(env: Env, storage: DurableObjectStorage, id: string, prior: Refreshed, next: Written): Promise<void> {
-  if (next.revoke) await putRecord(env, next.revoke.hash, next.revoke.record);
+  const current = await getRecord(env, next.hash);
+  if (JSON.stringify(current) !== JSON.stringify(next.record)) await putRecord(env, next.hash, next.record);
   const dropped = prior.previous !== null && prior.previous !== next.hash ? [prior.previous] : [];
   const retired = [...(prior.held?.retired ?? []), ...dropped].slice(-RETIRED_LIMIT);
   await storage.put("held", { hash: next.hash, record: next.record, retired });
-  const current = await getRecord(env, next.hash);
-  if (JSON.stringify(current) !== JSON.stringify(next.record)) await putRecord(env, next.hash, next.record);
   if (prior.mapped !== next.hash) await env.KEYS.put(`sub:${id}`, next.hash);
+  if (retired.length > 0 && next.record.uid) await callAccountOp(env.CLAIM, next.record.uid, { op: "follow", retired, hash: next.hash });
+  for (const hash of retired) await revoke(env, hash, prior.held);
 }
 
-async function revokedCopy(env: Env, hash: string): Promise<{ hash: string; record: KeyRecord } | undefined> {
-  const old = await getRecord(env, hash);
-  return old === null || old.status === "revoked" ? undefined : { hash, record: { ...old, status: "revoked" } };
+async function revoke(env: Env, hash: string, held: Held | null): Promise<void> {
+  const old = (await getRecord(env, hash)) ?? (held?.hash === hash ? held.record : null);
+  if (old !== null && old.status !== "revoked") await putRecord(env, hash, { ...old, status: "revoked" });
 }
 
 export async function syncSubscription(env: Env, storage: DurableObjectStorage, id: string, issue?: Held): Promise<KeyRecord | null> {
   const prior = await refresh(env, storage, id, issue);
   if (prior === null) return null;
-  const revoke = prior.previous !== null && prior.previous !== prior.hash ? await revokedCopy(env, prior.previous) : undefined;
-  await commit(env, storage, id, prior, { hash: prior.hash, record: prior.record, revoke });
+  await commit(env, storage, id, prior, prior);
   return prior.record;
 }
 
@@ -89,6 +96,6 @@ export async function keyOperation(env: Env, storage: DurableObjectStorage, id: 
   const prior = await refresh(env, storage, id, undefined, op.type === "link" ? op.hash : undefined);
   if (prior === null) return { ok: false, status: 409, error: "no_key" };
   const result = applyKeyOp(op, prior.hash, prior.record);
-  await commit(env, storage, id, prior, result.ok ? result : { hash: prior.hash, record: prior.record });
+  await commit(env, storage, id, prior, result.ok ? result : prior);
   return result;
 }

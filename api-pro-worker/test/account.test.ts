@@ -1,3 +1,4 @@
+import { callSync, callTrialKeyOp } from "../src/claim";
 import { GoogleKeys } from "../src/firebase";
 import { handle } from "../src/index";
 import { sha256Hex } from "../src/keys";
@@ -99,6 +100,7 @@ describe("account routes while switched off", () => {
     const deps = makeDeps();
     const res = await call(env, deps, "GET", "/account", "x");
     await expectError(res, 404, "not_found");
+    await expectError(await handle(new Request("https://data.test/v1/account"), env, deps), 404, "not_found");
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     const cors = await handle(new Request("https://data.test/v1/account", { method: "OPTIONS", headers: { origin: ORIGIN } }), env, deps);
     expect(cors.status).toBe(204);
@@ -357,6 +359,88 @@ describe("account key changes", () => {
     expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(200);
     expect((await call(env, deps, "POST", "/account/key", token)).status).toBe(200);
     expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(403);
+  });
+
+  it("recovers a trial replacement whose last write failed", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const old = await trialKey(env, deps, token);
+    failPutOnce(env.KEYS, `key:${await sha256Hex(old)}`);
+    expect((await call(env, deps, "POST", "/account/key", token)).status).toBe(503);
+    const { key } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+  });
+
+  it.each(["sub", "old key"])("recovers a paid replacement interrupted at the %s write", async (point) => {
+    const { env, deps, as } = await accountSetup();
+    const { key: old, hash } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    await call(env, deps, "POST", "/account/link", token, { key: old });
+    failPutOnce(env.KEYS, point === "sub" ? "sub:" : `key:${hash}`);
+    expect((await call(env, deps, "POST", "/account/key", token)).status).toBe(503);
+    expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(200);
+    await expectError(await checkout(env, deps, token), 409, "already_linked");
+    const { key } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+    expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(403);
+    const active = [...env.KEYS.data].filter(([name, value]) => name.startsWith("key:") && JSON.parse(value).status === "active");
+    expect(active).toHaveLength(1);
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({
+      plan: { tier: "pro", status: "active" },
+      key: { hint: key.slice(-4) },
+    });
+  });
+
+  it("never changes a paid key through the trial route", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    await call(env, deps, "POST", "/account/link", token, { key });
+    const refused = await callTrialKeyOp(env.CLAIM, "uid-1", { type: "rotate", hash: "n", hint: "nnnn", created: 1 });
+    expect(refused).toEqual({ ok: false, status: 503, error: "data_unavailable" });
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+  });
+
+  it("keeps the newest key when the claim of the first one is retried", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key: first, hash } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    await call(env, deps, "POST", "/account/link", token, { key: first });
+    const { key } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
+    await callSync(env.CLAIM, "sub_1", {
+      hash,
+      record: { plan: "pro", status: "active", stripeCustomer: "cus_1", stripeSubscription: "sub_1", created: 1, uid: "uid-1" },
+    });
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+    expect((await handle(api("/v1/rates", first), env, deps)).status).toBe(403);
+  });
+
+  it("closes an open checkout before a second one and refuses when the first was paid", async () => {
+    const { env, deps, as, calls } = await accountSetup();
+    const token = await as("uid-7", "g@example.com");
+    const session = "/v1/checkout/sessions/cs_test_abcdefgh";
+    const expired = () => calls.filter((c) => c.url.endsWith(`${session}/expire`)).length;
+    stripeRoutes[`${session}/expire`] = {};
+    expect((await checkout(env, deps, token)).status).toBe(200);
+    expect(expired()).toBe(0);
+    stripeRoutes[session] = { status: "open" };
+    expect((await checkout(env, deps, token)).status).toBe(200);
+    expect(expired()).toBe(1);
+    stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "active" } };
+    await expectError(await checkout(env, deps, token), 409, "already_linked");
+    expect(expired()).toBe(2);
+    stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "canceled" } };
+    expect((await checkout(env, deps, token)).status).toBe(200);
+    delete stripeRoutes[session];
+    expect((await checkout(env, deps, token)).status).toBe(200);
+  });
+
+  it("limits how often one account can change things", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as("uid-6", "f@example.com");
+    for (let i = 0; i < 30; i++) await expectError(await call(env, deps, "POST", "/account/key", token), 409, "no_key");
+    await expectError(await call(env, deps, "POST", "/account/key", token), 429, "too_many_requests");
+    expect((await call(env, deps, "GET", "/account", token)).status).toBe(200);
   });
 
   it("frees the trial when its key cannot be written, so the retry works", async () => {

@@ -1,7 +1,7 @@
 import { accountOperation, trialKeyOperation, type AccountCall, type AccountRecord } from "./accounts";
 import { decodeBase64, encodeBase64 } from "./b64";
 import type { Env } from "./env";
-import { isTier, newKey, sha256Hex, type KeyOp, type KeyRecord, type KeyResult, type Outcome, type Tier } from "./keys";
+import { getRecord, isTier, newKey, sha256Hex, type KeyOp, type KeyRecord, type KeyResult, type Outcome, type Tier } from "./keys";
 import { constantTimeEqual, retrieveSession, StripeError } from "./stripe";
 import { keyOperation, syncSubscription, type Held } from "./subscription";
 
@@ -133,6 +133,7 @@ export class ClaimSession {
       } catch {
         return { status: 503, body: { error: "data_unavailable" } };
       }
+      if (await this.replaced(pending.subscription, await sha256Hex(key))) return { status: 410, body: { error: "already_claimed" } };
       if (!pending.settled) return this.settle(pending, key);
       return { status: 200, body: { key, plan: pending.plan } };
     }
@@ -173,6 +174,12 @@ export class ClaimSession {
     await this.state.storage.put("claimed", true);
     await this.state.storage.setAlarm(Date.now() + PENDING_TTL_MS);
     return this.settle(issued, key);
+  }
+
+  private async replaced(subscription: string, hash: string): Promise<boolean> {
+    const current = await this.env.KEYS.get(`sub:${subscription}`);
+    if (current === null || current === hash) return false;
+    return (await getRecord(this.env, hash))?.status === "revoked";
   }
 
   private async settle(pending: Pending, key: string): Promise<ClaimOutcome> {

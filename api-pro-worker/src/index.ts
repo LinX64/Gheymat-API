@@ -1,4 +1,4 @@
-import { callClaim, callRegister, ClaimSession } from "./claim";
+import { callAccountOp, callClaim, callRegister, ClaimSession } from "./claim";
 import { hasPaidKey, handleAccount, signedIn, accountCors } from "./account";
 import { callDaily, DailyCounter } from "./daily";
 import type { Deps, Env } from "./env";
@@ -6,11 +6,11 @@ import { googleKeys } from "./firebase";
 import { FeedNotFound, FeedUnavailable, isStale, loadFeed } from "./feed";
 import { fail, json, readCapped } from "./http";
 import { ipBucket, listAllows } from "./ip";
-import { limitFor, lookupKey, meterOf, nextUtcMidnight, sha256Hex, type Tier, utcDay } from "./keys";
+import { limitFor, lookupKey, meterOf, nextUtcMidnight, refuse, sha256Hex, type Tier, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
 import spec from "../openapi.json";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
-import { createCheckoutSession, verifyWebhook } from "./stripe";
+import { createCheckoutSession, expireSession, verifyWebhook } from "./stripe";
 import { handleEvent } from "./webhook";
 
 export { ClaimSession, DailyCounter, RateLimiter };
@@ -91,6 +91,13 @@ async function handleCheckout(request: Request, env: Env, deps: Deps): Promise<R
     const claimHash = await sha256Hex(nonce);
     const checkout = { email: buyer?.email ?? email, tier: tier as Tier, useCase: useCase || undefined, claimHash, uid: buyer?.uid };
     const { id, url } = await createCheckoutSession(env, checkout, price);
+    if (buyer !== null) {
+      const started = await callAccountOp(env.CLAIM, buyer.uid, { op: "checkout", session: id }).catch(() => refuse(503, "data_unavailable"));
+      if (!started.ok) {
+        await expireSession(env, id).catch(() => undefined);
+        return fail(started.status, started.error, cors);
+      }
+    }
     const registered = await callRegister(env.CLAIM, id, claimHash);
     if (!registered.ok) return fail(503, "data_unavailable", cors);
     return json(200, { url }, cors);
