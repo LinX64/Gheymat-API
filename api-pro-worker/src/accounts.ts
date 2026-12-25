@@ -1,11 +1,13 @@
 import { callLock, callUnlock } from "./claim";
+import { clearUsage } from "./daily";
 import type { Env } from "./env";
-import { applyKeyOp, closedRecord, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
+import { applyKeyOp, closedRecord, finishChange, getRecord, meterOf, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
 import { standingOrder } from "./stripe";
 
 export interface AccountRecord {
   keyHash: string | null;
   trialMeter: string | null;
+  pastMeters?: string[];
   checkout?: string;
 }
 
@@ -61,6 +63,8 @@ async function close(
   if (order !== null) return refuse(409, order === record?.stripeSubscription ? "subscription_active" : "order_open");
   if (!final) return { ok: true, account };
   if (hash !== null && record !== null && !record.stripeSubscription) await putRecord(env, hash, closedRecord(record));
+  const meters = [account.trialMeter, ...(account.pastMeters ?? []), hash !== null && record !== null ? meterOf(hash, record) : null];
+  for (const meter of new Set(meters)) if (meter !== null) await clearUsage(env.DAILY, meter);
   await storage.delete("account");
   return { ok: true, account: EMPTY };
 }
@@ -87,8 +91,10 @@ async function createTrial(
 async function attach(env: Env, storage: DurableObjectStorage, account: AccountRecord, hash: string): Promise<Outcome<{ account: AccountRecord }>> {
   const incoming = await getRecord(env, hash);
   if (incoming?.status === "revoked") return { ok: true, account };
+  const pastMeters = [...(account.pastMeters ?? [])];
   if (account.keyHash !== null && account.keyHash !== hash) {
     const previous = await getRecord(env, account.keyHash);
+    pastMeters.push(previous === null ? account.keyHash : meterOf(account.keyHash, previous));
     if (previous !== null && previous.status !== "revoked") {
       if (previous.plan === "trial") {
         await putRecord(env, account.keyHash, closedRecord(previous));
@@ -97,7 +103,7 @@ async function attach(env: Env, storage: DurableObjectStorage, account: AccountR
       }
     }
   }
-  return save(storage, { ...account, keyHash: hash });
+  return save(storage, { ...account, keyHash: hash, pastMeters });
 }
 
 export async function trialKeyOperation(env: Env, storage: DurableObjectStorage, op: KeyOp): Promise<KeyResult> {

@@ -26,6 +26,8 @@ export interface Usage {
 
 const WINDOW_DAYS = 30;
 
+export const CLEAR_AFTER_MS = 3_600_000;
+
 function addDays(day: string, offset: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
 }
@@ -80,8 +82,8 @@ export function usageOf(prev: DailyState | undefined, day: string): Usage {
 }
 
 interface DailyRequest {
-  op: "hit" | "peek" | "read";
-  day: string;
+  op: "hit" | "peek" | "read" | "clear";
+  day?: string;
   limit?: number;
   lifetime?: boolean;
 }
@@ -101,12 +103,21 @@ export class DailyCounter {
     return run;
   }
 
+  async alarm(): Promise<void> {
+    await this.state.storage.deleteAll();
+  }
+
   private async apply(body: DailyRequest): Promise<Response> {
+    if (body.op === "clear") {
+      await this.state.storage.setAlarm(Date.now() + CLEAR_AFTER_MS);
+      return Response.json({ cleared: true });
+    }
     const prev = await this.state.storage.get<DailyState>("d");
+    const day = body.day ?? "";
     const limit = body.limit ?? 0;
-    if (body.op === "read") return Response.json(usageOf(prev, body.day));
-    if (body.op === "peek") return Response.json(peekDaily(prev, body.day, limit, body.lifetime === true));
-    const { next, result } = applyDaily(prev, body.day, limit, body.lifetime === true);
+    if (body.op === "read") return Response.json(usageOf(prev, day));
+    if (body.op === "peek") return Response.json(peekDaily(prev, day, limit, body.lifetime === true));
+    const { next, result } = applyDaily(prev, day, limit, body.lifetime === true);
     await this.state.storage.put("d", next);
     return Response.json(result);
   }
@@ -135,4 +146,10 @@ export async function callUsage(ns: DurableObjectNamespace, meter: string, day: 
     body: JSON.stringify({ op: "read", day } satisfies DailyRequest),
   });
   return (await res.json()) as Usage;
+}
+
+export async function clearUsage(ns: DurableObjectNamespace, meter: string): Promise<void> {
+  const stub = ns.get(ns.idFromName(meter));
+  const res = await stub.fetch("https://daily.internal/", { method: "POST", body: JSON.stringify({ op: "clear" } satisfies DailyRequest) });
+  if (!res.ok) throw new Error("usage not cleared");
 }
