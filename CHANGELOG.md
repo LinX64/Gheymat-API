@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The scheduler starts the nightly range record of the live test, with one retry.
+- Added a private record of market ideas with fixed rules for scoring. It is off by default and publishes nothing.
 
 ## 3.0.0 (2026-12-25)
 
