@@ -136,11 +136,12 @@ def build(env, http, records: list[dict], claimed: list[str], clock, now: float)
             "withdrawn": withdrawn(env, records), "lost": sh.lost_days(records, claimed, today), "past": [test for one in ready.values() for test in one.get("past", [])]}
     busy = sh.busy(track)
     wanted = {code: one["body"] for code, one in ready.items() if "body" in one and code not in busy}
+    key = env.get("ANTHROPIC_API_KEY")
     wait = min(LONGEST_ANSWER, SECONDS - (clock() - now))
     room = sh.spent(records, claimed, today, WORST_DAY) + len(wanted) * sa.WORST_USD <= CAP_USD
-    skipped = "cap" if not room else "no time"
-    replies = at_once(lambda code: sa.ask(http, env["ANTHROPIC_API_KEY"], wanted[code], wait),
-                      list(wanted) if room and wait >= SHORTEST_ANSWER else [])
+    skipped = "off" if not key else "cap" if not room else "no time"
+    replies = at_once(lambda code: sa.ask(http, key, wanted[code], wait),
+                      list(wanted) if key and room and wait >= SHORTEST_ANSWER else [])
     made = clock()
     markets = {code: judged(code, one, replies.get(code), "open" if code in busy else skipped, made) for code, one in ready.items()}
     return {**body, "made": made, "markets": markets, "cost": sum(found["cost"] for found in markets.values())}
@@ -183,8 +184,6 @@ def record(env, log, clock, hub: dr.GitHub, http, check: bool) -> int:
         checked_day(env, keys, files, is_open)
         log(f"suggestion record: {today} open {is_open}, earlier files {len(files)}")
         return 0
-    if not env.get("ANTHROPIC_API_KEY"):
-        raise dr.NotReady("no model key")
     body = build(env, http, records, [claim["day"] for claim in claimed], clock, now)
     before = hashlib.sha256(files[max(files)]).hexdigest() if files else None
     dr.keep({**files, today: dr.sealed({**body, "previous": before}, keys)}, sh.OUT)

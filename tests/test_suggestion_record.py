@@ -270,12 +270,32 @@ def test_news_is_read_from_the_log():
     assert sr.news_rows(ENV) == []
 
 
-@pytest.mark.parametrize("env, text", [({}, "no state key"), ({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, "no model key")])
-def test_missing_keys_stop_before_anything_is_asked(env, text):
-    with pytest.raises(dr.NotReady, match=text):
+def test_a_missing_state_key_stops_before_anything_is_asked():
+    with pytest.raises(dr.NotReady, match="no state key"):
         hub = Hub()
         hub.add(sh.CLAIM, NOW, {sh.CLAIM_FILE: NO_DAYS})
-        sr.record({**env, "CLAIM_ID": hub.items[sh.CLAIM][0]["id"]}, print, lambda: NOW, hub, Model({}), False)
+        sr.record({"CLAIM_ID": hub.items[sh.CLAIM][0]["id"]}, print, lambda: NOW, hub, Model({}), False)
+
+
+@pytest.mark.parametrize("key", [None, ""])
+def test_without_a_model_key_the_day_is_free_and_still_shows_the_markets(key):
+    hub, model = Hub(), Model({"btc": buy("btc")})
+    env = {**{k: v for k, v in ENV.items() if k != "ANTHROPIC_API_KEY"}, **({"ANTHROPIC_API_KEY": key} if key is not None else {})}
+    run_day(hub, model, env=env)
+    run_day(hub, model, NOW + DAY, env=env)
+    first, body = bodies(hub)
+    assert model.asked == [] and first["cost"] == body["cost"] == 0
+    assert {f["outcome"] for f in body["markets"].values()} == {"off"}
+    doc = sd.documents({"SUGGESTIONS_SHOW": "on"}, [first, body], NOW + DAY + HOUR)[sd.IDEAS]
+    assert {m["id"] for m in doc["markets"]} == set(sm.SOURCES) and all(m["frames"] and m["daily"]["c"] for m in doc["markets"])
+    assert doc["setups"] == doc["watching"] == doc["results"] == [] and doc["open_count"] == 0
+    assert doc["how_it_works"] == sd.HOW_FREE
+
+
+def test_a_day_with_the_model_explains_the_model():
+    hub = Hub()
+    run_day(hub, Model({}))
+    assert sd.documents({"SUGGESTIONS_SHOW": "on"}, bodies(hub), NOW + HOUR)[sd.IDEAS]["how_it_works"] == sd.HOW
 
 
 def test_a_failed_run_says_only_what_kind_of_failure(monkeypatch):

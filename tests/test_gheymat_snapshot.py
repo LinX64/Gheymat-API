@@ -358,7 +358,8 @@ def test_seal_roundtrip_and_tamper():
     assert gs.open_envelope(env, sealer.payload_key, priv.public_key(), "v1/latest", max_age=None) == {"seq": 1, "rates": []}
     with pytest.raises(gs.EnvelopeError):
         gs.open_envelope(env, sealer.payload_key, priv.public_key(), "v1/instruments", max_age=None)
-    bad = dict(env, ciphertext=base64.b64encode(b"x" + base64.b64decode(env["ciphertext"])[1:]).decode())
+    sealed = base64.b64decode(env["ciphertext"])
+    bad = dict(env, ciphertext=base64.b64encode(bytes([sealed[0] ^ 1]) + sealed[1:]).decode())
     with pytest.raises(gs.EnvelopeError):
         gs.open_envelope(bad, sealer.payload_key, priv.public_key(), "v1/latest", max_age=None)
     with pytest.raises(gs.EnvelopeError):
