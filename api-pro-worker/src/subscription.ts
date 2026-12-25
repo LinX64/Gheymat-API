@@ -38,13 +38,21 @@ export async function syncSubscription(env: Env, storage: DurableObjectStorage, 
   const base = stored ?? own ?? issue?.record;
   if (!base) return null;
   const known = own?.status === "revoked" ? "revoked" : base.status;
+  const periodEnd = remote.current_period_end ?? remote.items?.data?.[0]?.current_period_end;
   const record: KeyRecord = {
     ...base,
     status: nextStatus(known, keyStatusFor(remote.status)),
     plan: planForPrice(env, remote) ?? base.plan,
+    cancelAtPeriodEnd: remote.cancel_at_period_end === true || typeof remote.cancel_at === "number",
+    ...(typeof periodEnd === "number" ? { periodEnd } : {}),
   };
   await storage.put("held", { hash, record });
-  const same = (other: KeyRecord | null) => other !== null && other.status === record.status && other.plan === record.plan;
+  const same = (other: KeyRecord | null) =>
+    other !== null &&
+    other.status === record.status &&
+    other.plan === record.plan &&
+    other.periodEnd === record.periodEnd &&
+    other.cancelAtPeriodEnd === record.cancelAtPeriodEnd;
   if (!same(stored) || (own && !same(own))) await putRecord(env, hash, record);
   if (mapped !== hash) await env.KEYS.put(`sub:${id}`, hash);
   return record;

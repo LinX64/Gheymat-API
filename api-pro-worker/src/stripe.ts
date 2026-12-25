@@ -60,6 +60,7 @@ export interface CheckoutInput {
   tier: Tier;
   useCase?: string;
   claimHash: string;
+  uid?: string;
 }
 
 export async function createCheckoutSession(env: Env, input: CheckoutInput, price: string): Promise<{ id: string; url: string }> {
@@ -73,6 +74,10 @@ export async function createCheckoutSession(env: Env, input: CheckoutInput, pric
   form.set("metadata[tier]", input.tier);
   form.set("metadata[claim_hash]", input.claimHash);
   form.set("subscription_data[metadata][tier]", input.tier);
+  if (input.uid) {
+    form.set("metadata[uid]", input.uid);
+    form.set("subscription_data[metadata][uid]", input.uid);
+  }
   if (input.useCase) form.set("metadata[useCase]", input.useCase);
   const session = (await call(env, "/checkout/sessions", {
     method: "POST",
@@ -98,7 +103,28 @@ export async function retrieveSession(env: Env, id: string): Promise<StripeSessi
 export interface StripeSubscription {
   id?: string;
   status?: string;
-  items?: { data?: { price?: { id?: string } }[] };
+  cancel_at_period_end?: boolean;
+  cancel_at?: number | null;
+  current_period_end?: number;
+  items?: { data?: { price?: { id?: string }; current_period_end?: number }[] };
+}
+
+export async function createPortalSession(env: Env, customer: string): Promise<string> {
+  const form = new URLSearchParams();
+  form.set("customer", customer);
+  form.set("return_url", `${env.SITE_URL}/api`);
+  const session = (await call(env, "/billing_portal/sessions", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  })) as { url?: unknown };
+  if (typeof session.url !== "string") throw new StripeError(502);
+  return session.url;
+}
+
+export async function retrieveCustomerEmail(env: Env, customer: string): Promise<string | null> {
+  const found = (await call(env, `/customers/${encodeURIComponent(customer)}`)) as { email?: unknown };
+  return typeof found.email === "string" ? found.email : null;
 }
 
 export async function retrieveSubscription(env: Env, id: string): Promise<StripeSubscription> {
