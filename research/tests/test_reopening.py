@@ -133,10 +133,31 @@ def test_the_clock_of_a_daily_value_is_found(clock, holds):
     assert found["holds"] is holds
 
 
-def test_one_bad_year_fails_the_clock_check():
+def test_a_steady_margin_does_not_fail_the_clock_check():
     inputs, world = made()
     inputs["daily"].loc["2022", "btc"] *= 1.02
-    assert not study.clock_check(inputs["daily"], world)["holds"]
+    found = study.clock_check(inputs["daily"], world)
+    assert found["holds"] and found["parts"]["2022"]["hour"] == 24
+
+
+@pytest.mark.parametrize("days", [-1, 1])
+def test_tether_dated_a_day_off_in_one_year_fails_the_clock_check(days):
+    inputs, world = made()
+    inputs["daily"].loc["2022", "usdt"] = inputs["daily"].usdt.shift(days)
+    found = study.clock_check(inputs["daily"], world)
+    assert not found["parts"]["2022"]["holds"] and not found["holds"]
+    assert found["parts"]["2024"]["holds"]
+
+
+def test_the_margin_is_the_median_of_the_days_around_and_not_of_the_day():
+    days = pd.date_range("2024-01-01", periods=40)
+    gap = pd.DataFrame({24: 0.02}, days)
+    gap.loc[days[20], 24] = 0.05
+    found = study.without_margin(gap)[24]
+    assert found[days[20]] == pytest.approx(0.03)
+    assert found.drop(days[20]).abs().max() == pytest.approx(0)
+    holed = gap.drop(days[5:30])
+    assert days[4] not in study.without_margin(holed).index
 
 
 def test_the_overlap_needs_near_values_and_enough_dates():
@@ -158,6 +179,15 @@ def test_closes_a_day_off_or_equal_fail_the_date_check():
     still = closes.copy()
     still.loc["2023-01-01":"2024-01-01", study.COINS] = 1.0
     assert not study.dates_check(still, flat)["holds"]
+
+
+def test_closes_a_day_late_in_one_month_show_in_the_table_by_month():
+    inputs, _ = made()
+    late = inputs["closes"].copy()
+    late.loc["2022-03", study.COINS] = late[study.COINS].shift(1)
+    assert study.dates_check(late, inputs["daily"])["holds"]
+    months = study.date_months(late, inputs["daily"])
+    assert [month for month, near in months.items() if min(near, key=near.get) != 0] == ["2022-03"]
 
 
 def test_saved_coins_in_another_unit_show_as_a_year_without_dates():

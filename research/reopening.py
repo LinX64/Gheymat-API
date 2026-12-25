@@ -32,6 +32,7 @@ WEIGHT, MAX_MOVE, EARLIER = 0.5, 0.25, 20
 BLOCK, DRAWS, SEED = 4, 10_000, 20261225
 STRICT, USUAL = 0.0025, 0.025
 CLOCK_HOURS, LATE_HOUR, NEAR, LATE_RATIO, YEAR_DATES = (18, 29), 33, 0.005, 1.5, 100
+MARGIN_DAYS, MARGIN_DATES = 15, 10
 MAX_AGE, OVERLAP_SHARE, OVERLAP_DATES = 3 * HOUR, 0.9, 60
 MIN_REOPENINGS, MIN_MOVING = 120, 0.8
 EXPECTED = 245
@@ -140,13 +141,19 @@ def at_local(index: pd.DatetimeIndex, hour: int) -> pd.DatetimeIndex:
     return (index + hour * HOUR).tz_localize(ZONE, ambiguous=True, nonexistent="shift_forward").tz_convert("UTC")
 
 
+def without_margin(gap: pd.DataFrame) -> pd.DataFrame:
+    days = gap.asfreq("D")
+    around = np.stack([days.shift(shift) for shift in range(-MARGIN_DAYS, MARGIN_DAYS + 1) if shift])
+    enough = np.isfinite(around).sum(axis=0) >= MARGIN_DATES
+    return (days - np.nanmedian(around, axis=0)).where(enough).dropna(how="all")
+
+
 def clock_check(daily: pd.DataFrame, world: pd.Series) -> dict:
     ratio = (daily.btc / daily.usdt).loc[FIRST:LAST].dropna()
-    distance = pd.DataFrame({
-        hour: np.abs(np.log(ratio / world.reindex(at_local(ratio.index, hour), method="ffill", tolerance=MAX_AGE)
-                            .to_numpy()))
+    distance = without_margin(pd.DataFrame({
+        hour: np.log(ratio / world.reindex(at_local(ratio.index, hour), method="ffill", tolerance=MAX_AGE).to_numpy())
         for hour in range(37)
-    })
+    })).abs()
     years = {str(year): part for year, part in distance.groupby(distance.index.year) if len(part) >= YEAR_DATES}
     parts = {"all": distance, "fridays": distance[distance.index.day_of_week == FRIDAY], **years}
     found = {}
@@ -172,6 +179,11 @@ def dates_check(closes: pd.DataFrame, daily: pd.DataFrame) -> dict:
     nearer = years[0] < years[[-1, 1]].min(axis=1)
     return {"holds": sorted(years.index) == list(range(FIRST.year, LAST.year + 1)) and bool(nearer.all()),
             "years": years.to_dict("index")}
+
+
+def date_months(closes: pd.DataFrame, daily: pd.DataFrame) -> dict:
+    distance = date_distances(closes, daily)
+    return distance.groupby(distance.index.get_level_values(0).strftime("%Y-%m")).mean().to_dict("index")
 
 
 def gain(plain: np.ndarray, made: np.ndarray) -> float:
@@ -234,18 +246,22 @@ def made_up(inputs: dict, world: pd.Series) -> dict:
     midnight = world.reindex(at_local(daily.index, 24), method="ffill", tolerance=MAX_AGE).to_numpy()
     saved = prices.reindex(index=daily.index, columns=daily.columns)
     saved["usdt"] = tether
-    saved["btc"] = saved.usdt * midnight
+    saved["btc"] = saved.usdt * midnight * 0.995
     dates = (points.index - pd.Timedelta("1min")).tz_convert(ZONE).tz_localize(None).normalize()
     return {"closes": prices.where(closes.notna()), "daily": saved.where(daily.notna()),
             "points": pd.Series(tether.reindex(dates).to_numpy(), points.index)}
 
 
-def decide(inputs: dict, world: pd.Series, expected: int) -> dict:
+def checks_of(inputs: dict, world: pd.Series) -> dict:
     found, clock = counts(inputs), clock_check(inputs["daily"], world)
-    checks = {"clock": clock, "overlap": overlap_check(inputs["daily"].usdt, inputs["points"], clock["hour"]),
-              "dates": dates_check(inputs["closes"], inputs["daily"]),
-              "enough": {"holds": found["reopenings"] >= MIN_REOPENINGS and found["moving"] >= MIN_MOVING, **found}}
-    if found["reopenings"] != expected or not all(check["holds"] for check in checks.values()):
+    return {"clock": clock, "overlap": overlap_check(inputs["daily"].usdt, inputs["points"], clock["hour"]),
+            "dates": dates_check(inputs["closes"], inputs["daily"]),
+            "enough": {"holds": found["reopenings"] >= MIN_REOPENINGS and found["moving"] >= MIN_MOVING, **found}}
+
+
+def decide(inputs: dict, world: pd.Series, expected: int) -> dict:
+    checks = checks_of(inputs, world)
+    if checks["enough"]["reopenings"] != expected or not all(check["holds"] for check in checks.values()):
         return {"scored": False, "checks": checks}
     return {"scored": True, "checks": checks, **study(inputs["closes"], inputs["daily"].usdt)}
 
@@ -256,10 +272,12 @@ def main(step: str) -> None:
     if step == "count":
         return
     world, expected = world_bitcoin(), EXPECTED
+    found = {"step": step, "months": date_months(inputs["closes"], inputs["daily"])}
     if step != "run":
+        found["real checks"] = checks_of(inputs, world)
         inputs = made_up(inputs, world)
         expected = counts(inputs)["reopenings"]
-    found = {"step": step, **decide(inputs, world, expected)}
+    found |= decide(inputs, world, expected)
     for name, key in KEYS.items():
         folder = Path(".study-out", name)
         folder.mkdir(parents=True)

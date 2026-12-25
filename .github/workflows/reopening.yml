@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
-      STEP: "off"
+      STEP: "rehearse"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,8 +46,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=reopening-run-owner" --jq .total_count)" = 0
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=reopening-run-study" --jq .total_count)" = 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=reopening-repaired-run-owner" --jq .total_count)" = 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=reopening-repaired-run-study" --jq .total_count)" = 0
 
       - name: Study
         id: study
@@ -56,14 +56,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_OWNER_PUBKEY: ${{ secrets.GHEYMAT_OWNER_PUBKEY }}
-          STUDY_PUBKEY: qxEP3D1wEIOYvq3SXxy41vTeJajhTLtoUsDV/o474yI=
+          STUDY_PUBKEY: siiyUzuU71j2nrqT7BlK3l7AVJrwStM1Blg7KIlmukg=
         run: python research/reopening.py "$STEP"
 
       - name: Keep the owner's sealed result
         if: ${{ !cancelled() && steps.study.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reopening-${{ env.STEP }}-owner
+          name: reopening-repaired-${{ env.STEP }}-owner
           path: .study-out/owner/result.bin
           retention-days: 90
           include-hidden-files: true
@@ -73,7 +73,7 @@ jobs:
         if: ${{ !cancelled() && steps.study.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reopening-${{ env.STEP }}-study
+          name: reopening-repaired-${{ env.STEP }}-study
           path: .study-out/study/result.bin
           retention-days: 1
           include-hidden-files: true
