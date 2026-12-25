@@ -31,21 +31,21 @@
     "text": [
       "Times are whole seconds since 1970 in UTC. An hour candle has a start time t (a multiple of 3600) and open, high, low, close and volume. Its end is t + 3600.",
       "A suggestion has id, market, side (buy or sell), price (the last close when it was made), entry_low, entry_high, stop, targets (nearest first), made, until (a whole hour).",
-      "as_of is the end of the newest stored candle of the market. The hours that count start at made rounded up to a whole hour. An hour counts when its end is at most until. Go through them in order and stop at the first one whose end is after as_of.",
+      "as_of is the time at which the newest daily run started, rounded down to a whole hour. It is the same for all markets, so a market whose prices stop coming runs into the missing hour rule. The hours that count start at made rounded up to a whole hour. An hour counts when its end is at most until. Go through them in order and stop at the first one whose end is after as_of.",
       "The fill price is the worst edge of the entry zone: entry_high for a buy, entry_low for a sell. Only the first target is used. Stop reached: low <= stop for a buy, high >= stop for a sell. Target reached: high >= target for a buy, low <= target for a sell.",
       "Before entry, the zone trades in an hour when low <= entry_high and high >= entry_low. That hour is the entry hour. If the stop is reached in the entry hour, the suggestion closes at the stop price with reason stop. A target reached in the entry hour is ignored.",
-      "Before entry, when the zone does not trade in an hour but the stop or the target is reached in it, the suggestion ends as never_entered with that hour's end as its closing time.",
+      "Before entry, when the zone does not trade in an hour but the stop or the target is reached in it, the suggestion ends as never_entered with that hour's end as its closing time. One case is different: when the stop is reached and price was beyond the near edge of the zone when the suggestion was made (price > entry_high for a buy, price < entry_low for a sell), price jumped over the zone. Then that hour is the entry hour and the suggestion closes at the stop price with reason stop.",
       "In the hours after the entry hour the stop is looked at first: when it is reached the exit price is the stop, or the open when the open is already worse than the stop, with reason stop. Otherwise, when the target is reached, the exit price is the target, never better, with reason target. Both in one hour is therefore a stop.",
       "When all counting hours are done and until <= as_of: without entry it is never_entered, closing time until. With entry it closes at the close of the last counting hour, closing time until, reason expired.",
       "Until then it is waiting (not entered) or running (entered). A missing hour stops the walk in the same state, unless as_of is at least gap_hours * 3600 after the end of the missing hour. Then it is closed as if the stop was reached: exit price is the stop, reason unknown, closing time is the end of the missing hour, and without an earlier entry the missing hour is the entry hour.",
       "The closing time of a stop or a target is the end of its hour.",
       "Costs per unit = side * (fill + exit), and for a sell also sell_per_day * fill * (closing time - start of the entry hour) / 86400.",
-      "The costs of a market named in costs_by_market replace the general ones.",
+      "The costs of a market named in costs_by_market replace all the general ones.",
       "sign is 1 for a buy and -1 for a sell. gain = sign * (exit - fill) - costs. r = gain / |fill - stop|. change_percent = 100 * gain / fill. A closed suggestion is won when r > 0.",
       "Summary: made, closed, running, waiting, never_entered, total (sum of r), mean, hit_rate (won / closed) and worst_fall: the largest drop of the running sum of r below its highest earlier value, which starts at 0, in order of closing time and then id. With nothing closed, mean and hit_rate are null.",
       "return_percent = risk_percent * total and worst_fall_percent = risk_percent * worst_fall.",
       "Holding a market: 100 * (last close / first close - 1 - 2 * side), with the closes from the hour that ends at the first made time rounded down to a whole hour until as_of. Its worst fall is the largest percent drop of those closes below their highest earlier value.",
-      "Withdrawn suggestions are scored like all others. The last results are poor when at least 'recent' are closed and the sum of r of the last 'recent' ones is below 0."
+      "A result that is closed or never_entered is stored on the day it is found and is not calculated again. Withdrawn suggestions are scored like all others. The last results are poor when at least 'recent' are closed and the sum of r of the last 'recent' ones is below 0."
     ]
   },
   "random": {
@@ -55,7 +55,7 @@
       "The slots are the times at which the record made its decisions, in ascending order, for which slot + (until - made) <= as_of and the hour candle that ends at the slot rounded down to a whole hour is stored. Its close is the slot price. n is the number of slots.",
       "For k = 0 .. draws - 1: u is the sha256 of the text id:k read as one hexadecimal number. The slot is number u mod n, counted from 0. The side is buy when (u // n) mod 2 is 0, otherwise sell.",
       "Each level is moved as x = level / price of the suggestion. With the same side the new level is slot price * x, with the other side slot price * (2 - x), and the two entry edges change places.",
-      "The random entry is made at the slot, ends at slot + (until - made) rounded down to a whole hour, and is scored by the same rules. The random result is the mean r of the closed draws, or 0 when none is closed or n is 0. The edge of a suggestion is its r minus its random result."
+      "The random entry is made at the slot with the slot price as its price, ends at slot + (until - made) rounded down to a whole hour, and is scored by the same rules. The random result is the mean r of the closed draws, or 0 when none is closed or n is 0. The edge of a suggestion is its r minus its random result."
     ]
   },
   "gate": {
@@ -66,7 +66,7 @@
     "seed": 20261225,
     "error": 0.05,
     "text": [
-      "Day 0 is the UTC date of the first decision of the record. Look number i is at 00:00 UTC, look_days[i] days after day 0. It uses the suggestions with closing time at or before that moment. The looks are fixed: none is added, moved or repeated.",
+      "Day 0 is the UTC date of the first decision of the record. Look number i is at 00:00 UTC, look_days[i] days after day 0. It uses the suggestions with closing time at or before that moment. It is taken by the first daily run that starts at least gap_hours later, so that every missing hour before the look is settled. For the random entries as_of is the moment of the look. The looks are fixed and stored: none is added, moved or repeated.",
       "All markets of one decision day are one unit. For each day from day 0 up to the day before the look: the sum of r, the sum of edges and the number of closed suggestions that were made on that UTC day.",
       "Resampling: rng = Python random.Random(seed), a new one for each interval. With n days, one draw is rng.choices(range(n - block_days + 1), k = ceil(n / block_days)). The blocks of block_days following days are put one after another and cut after n days. The value is the sum divided by the number. A draw with number 0 is left out.",
       "The values are sorted. The limits are the quantiles tail and 1 - tail with linear interpolation at position (count - 1) * q. tail = error / number of looks / 2, so that all looks together keep a 95% level. The plain 95% interval (tail 0.025) is reported next to it.",

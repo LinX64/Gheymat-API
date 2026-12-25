@@ -41,7 +41,7 @@ CASES = [
     ([(103, 111, 101, 110), HOLD, (103, 111, 103, 110)], ("closed", "target", 111.0, 0, 3)),
     ([(103, 111, 101, 110)], ("running", None, None, 0, None)),
     ([AWAY, (105, 111, 104, 110), IN], ("never_entered", None, None, None, 2)),
-    ([AWAY, (98, 98, 95, 96), IN], ("never_entered", None, None, None, 2)),
+    ([AWAY, (98, 98, 95, 96), IN], ("closed", "stop", 95.0, 1, 2)),
     ([AWAY] * 24, ("never_entered", None, None, None, 24)),
     ([AWAY] * 23, ("waiting", None, None, None, None)),
     ([AWAY, IN, *[HOLD] * 22], ("closed", "expired", 103, 1, 24)),
@@ -66,6 +66,11 @@ def test_what_happens_to_a_suggestion(rows, expected, side):
         assert found["entered"] == START + entered * H
     if leave is not None:
         assert found["exit"] == (leave if side == "buy" else 200 - leave)
+
+
+def test_a_stop_reached_from_the_other_side_of_the_zone_is_no_entry():
+    below = idea(price=97.0)
+    assert ss.score(below, hours((97, 98, 95, 96), IN)) == {"state": "never_entered", "closed_at": START + H}
 
 
 def test_costs_come_off_a_win_and_add_to_a_loss():
@@ -157,7 +162,7 @@ def test_holding_pays_two_sides_and_reports_its_worst_fall():
 
 def test_random_entries_keep_distance_and_duration():
     same = ss.moved(idea(price=100.0), START + 5, 200.0, "buy")
-    assert same == {"market": "x", "side": "buy", "entry_low": 198.0, "entry_high": 202.0, "stop": 190.0,
+    assert same == {"market": "x", "side": "buy", "price": 200.0, "entry_low": 198.0, "entry_high": 202.0, "stop": 190.0,
                     "targets": [pytest.approx(222.0)], "made": START + 5, "until": START + 24 * H}
     other = ss.moved(idea(price=100.0), START, 200.0, "sell")
     assert other["entry_low"] == 198.0 and other["entry_high"] == 202.0
@@ -251,17 +256,17 @@ def gate_at(days, count=230, value=0.5, looks=()):
 
 
 def test_the_gate_only_looks_on_the_written_days():
-    early = gate_at(364.9)
+    early = gate_at(367.9)
     assert early["state"] == "recording" and early["looks"] == [] and early["paused"] is False
     assert early["next_look"] == ss.iso_day(START + 365 * ss.DAY)
-    found = gate_at(365)
+    found = gate_at(368)
     assert found["state"] == "passed" and [x["day"] for x in found["looks"]] == [365]
     assert found["next_look"] == ss.iso_day(START + 730 * ss.DAY)
 
 
 def test_the_gate_fails_for_good_after_the_last_look():
-    assert gate_at(1094, count=5)["state"] == "recording"
-    found = gate_at(1095, count=5)
+    assert gate_at(1097, count=5)["state"] == "recording"
+    found = gate_at(1098, count=5)
     assert found["state"] == "failed" and found["next_look"] is None and len(found["looks"]) == 3
     assert gate_at(800, value=-0.5)["paused"] is True
 

@@ -67,6 +67,9 @@ def before_entry(idea: dict, candle, t: int) -> dict | None:
         if reached(idea, candle, idea["stop"], stop=True):
             return closed(idea, t, idea["stop"], t + HOUR, "stop")
         return {"state": "running", "entered": t}
+    beyond = idea["price"] > idea["entry_high"] if idea["side"] == "buy" else idea["price"] < idea["entry_low"]
+    if beyond and reached(idea, candle, idea["stop"], stop=True):
+        return closed(idea, t, idea["stop"], t + HOUR, "stop")
     if reached(idea, candle, idea["stop"], stop=True) or reached(idea, candle, idea["targets"][0], stop=False):
         return {"state": "never_entered", "closed_at": t + HOUR}
     return None
@@ -149,7 +152,7 @@ def moved(idea: dict, slot: float, price: float, side: str) -> dict:
         return price * (x if same else 2 - x)
 
     edges = sorted((level(idea["entry_low"]), level(idea["entry_high"])))
-    return {"market": idea["market"], "side": side, "entry_low": edges[0], "entry_high": edges[1], "stop": level(idea["stop"]),
+    return {"market": idea["market"], "side": side, "price": price, "entry_low": edges[0], "entry_high": edges[1], "stop": level(idea["stop"]),
             "targets": [level(idea["targets"][0])], "made": slot, "until": whole_hour(slot + idea["until"] - idea["made"])}
 
 
@@ -233,7 +236,7 @@ def gate(ideas: list[dict], results: list[dict], candles: dict, slots: dict, now
     done = in_order(ideas, results)
     for days in GATE["look_days"][len(looks):]:
         moment = start + days * DAY
-        if now < moment:
+        if now < moment + SCORE["gap_hours"] * HOUR:
             break
         edges = {i["id"]: random_result(i, known_at(candles[i["market"]], moment), slots[i["market"]], moment)
                  for i, r in done if r["closed_at"] <= moment}
