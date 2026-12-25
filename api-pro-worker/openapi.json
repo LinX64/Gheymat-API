@@ -561,7 +561,7 @@
             }
           },
           "409": {
-            "description": "`subscription_active`: the subscription still renews, cancel it first. `order_open`: a paid checkout has not been claimed, contact support.",
+            "description": "`subscription_active`: the subscription still renews, cancel it first. `order_open`: a paid checkout has not been claimed, get the key first (`POST /v1/account/key`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -777,7 +777,7 @@
           "account"
         ],
         "summary": "Replace the key",
-        "description": "The old key stops working; usage, limit and the IP list stay. The new key is shown once. Keys are cached for up to 60 seconds, so the old key can work for that long.",
+        "description": "The old key stops working; usage, limit and the IP list stay. The new key is shown once. Keys are cached for up to 60 seconds, so the old key can work for that long. When the account has a paid checkout without a key (`paidOrder`), this issues that key.",
         "security": [
           {
             "firebaseAuth": []
@@ -1860,7 +1860,8 @@
           "trial",
           "ips",
           "yourIp",
-          "canManageBilling"
+          "canManageBilling",
+          "paidOrder"
         ],
         "properties": {
           "email": {
@@ -1998,6 +1999,9 @@
             ]
           },
           "canManageBilling": {
+            "type": "boolean"
+          },
+          "paidOrder": {
             "type": "boolean"
           }
         }

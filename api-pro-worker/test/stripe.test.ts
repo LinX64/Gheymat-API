@@ -828,7 +828,10 @@ describe("subscription updates", () => {
     const { hash } = await provision(env, "pro");
     stripe({ status: "past_due" });
     failPutOnce(kvOf(env), "key:");
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     expect((await webhook(env, event("evt_w"))).status).toBe(500);
+    expect(log.mock.calls).toEqual([["webhook_failed Error"]]);
+    log.mockRestore();
     expect(kvOf(env).data.has("evt:evt_w")).toBe(false);
     expect((await webhook(env, event("evt_w"))).status).toBe(200);
     expect(record(env, hash).status).toBe("disabled");

@@ -136,7 +136,7 @@ export interface StripeSubscription {
 export async function createPortalSession(env: Env, customer: string): Promise<string> {
   const form = new URLSearchParams();
   form.set("customer", customer);
-  form.set("return_url", `${env.SITE_URL}/api`);
+  form.set("return_url", `${env.SITE_URL}/account`);
   const session = (await call(env, "/billing_portal/sessions", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },

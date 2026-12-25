@@ -1,7 +1,7 @@
 import { accountOperation, trialKeyOperation, type AccountCall, type AccountRecord } from "./accounts";
 import { decodeBase64, encodeBase64 } from "./b64";
 import type { Env } from "./env";
-import { getRecord, isTier, newKey, sha256Hex, type KeyOp, type KeyRecord, type KeyResult, type Outcome, type Tier } from "./keys";
+import { getRecord, isTier, newKey, refuse, sha256Hex, type KeyOp, type KeyRecord, type KeyResult, type Outcome, type Tier } from "./keys";
 import { constantTimeEqual, retrieveSession, StripeError } from "./stripe";
 import { keyOperation, syncSubscription, type Held } from "./subscription";
 
@@ -20,7 +20,14 @@ interface Pending {
   settled: boolean;
 }
 
+export interface PaidOrder {
+  subscription: string;
+  plan: Tier;
+  customer: string;
+}
+
 const ACTIVE = ["active", "trialing"];
+const PAID = ["paid", "no_payment_required"];
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const REGISTER_TTL_MS = 2 * PENDING_TTL_MS;
 export const LOCK_TTL_MS = 365 * PENDING_TTL_MS;
@@ -57,6 +64,37 @@ async function openKey(nonce: string, sealed: string): Promise<string> {
   return new TextDecoder().decode(plain);
 }
 
+export async function paidOrder(env: Env, sessionId: string, uid: string): Promise<PaidOrder | null> {
+  let session: Awaited<ReturnType<typeof retrieveSession>>;
+  try {
+    session = await retrieveSession(env, sessionId);
+  } catch (error) {
+    if (error instanceof StripeError && error.status === 404) return null;
+    throw error;
+  }
+  const subscription = typeof session.subscription === "object" ? session.subscription : null;
+  const plan = session.metadata?.tier;
+  if (session.status !== "complete" || !PAID.includes(session.payment_status ?? "") || session.metadata?.uid !== uid) return null;
+  if (typeof subscription?.id !== "string" || !ACTIVE.includes(subscription.status ?? "")) return null;
+  if (!isTier(plan) || typeof session.customer !== "string") return null;
+  return { subscription: subscription.id, plan, customer: session.customer };
+}
+
+function held(key: string, hash: string, order: PaidOrder, uid?: string): Held {
+  return {
+    hash,
+    record: {
+      plan: order.plan,
+      status: "active",
+      stripeCustomer: order.customer,
+      stripeSubscription: order.subscription,
+      created: Math.floor(Date.now() / 1000),
+      hint: key.slice(-4),
+      ...(uid ? { uid } : {}),
+    },
+  };
+}
+
 export class ClaimSession {
   private state: DurableObjectState;
   private env: Env;
@@ -81,6 +119,10 @@ export class ClaimSession {
     if (pathname === "/key") {
       const { subscription, op } = (await request.json()) as { subscription: string; op: KeyOp };
       return Response.json(await this.queue(() => keyOperation(this.env, this.state.storage, subscription, op)));
+    }
+    if (pathname === "/recover") {
+      const { sessionId, uid } = (await request.json()) as { sessionId: string; uid: string };
+      return Response.json(await this.queue(() => this.recover(sessionId, uid)));
     }
     if (pathname === "/trial-key") {
       const { op } = (await request.json()) as { op: KeyOp };
@@ -151,7 +193,7 @@ export class ClaimSession {
       return { status: 503, body: { error: "data_unavailable" } };
     }
     if (!constantTimeEqual(session.metadata?.claim_hash ?? "", nonceHash)) return { status: 403, body: { error: "forbidden" } };
-    if (session.status !== "complete" || !["paid", "no_payment_required"].includes(session.payment_status ?? "")) {
+    if (session.status !== "complete" || !PAID.includes(session.payment_status ?? "")) {
       return { status: 402, body: { error: "payment_required" } };
     }
     const subscription = typeof session.subscription === "object" && session.subscription !== null ? session.subscription : null;
@@ -179,6 +221,34 @@ export class ClaimSession {
     return this.settle(issued, key);
   }
 
+  private async recover(sessionId: string, uid: string): Promise<Outcome<{ key: string }> | null> {
+    const order = await paidOrder(this.env, sessionId, uid);
+    if (order === null) return null;
+    const existing = await callSync(this.env.CLAIM, order.subscription);
+    if (existing !== null && (existing.uid !== uid || existing.status === "revoked")) return null;
+    await this.state.storage.put("claimed", true);
+    await this.state.storage.delete("pending");
+    const key = newKey();
+    const hash = await sha256Hex(key);
+    const issue = held(key, hash, order, uid);
+    if (existing === null) {
+      const record = await callSync(this.env.CLAIM, order.subscription, issue);
+      if (record === null || record.status === "revoked") return refuse(503, "data_unavailable");
+    } else {
+      const rotated = await callKeyOp(this.env.CLAIM, order.subscription, {
+        type: "rotate",
+        uid,
+        hash,
+        hint: key.slice(-4),
+        created: issue.record.created,
+      });
+      if (!rotated.ok) return rotated;
+    }
+    const attached = await callAccountOp(this.env.CLAIM, uid, { op: "attach", hash });
+    if (!attached.ok) return attached;
+    return { ok: true, key };
+  }
+
   private async replaced(subscription: string, hash: string): Promise<boolean> {
     const current = await this.env.KEYS.get(`sub:${subscription}`);
     if (current === null || current === hash) return false;
@@ -187,18 +257,7 @@ export class ClaimSession {
 
   private async settle(pending: Pending, key: string): Promise<ClaimOutcome> {
     const hash = await sha256Hex(key);
-    const issue: Held = {
-      hash,
-      record: {
-        plan: pending.plan,
-        status: "active",
-        stripeCustomer: pending.customer,
-        stripeSubscription: pending.subscription,
-        created: Math.floor(Date.now() / 1000),
-        hint: key.slice(-4),
-        ...(pending.uid ? { uid: pending.uid } : {}),
-      },
-    };
+    const issue = held(key, hash, pending, pending.uid);
     const record = await callSync(this.env.CLAIM, pending.subscription, issue).catch(() => null);
     if (!record) return { status: 503, body: { error: "data_unavailable" } };
     if (pending.uid) await callAccountOp(this.env.CLAIM, pending.uid, { op: "attach", hash });
@@ -210,6 +269,12 @@ export class ClaimSession {
 export async function callClaim(ns: DurableObjectNamespace, sessionId: string, nonce: string): Promise<Response> {
   const stub = ns.get(ns.idFromName(sessionId));
   return stub.fetch("https://claim.internal/", { method: "POST", body: JSON.stringify({ sessionId, nonce }) });
+}
+
+export async function callRecover(ns: DurableObjectNamespace, sessionId: string, uid: string): Promise<Outcome<{ key: string }> | null> {
+  const stub = ns.get(ns.idFromName(sessionId));
+  const res = await stub.fetch("https://claim.internal/recover", { method: "POST", body: JSON.stringify({ sessionId, uid }) });
+  return (await res.json()) as Outcome<{ key: string }> | null;
 }
 
 export async function callKeyOp(ns: DurableObjectNamespace, subscription: string, op: KeyOp): Promise<KeyResult> {

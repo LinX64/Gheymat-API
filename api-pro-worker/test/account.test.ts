@@ -664,3 +664,178 @@ describe("account key changes", () => {
     expect(Object.keys(doc.paths).filter((path) => path.startsWith("/v1/account"))).toEqual([]);
   });
 });
+
+const SESSION = "/v1/checkout/sessions/cs_test_abcdefgh";
+
+async function paidSession(overrides: Record<string, unknown> = {}) {
+  return {
+    status: "complete",
+    payment_status: "paid",
+    customer: "cus_2",
+    subscription: { id: "sub_2", status: "active" },
+    metadata: { claim_hash: await sha256Hex(NONCE), tier: "pro", uid: "uid-1" },
+    ...overrides,
+  };
+}
+
+async function abandonedCheckout(withTrial = true) {
+  const setup = await accountSetup();
+  const token = await setup.as();
+  delete stripeRoutes[SESSION];
+  const trial = withTrial ? await trialKey(setup.env, setup.deps, token) : "";
+  expect((await checkout(setup.env, setup.deps, token)).status).toBe(200);
+  stripeRoutes[SESSION] = await paidSession();
+  return { ...setup, token, trial };
+}
+
+function claim(env: Env, deps: Deps) {
+  return call(env, deps, "POST", "/checkout/claim", undefined, { session_id: "cs_test_abcdefgh", nonce: NONCE });
+}
+
+async function paidOrderOf(env: Env, deps: Deps, token: string) {
+  const res = await call(env, deps, "GET", "/account", token);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { paidOrder: boolean }).paidOrder;
+}
+
+async function newKeyOf(res: Response) {
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { key: string };
+  expect(Object.keys(body)).toEqual(["key"]);
+  return body.key;
+}
+
+const dataStatus = async (env: Env, deps: Deps, key: string) => (await handle(api("/v1/rates", key), env, deps)).status;
+
+function activeRecords(env: Env) {
+  return [...env.KEYS.data.entries()]
+    .filter(([name]) => name.startsWith("key:"))
+    .map(([, value]) => JSON.parse(value) as { status: string; stripeSubscription: string })
+    .filter((record) => record.stripeSubscription === "sub_2" && record.status === "active");
+}
+
+describe("paid order without a key", () => {
+  afterEach(() => {
+    delete stripeRoutes[SESSION];
+  });
+
+  it("issues the key from the dashboard, ends the trial key and refuses a late claim", async () => {
+    const { env, deps, token, trial } = await abandonedCheckout();
+    expect(await paidOrderOf(env, deps, token)).toBe(true);
+    const key = await newKeyOf(await call(env, deps, "POST", "/account/key", token));
+    expect(await dataStatus(env, deps, key)).toBe(200);
+    expect(await dataStatus(env, deps, trial)).toBe(403);
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: { tier: "pro", status: "active" }, paidOrder: false });
+    await expectError(await claim(env, deps), 410, "already_claimed");
+    expect(await dataStatus(env, deps, key)).toBe(200);
+    expect(activeRecords(env)).toHaveLength(1);
+  });
+
+  it("works for a buyer without a trial", async () => {
+    const { env, deps, token } = await abandonedCheckout(false);
+    const key = await newKeyOf(await call(env, deps, "POST", "/account/key", token));
+    expect(await dataStatus(env, deps, key)).toBe(200);
+  });
+
+  it("keeps one active key when the claim could not attach it", async () => {
+    const { env, deps, token, trial } = await abandonedCheckout();
+    failPutOnce(env.KEYS, `key:${await sha256Hex(trial)}`);
+    expect((await claim(env, deps)).status).toBe(503);
+    expect(await paidOrderOf(env, deps, token)).toBe(true);
+    const key = await newKeyOf(await call(env, deps, "POST", "/account/key", token));
+    expect(await dataStatus(env, deps, key)).toBe(200);
+    expect(activeRecords(env)).toHaveLength(1);
+    await expectError(await claim(env, deps), 410, "already_claimed");
+  });
+
+  it("refuses a late claim whose first attempt never stored its key", async () => {
+    const { env, deps, token } = await abandonedCheckout();
+    failPutOnce(env.KEYS, "key:");
+    expect((await claim(env, deps)).status).toBe(503);
+    const key = await newKeyOf(await call(env, deps, "POST", "/account/key", token));
+    await expectError(await claim(env, deps), 410, "already_claimed");
+    expect(await dataStatus(env, deps, key)).toBe(200);
+  });
+
+  it("leaves only one of two concurrent keys working", async () => {
+    const { env, deps, token } = await abandonedCheckout();
+    const both = await Promise.all([call(env, deps, "POST", "/account/key", token), call(env, deps, "POST", "/account/key", token)]);
+    const keys = await Promise.all(both.map(newKeyOf));
+    const statuses = await Promise.all(keys.map((key) => dataStatus(env, deps, key)));
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    expect(activeRecords(env)).toHaveLength(1);
+  });
+
+  it("recovers a second purchase after a cancelled one", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key: first, hash } = await provision(env, "pro");
+    const token = await as();
+    await call(env, deps, "POST", "/account/link", token, { key: first });
+    const stored = JSON.parse(env.KEYS.data.get(`key:${hash}`) ?? "{}");
+    await env.KEYS.put(`key:${hash}`, JSON.stringify({ ...stored, status: "revoked" }));
+    expect((await checkout(env, deps, token)).status).toBe(200);
+    stripeRoutes[SESSION] = await paidSession();
+    const key = await newKeyOf(await call(env, deps, "POST", "/account/key", token));
+    expect(await dataStatus(env, deps, key)).toBe(200);
+  });
+
+  it.each([
+    ["an open checkout", { status: "open", payment_status: "unpaid" }],
+    ["an expired checkout", { status: "expired", payment_status: "unpaid" }],
+    ["an unpaid checkout", { payment_status: "unpaid" }],
+    ["a cancelled subscription", { subscription: { id: "sub_2", status: "canceled" } }],
+    ["another account's checkout", { metadata: { tier: "pro", uid: "uid-2" } }],
+  ])("keeps the present answers for %s", async (_name, overrides) => {
+    const { env, deps, token, trial, as, calls } = await abandonedCheckout();
+    stripeRoutes[SESSION] = await paidSession(overrides);
+    expect(await paidOrderOf(env, deps, token)).toBe(false);
+    const next = await newKeyOf(await call(env, deps, "POST", "/account/key", token));
+    expect(await dataStatus(env, deps, next)).toBe(200);
+    expect(await dataStatus(env, deps, trial)).toBe(403);
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: { tier: "trial" } });
+    expect(calls.filter((c) => c.url.endsWith("/expire"))).toHaveLength(0);
+    await expectError(await call(env, deps, "POST", "/account/key", await as("uid-9", "z@example.com")), 409, "no_key");
+  });
+
+  it("answers no_key for an unpaid checkout without a trial", async () => {
+    const { env, deps, token } = await abandonedCheckout(false);
+    stripeRoutes[SESSION] = await paidSession({ status: "open", payment_status: "unpaid" });
+    await expectError(await call(env, deps, "POST", "/account/key", token), 409, "no_key");
+  });
+
+  it("never replaces a key that belongs to nobody or was revoked", async () => {
+    const { env, deps, token } = await abandonedCheckout(false);
+    const hash = "a".repeat(64);
+    const record = { plan: "pro", status: "active", stripeCustomer: "cus_2", stripeSubscription: "sub_2", created: 1 };
+    await env.KEYS.put(`key:${hash}`, JSON.stringify(record));
+    await env.KEYS.put("sub:sub_2", hash);
+    expect(await paidOrderOf(env, deps, token)).toBe(false);
+    await expectError(await call(env, deps, "POST", "/account/key", token), 409, "no_key");
+    await env.KEYS.put(`key:${hash}`, JSON.stringify({ ...record, uid: "uid-1", status: "revoked" }));
+    expect(await paidOrderOf(env, deps, token)).toBe(false);
+    await expectError(await call(env, deps, "POST", "/account/key", token), 409, "no_key");
+    expect(activeRecords(env)).toHaveLength(0);
+  });
+
+  it("changes nothing while Stripe is down", async () => {
+    const { env, deps, token, trial } = await abandonedCheckout();
+    stubFetch([feed(), (url) => (url.includes("/v1/checkout/sessions/") ? new Response("x", { status: 500 }) : null), stripe]);
+    expect(await paidOrderOf(env, deps, token)).toBe(false);
+    await expectError(await call(env, deps, "POST", "/account/key", token), 503, "data_unavailable");
+    expect(await dataStatus(env, deps, trial)).toBe(200);
+  });
+
+  it("returns billing to the account page and shows no renewal date for a paused key", async () => {
+    const { env, deps, as, calls } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    const token = await as();
+    await call(env, deps, "POST", "/account/link", token, { key });
+    await call(env, deps, "POST", "/account/billing", token);
+    const form = new URLSearchParams(String(calls.find((c) => c.url.endsWith("/v1/billing_portal/sessions"))?.init?.body));
+    expect(form.get("return_url")).toBe(`${ORIGIN}/account`);
+    await withSubscription({ ...ACTIVE_SUB_1, status: "past_due" }, async () => {
+      await callSync(env.CLAIM, "sub_1");
+    });
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: { status: "past_due", renewsAt: null, endsAt: null } });
+  });
+});

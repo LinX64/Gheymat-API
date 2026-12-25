@@ -1,5 +1,5 @@
 import { normaliseEmail, type AccountRecord } from "./accounts";
-import { callAccountOp, callKeyOp, callTrialKeyOp } from "./claim";
+import { callAccountOp, callKeyOp, callRecover, callTrialKeyOp, paidOrder } from "./claim";
 import type { Deps, Env } from "./env";
 import { KeyUnavailable, verifyIdToken, type VerifiedUser } from "./firebase";
 import { fail, json, readCapped } from "./http";
@@ -64,9 +64,21 @@ async function currentRecord(env: Env, account: AccountRecord): Promise<KeyRecor
   return account.keyHash === null ? null : getRecord(env, account.keyHash);
 }
 
-export async function hasPaidKey(env: Env, uid: string): Promise<boolean> {
-  const record = await currentRecord(env, await readAccount(env, uid));
+function isPaid(record: KeyRecord | null): boolean {
   return record !== null && record.plan !== "trial" && record.status !== "revoked";
+}
+
+export async function hasPaidKey(env: Env, uid: string): Promise<boolean> {
+  return isPaid(await currentRecord(env, await readAccount(env, uid)));
+}
+
+async function canRecover(env: Env, uid: string, account: AccountRecord, record: KeyRecord | null): Promise<boolean> {
+  if (!account.checkout || isPaid(record)) return false;
+  const order = await paidOrder(env, account.checkout, uid);
+  if (order === null) return false;
+  const hash = await env.KEYS.get(`sub:${order.subscription}`);
+  const issued = hash === null ? null : await getRecord(env, hash);
+  return issued === null || (issued.uid === uid && issued.status !== "revoked");
 }
 
 function planView(record: KeyRecord) {
@@ -74,7 +86,7 @@ function planView(record: KeyRecord) {
   return {
     tier: record.plan,
     status: PLAN_STATUS[record.status],
-    renewsAt: ending ? null : iso(record.periodEnd),
+    renewsAt: ending || record.status === "disabled" ? null : iso(record.periodEnd),
     endsAt: ending ? iso(record.periodEnd) : null,
   };
 }
@@ -108,6 +120,7 @@ async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string 
     ips: record?.ips ?? [],
     yourIp: ip,
     canManageBilling: Boolean(record?.stripeCustomer),
+    paidOrder: await canRecover(env, user.uid, account, record).catch(() => false),
   };
 }
 
@@ -155,6 +168,10 @@ async function runKeyOp(env: Env, uid: string, record: KeyRecord | null, op: Key
 async function rotateKey(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
   const account = await readAccount(env, user.uid);
   const current = await currentRecord(env, account);
+  if (account.checkout && !isPaid(current)) {
+    const recovered = await callRecover(env.CLAIM, account.checkout, user.uid);
+    if (recovered !== null) return recovered.ok ? json(200, { key: recovered.key }, cors) : fail(recovered.status, recovered.error, cors);
+  }
   if (current === null) return fail(409, "no_key", cors);
   const key = newKey();
   const hash = await sha256Hex(key);
