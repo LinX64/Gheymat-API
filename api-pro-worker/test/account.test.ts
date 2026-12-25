@@ -546,6 +546,19 @@ describe("account key changes", () => {
     }
   });
 
+  it("still opens billing after the subscription has ended", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    const token = await as();
+    await call(env, deps, "POST", "/account/link", token, { key });
+    await withSubscription({ ...ACTIVE_SUB_1, status: "canceled" }, async () => {
+      await callSync(env.CLAIM, "sub_1");
+    });
+    const res = await call(env, deps, "POST", "/account/billing", token);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ url: "https://billing.stripe.test/session" });
+  });
+
   it("refuses to delete when the key was revoked by hand but the plan still renews", async () => {
     const { env, deps, as } = await accountSetup();
     const { key, hash } = await provision(env, "pro");

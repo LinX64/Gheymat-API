@@ -199,14 +199,17 @@ async function setIps(request: Request, env: Env, deps: Deps, user: VerifiedUser
   return json(200, await accountView(env, deps, user, ip, account, result.record), cors);
 }
 
+function isClosed(record: KeyRecord): boolean {
+  return record.status === "revoked" && record.uid === undefined;
+}
+
 async function billing(env: Env, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
   const record = await currentRecord(env, await readAccount(env, user.uid));
   if (record === null || !record.stripeCustomer) return fail(409, "no_key", cors);
   const hash = await env.KEYS.get(`sub:${record.stripeSubscription}`);
   const mapped = hash === null ? null : await getRecord(env, hash);
-  const replaced = mapped?.status === "revoked" && mapped.uid === undefined;
-  const owned = mapped === null || replaced ? record : mapped;
-  if (owned.uid !== user.uid) return fail(409, "no_key", cors);
+  const owned = mapped === null || isClosed(mapped) ? record : mapped;
+  if (owned.uid !== user.uid && !isClosed(owned)) return fail(409, "no_key", cors);
   try {
     return json(200, { url: await createPortalSession(env, record.stripeCustomer) }, cors);
   } catch {
