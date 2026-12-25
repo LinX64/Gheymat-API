@@ -178,7 +178,8 @@ def outcomes(records: list[dict]) -> dict:
 
 
 def record_of(records: list[dict], state: dict) -> dict:
-    return {"engine_version": ENGINE, "days": len(records), "days_missed": sh.days_missed(records), "decisions": outcomes(records),
+    return {"engine_version": ENGINE, "days": len(records), "days_missed": sh.days_missed(records),
+            "days_lost": len({day for body in records for day in body["lost"]}), "decisions": outcomes(records),
             "gate": {k: state[k] for k in ("state", "looks", "paused", "next_look")},
             "rules": {"looks_after_days": GATE["look_days"], "least_closed": GATE["min_closed"],
                       "closed_needed": {str(edge): needed(float(edge)) for edge in RULES["size"]["needed"]}},

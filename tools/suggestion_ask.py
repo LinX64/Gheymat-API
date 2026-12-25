@@ -28,11 +28,19 @@ LIMITS = RULES["limits"]
 SIDES = {"buy": 1, "sell": -1}
 PLAIN = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-") | {"\u2019": "'", "\u02bc": "'"})
 PROMISE = re.compile(
-    r"guarant|risk[- ]?free|\bno[- ]risk|without (?:any )?risk|zero risk|(?<!not )(?<!a )\bcertain(?:ly)?\b|\bsurely\b|\bdefinitely\b|"
+    r"guarant|risk[- ]?free|\bno[- ]risk|without (?:any )?risk|zero risk|(?<!not )(?<!a )\bcertain(?:ly)?\b|\ba certain (?:profit|gain|win|return)|"
+    r"(?<!not )\bassured\b|will (?:make|earn) (?:you )?(?:money|a profit)|(?:can(?:no|')?t|can not|won't|will not) go wrong|\bsurely\b|\bdefinitely\b|"
     r"(?<!not )\bsure (?:thing|win|bet|profit|gain|to)\b|(?:can(?:no|')?t|can not|never|no way to|will not|won't) (?:lose|fail)\b|"
     r"easy (?:money|profit)|high accuracy|always (?:wins?|works?)|100 ?(?:%|percent) (?:safe|sure|win|profit|accura)|"
-    r"تضمین|ضمانت|(?:بدون|بی) ?(?:هیچ )?(?:ریسک|خطر|ضرر|شک|تردید)|قطع[اًی]|حتم[اًی]|یقین|مطمئن|صد ?در ?صد|"
+    r"تضمین|ضمانت|(?:بدون|بی) ?(?:هیچ )?(?:ریسک|خطر|ضرر|شک|تردید)|(?:ریسک|خطر|ضرر)ی? ندارد|قطع[اًی]|حتم[اًی]|یقین|مطمئن|صد ?در ?صد|"
     r"(?:100|۱۰۰|١٠٠) ?(?:%|٪|درصد) ?(?:سود|برد|امن)|دقت بالا", re.IGNORECASE)
+TENS = "بیست|سی|چهل|پنجاه|شصت|هفتاد|هشتاد|نود"
+LOOSE = re.compile(
+    r"(?<!\d)(?<!\d )\b(?:hundred|thousand|million|billion|trillion)s?\b|\b(?:halves|half|halved|halving|quarters?|twice|dozens?)\b|"
+    r"\b(?:double|triple)[sd]?\b(?! (?:top|bottom))|\b(?:doubl|tripl)ing\b|"
+    r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](?:one|two|three|four|five|six|seven|eight|nine)\b|\d\u2044\d|"
+    r"(?<!\d)(?<!\d )\b(?:صد|هزار|میلیون|میلیارد|تریلیون)(?:ها|ان)?\b|\b(?:دویست|سیصد|چهارصد|پانصد|ششصد|هفتصد|هشتصد|نهصد)\b|"
+    rf"\b(?:نصف|نیمی|(?:دو|سه|چند|\d) برابر)\b|\b(?:{TENS}) و \w", re.IGNORECASE)
 SYSTEM = (
     "You study one market and decide whether there is a trade idea worth writing down now. The user message is one JSON "
     "object: the last price, facts computed from closed candles, the candles as [open, high, low, close, volume] from "
@@ -51,7 +59,8 @@ SYSTEM = (
     "interesting, give buy_above or sell_below, otherwise null. entry_low must be below entry_high.\n"
     "Write every text in simple English (en) and natural Persian (fa) for readers who are not experts. Limits in "
     f"characters: short {LENGTHS['short']}, title {LENGTHS['title']}, every other text {LENGTHS['detail']}. Copy numbers "
-    "exactly as they are in the input or in your own levels, never rounded or calculated. Never promise a gain or call "
+    "exactly as they are in the input or in your own levels, never rounded, calculated or written as a word or a "
+    "fraction, so no half, double or hundreds. Never promise a gain or call "
     "anything certain. Reply with JSON only.")
 
 
@@ -180,16 +189,24 @@ def levels_problem(idea: dict, facts: dict) -> str | None:
     return None if reward >= LIMITS["min_reward_to_risk"] * (risk + side * (fill + idea["stop"])) else "reward too small"
 
 
+def plain(text: str) -> str:
+    same = unicodedata.normalize("NFKC", text.translate(PLAIN)).translate(gheymat_news.PERSIAN_FIX)
+    return gheymat_news.SPACE.sub(" ", same)
+
+
 def promises(text: str) -> bool:
-    plain = unicodedata.normalize("NFKC", text.translate(PLAIN)).translate(gheymat_news.PERSIAN_FIX)
-    return bool(PROMISE.search(gheymat_news.SPACE.sub(" ", plain)))
+    return bool(PROMISE.search(plain(text)))
+
+
+def loose_number(text: str) -> bool:
+    return bool(LOOSE.search(plain(text)))
 
 
 def text_of(value, limit: int, allowed: set[str]) -> dict | None:
     if not isinstance(value, dict):
         return None
     out = {script: gheymat_news.valid_summary(value.get(script), script, allowed) for script in ("en", "fa")}
-    return out if all(t and len(t) <= limit and not promises(t) for t in out.values()) else None
+    return out if all(t and len(t) <= limit and not promises(t) and not loose_number(t) for t in out.values()) else None
 
 
 def reason_of(found, allowed: set[str], digits: int) -> dict | None:
@@ -203,15 +220,15 @@ def reason_of(found, allowed: set[str], digits: int) -> dict | None:
 
 
 def words(reply: dict, data: dict, digits: int, own: list) -> dict | None:
-    allowed = gheymat_news.quantities(written([data, own]))
+    known = gheymat_news.quantities(written({**data, "headlines": [text for *_, text in data["headlines"]]}))
+    allowed = known | gheymat_news.quantities(written(own))
     raw = reply.get("reasons")
     if not isinstance(raw, list) or len(raw) > MAX_REASONS:
         return None
     out = {"reasons": [reason_of(r, allowed, digits) for r in raw],
            **{name: text_of(reply.get(name), LENGTHS["detail"], allowed) for name in ("change", "watch")}}
-    known = gheymat_news.quantities(written(data)) | gheymat_news.quantities(written(own))
     marked = [r["level"] for r in raw if isinstance(r, dict) and number(r.get("level"))]
-    if None in out["reasons"] or None in out.values() or not gheymat_news.quantities(written(marked)) <= known:
+    if None in out["reasons"] or None in out.values() or not gheymat_news.quantities(written(marked)) <= allowed:
         return None
     return out
 
