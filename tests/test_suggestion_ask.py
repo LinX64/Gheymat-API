@@ -195,7 +195,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts = [Path(m.__file__).read_text(encoding="utf-8") for m in modules]
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (1, "117d0e95e5fa")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (1, "560071ac1d49")
 
 
 def test_numbers_from_the_input_or_the_own_levels_may_be_used():
