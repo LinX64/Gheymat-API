@@ -109,7 +109,7 @@ def test_a_run_without_a_base_covers_every_target(monkeypatch, capsys):
     assert all(f"PASS {name} " in out for name in TARGETS)
 
 
-def test_a_pull_request_runs_only_targets_it_touched(monkeypatch, capsys):
+def test_a_change_runs_only_targets_it_touched(monkeypatch, capsys):
     seen = fake_run(monkeypatch, ["tools/window.py"])
     assert mutate.main(["--base", "HEAD^1"]) == 0
     assert seen == ["tools/window.py"]
@@ -117,7 +117,7 @@ def test_a_pull_request_runs_only_targets_it_touched(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("changed", [["README.md"], ["tools/endpoints.py"], [".github/workflows/ci.yml"]])
-def test_an_unrelated_pull_request_is_skipped(monkeypatch, capsys, changed):
+def test_an_unrelated_change_is_skipped(monkeypatch, capsys, changed):
     seen = fake_run(monkeypatch, changed)
     assert mutate.main(["--base", "HEAD^1"]) == 0
     assert not seen
