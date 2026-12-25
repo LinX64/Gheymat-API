@@ -10,6 +10,7 @@ const FRIDAY_SLOTS = [[12, 0]];
 const NIGHT_SLOT_MINUTES = 5;
 const REPORT_HOURS = [1, 2];
 const RECORD_SLOTS = [[1, 30], [3, 30], [5, 30]];
+const RANGE_SLOTS = [[0, 30], [6, 30]];
 const ACTIVE_WITHIN = 600;
 const FIRST_FAILURE_SECONDS = 120;
 const BACKOFF_SECONDS = 600;
@@ -50,9 +51,9 @@ export function isReportMinute(epochSeconds) {
   return local.getUTCMinutes() === 0 && REPORT_HOURS.includes(local.getUTCHours());
 }
 
-function isRecordMinute(epochSeconds) {
+function isSlotMinute(slots, epochSeconds) {
   const local = localOf(epochSeconds);
-  return RECORD_SLOTS.some(([h, m]) => local.getUTCHours() === h && local.getUTCMinutes() === m);
+  return slots.some(([h, m]) => local.getUTCHours() === h && local.getUTCMinutes() === m);
 }
 
 export function hasActiveRun(runs, nowSeconds) {
@@ -84,13 +85,16 @@ const authHeaders = (env) => ({
 });
 
 function nightJob(env, nowSeconds) {
-  if (isReportMinute(nowSeconds)) return { name: "report", body: { ref: env.REF } };
-  if (isRecordMinute(nowSeconds)) return { name: "record", body: { ref: env.RECORD_REF, inputs: { job: "day-record" } } };
+  const workflow = env.REPORT_WORKFLOW || "report.yml";
+  if (isReportMinute(nowSeconds)) return { name: "report", workflow, body: { ref: env.REF } };
+  if (isSlotMinute(RECORD_SLOTS, nowSeconds)) {
+    return { name: "record", workflow, body: { ref: env.RECORD_REF, inputs: { job: "day-record" } } };
+  }
+  if (isSlotMinute(RANGE_SLOTS, nowSeconds)) return { name: "range", workflow: env.RANGE_WORKFLOW, body: { ref: env.RANGE_REF } };
   return null;
 }
 
-async function dispatchNightJob(env, { name, body }, fetchFn) {
-  const workflow = env.REPORT_WORKFLOW || "report.yml";
+async function dispatchNightJob(env, { name, workflow, body }, fetchFn) {
   const url = `${API}/repos/${env.REPO}/actions/workflows/${workflow}/dispatches`;
   try {
     const res = await fetchFn(url, {

@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 3.1.0 (2026-12-25)
+
+Accounts release for the paid API. Installed apps keep working and need no update.
+
+- The paid API gets accounts: sign-in with the app's account, a free trial key of 5 requests, key replacement and linking, an IP allow-list, usage history, a billing link and account deletion. The website shows them after its own release, and buying without an account keeps working.
+- Deleting an account clears its usage counters within about an hour. The mark that a mailbox used its free trial expires after 12 months.
+- The scheduler starts the nightly range record of the live test, with one retry.
+- Cars can carry their body type and fuel. A value is left out when no source states it.
+- Cars can carry a brand and a model name in English and Persian, and the document lists the brands in use.
+- Added photos for 28 more cars, each with its credit. Two photos that showed another version of an electric car are gone.
+- Added a private record of market ideas with fixed rules for scoring. It is off by default and publishes nothing.
+- Two Invest documents can be published from that record, each behind its own switch. Both are off.
 
 ## 3.0.0 (2026-12-25)
 

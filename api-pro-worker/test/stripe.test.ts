@@ -140,6 +140,17 @@ describe("webhook", () => {
     await webhook(env, event("evt_p3", "customer.subscription.updated", { id: "sub_1" }));
     expect(plan()).toBe("starter");
   });
+  it("keeps a plan the owner set by hand when the price is not listed", async () => {
+    const env = makeEnv();
+    const { hash } = await provision(env, "pro");
+    subscriptionFetch({ status: "active", price: "price_pro" });
+    await webhook(env, event("evt_h1", "customer.subscription.updated", { id: "sub_1" }));
+    const stored = JSON.parse(env.KEYS.data.get(`key:${hash}`)!);
+    await env.KEYS.put(`key:${hash}`, JSON.stringify({ ...stored, plan: "business", stripeCustomer: "cus_moved" }));
+    subscriptionFetch({ status: "active", price: "price_hand_issued" });
+    await webhook(env, event("evt_h2", "customer.subscription.updated", { id: "sub_1" }));
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`)!)).toMatchObject({ plan: "business", stripeCustomer: "cus_moved", status: "active" });
+  });
   it("re-fetches on a payment failure and disables a key whose subscription is past due", async () => {
     const env = makeEnv();
     const { hash } = await provision(env, "pro");
@@ -763,6 +774,8 @@ describe("subscription updates", () => {
   it("writes a change back even when the store returns an earlier matching record", async () => {
     const env = makeEnv();
     const { hash } = await provision(env, "pro");
+    stripe({ status: "active" });
+    await webhook(env, event("evt_start"));
     const earlier = kvOf(env).data.get(`key:${hash}`)!;
     stripe({ status: "past_due" });
     await webhook(env, event("evt_due"));

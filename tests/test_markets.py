@@ -92,7 +92,9 @@ def test_first_run_writes_every_document(tmp_path):
                                 "name": {"en": "Dena Plus MT6", "fa": "دنا پلاس MT6"}, "market": 3290000000,
                                 "factory": 3015000000, "status": None, "previous": None, "photo": "dena-plus",
                                 "specs": {"engineL": 1.7, "cylinders": 4, "turbo": False,
-                                          "gearbox": {"type": "manual", "speeds": 6}}}
+                                          "gearbox": {"type": "manual", "speeds": 6}},
+                                "body": "sedan", "fuel": "petrol", "brand": "iran-khodro",
+                                "model": {"en": "Dena", "fa": "دنا"}}
     assert docs[mk.HISTORY]["rows"]["1"] == [[DAY, 3290000000, 3015000000]]
     energy, metals = docs[mk.MARKETS]["groups"]
     assert (energy["rows"][0]["price"], energy["rows"][0]["previous"], energy["rows"][0]["asOf"]) \

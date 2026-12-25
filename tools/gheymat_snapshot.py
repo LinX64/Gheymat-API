@@ -172,6 +172,15 @@ def markets_step(out: Path, state_dir: str | None) -> None:
         gheymat_markets.publish(_reader(out), _writer(out), state_dir)
     except Exception as e:
         print(f"markets: skipped: {type(e).__name__}")
+    invest_step(out, state_dir)
+
+
+def invest_step(out: Path, state_dir: str | None) -> None:
+    try:
+        import suggestion_docs
+        suggestion_docs.publish(out, state_dir, _writer(out), feed_publish.SEALER)
+    except Exception as e:
+        print(f"invest: skipped: {type(e).__name__}")
 
 
 def metals_step(out: Path, state_dir: str | None, sampled: dict, daily: dict) -> None:

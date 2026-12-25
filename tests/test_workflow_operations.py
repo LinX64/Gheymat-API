@@ -7,6 +7,7 @@ WORKFLOWS = Path(__file__).resolve().parent.parent / ".github/workflows"
 OPERATIONS = (WORKFLOWS / "report.yml").read_text()
 CHECKS = (WORKFLOWS / "ci.yml").read_text()
 TELEGRAM_CRONS = ["30 6 * * 1,3,6", "0 9 * * *"]
+SUGGESTION_CRONS = ["41 5 * * *", "41 7 * * *"]
 REPORT_CRONS = re.findall(r"- cron: '([^']+)'", OPERATIONS)
 DEPLOY = {"test", "deploy"}
 MASTER = "refs/heads/master"
@@ -28,9 +29,9 @@ def holds(expression, context):
     return eval(python, {"context": context})
 
 
-def started(event, ref=MASTER, cron=None, inputs=None, enabled=None):
+def started(event, ref=MASTER, cron=None, inputs=None, enabled=None, recording=None):
     context = {"github.event_name": event, "github.ref": ref, "github.event.schedule": cron,
-               "vars.TELEGRAM_CHANNEL_ENABLED": enabled,
+               "vars.TELEGRAM_CHANNEL_ENABLED": enabled, "vars.SUGGESTION_RECORD": recording,
                **{f"inputs.{name}": value for name, value in (inputs or {}).items()}}
     return {name for name, body in jobs(OPERATIONS).items() if holds(condition(body), context)}
 
@@ -60,6 +61,7 @@ def test_a_dispatch_without_inputs_starts_only_the_report():
     ("day-record", "true", {"day-record"}),
     ("news-read", "true", {"news-read"}),
     ("news-compare", "true", {"compare"}),
+    ("suggestion-record", "true", set()),
     ("telegram", "true", {"telegram"}),
     ("telegram", None, set()),
     ("telegram", "false", set()),
@@ -71,13 +73,33 @@ def test_a_manual_choice_starts_only_its_own_jobs(job, enabled, expected):
 
 def test_each_schedule_starts_only_its_own_job():
     assert REPORT_CRONS and not set(REPORT_CRONS) & set(TELEGRAM_CRONS)
-    assert re.findall(r'- cron: "([^"]+)"', OPERATIONS) == TELEGRAM_CRONS
+    assert re.findall(r'- cron: "([^"]+)"', OPERATIONS) == TELEGRAM_CRONS + SUGGESTION_CRONS
     for cron in REPORT_CRONS:
         for enabled in (None, "true"):
             assert started("schedule", cron=cron, enabled=enabled) == {"report"}
     for cron in TELEGRAM_CRONS:
         assert started("schedule", cron=cron, enabled="true") == {"telegram"}
         assert started("schedule", cron=cron) == set()
+    for cron in SUGGESTION_CRONS:
+        assert started("schedule", cron=cron, enabled="true") == set()
+        assert started("schedule", cron=cron, enabled="true", recording="on") == {"suggestion-record"}
+
+
+def test_the_suggestion_record_is_off_until_its_variable_is_on():
+    inputs = {**defaults(), "job": "suggestion-record"}
+    for value, expected in ((None, set()), ("off", set()), ("true", set()), ("on", {"suggestion-record"})):
+        assert started("workflow_dispatch", inputs=inputs, recording=value) == expected
+    assert started("workflow_dispatch", ref="refs/heads/develop", inputs=inputs, recording="on") == set()
+    assert started("push", recording="on") == DEPLOY
+
+
+def test_the_suggestion_record_claims_the_day_before_it_asks():
+    body = jobs(OPERATIONS)["suggestion-record"]
+    names = re.findall(r"^      - name: (.+)$", body, re.MULTILINE)
+    assert names[-5:] == ["Check the day", "Claim the day", "Restore feed state", "Record the day", "Keep the sealed days"]
+    claim, record = (body.split(f"- name: {name}\n")[1].split("      - name: ")[0] for name in ("Claim the day", "Record the day"))
+    assert "continue-on-error" not in claim and "ANTHROPIC_API_KEY" in record and body.count("ANTHROPIC_API_KEY") == 2
+    assert "cache/save" not in body and "    timeout-minutes: 5\n" in body
 
 
 def test_a_master_push_starts_only_the_worker_deploy():
@@ -116,6 +138,8 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
         "news-read": ("gheymat-news-read", [*read, ("actions", "read")],
                       ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
         "compare": ("gheymat-news-eval", read, sorted([*state, "ANTHROPIC_API_KEY"])),
+        "suggestion-record": ("gheymat-suggestion-record", [*read, ("actions", "read")],
+                              ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN", "SUGGESTIONS_WITHDRAWN"]),
         "telegram": ("telegram-channel", read, ["TELEGRAM_BOT_TOKEN"]),
         "test": ("deploy-api-pro-worker-test", read, []),
         "deploy": ("deploy-api-pro-worker", read, ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]),

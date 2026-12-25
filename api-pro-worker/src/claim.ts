@@ -1,8 +1,9 @@
+import { accountOperation, trialKeyOperation, type AccountCall, type AccountRecord } from "./accounts";
 import { decodeBase64, encodeBase64 } from "./b64";
 import type { Env } from "./env";
-import { isTier, newKey, sha256Hex, type KeyRecord, type Tier } from "./keys";
+import { getRecord, isTier, newKey, sha256Hex, type KeyOp, type KeyRecord, type KeyResult, type Outcome, type Tier } from "./keys";
 import { constantTimeEqual, retrieveSession, StripeError } from "./stripe";
-import { syncSubscription, type Held } from "./subscription";
+import { keyOperation, syncSubscription, type Held } from "./subscription";
 
 export interface ClaimOutcome {
   status: number;
@@ -15,12 +16,14 @@ interface Pending {
   nonceHash: string;
   customer: string;
   subscription: string;
+  uid?: string;
   settled: boolean;
 }
 
 const ACTIVE = ["active", "trialing"];
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const REGISTER_TTL_MS = 2 * PENDING_TTL_MS;
+export const LOCK_TTL_MS = 365 * PENDING_TTL_MS;
 const IV_BYTES = 12;
 const text = new TextEncoder();
 
@@ -75,6 +78,23 @@ export class ClaimSession {
       const { subscription, issue } = (await request.json()) as { subscription: string; issue?: Held };
       return Response.json(await this.queue(() => syncSubscription(this.env, this.state.storage, subscription, issue)));
     }
+    if (pathname === "/key") {
+      const { subscription, op } = (await request.json()) as { subscription: string; op: KeyOp };
+      return Response.json(await this.queue(() => keyOperation(this.env, this.state.storage, subscription, op)));
+    }
+    if (pathname === "/trial-key") {
+      const { op } = (await request.json()) as { op: KeyOp };
+      return Response.json(await this.queue(() => trialKeyOperation(this.env, this.state.storage, op)));
+    }
+    if (pathname === "/account") {
+      const call = (await request.json()) as AccountCall;
+      return Response.json(await this.queue(() => accountOperation(this.env, this.state.storage, call)));
+    }
+    if (pathname === "/lock") return Response.json({ locked: await this.queue(() => this.lock()) });
+    if (pathname === "/unlock") {
+      await this.queue(() => this.state.storage.delete("locked"));
+      return Response.json({ unlocked: true });
+    }
     const { sessionId, nonce } = (await request.json()) as { sessionId: string; nonce: string };
     const outcome = await this.queue(() => this.claim(sessionId, nonce));
     return Response.json(outcome.body, { status: outcome.status });
@@ -83,12 +103,20 @@ export class ClaimSession {
   async alarm(): Promise<void> {
     await this.state.storage.delete("pending");
     await this.state.storage.delete("registered");
+    await this.state.storage.delete("locked");
   }
 
   private queue<T>(task: () => Promise<T>): Promise<T> {
     const run = this.tail.then(task);
     this.tail = run.catch(() => undefined);
     return run;
+  }
+
+  private async lock(): Promise<boolean> {
+    if (await this.state.storage.get<boolean>("locked")) return false;
+    await this.state.storage.setAlarm(Date.now() + LOCK_TTL_MS);
+    await this.state.storage.put("locked", true);
+    return true;
   }
 
   private async register(claimHash: string): Promise<void> {
@@ -108,6 +136,7 @@ export class ClaimSession {
       } catch {
         return { status: 503, body: { error: "data_unavailable" } };
       }
+      if (await this.replaced(pending.subscription, await sha256Hex(key))) return { status: 410, body: { error: "already_claimed" } };
       if (!pending.settled) return this.settle(pending, key);
       return { status: 200, body: { key, plan: pending.plan } };
     }
@@ -134,12 +163,14 @@ export class ClaimSession {
       return { status: 409, body: { error: "not_active" } };
     }
     const key = newKey();
+    const uid = session.metadata?.uid;
     const issued: Pending = {
       sealedKey: await sealKey(nonce, key),
       plan: tier,
       nonceHash,
       customer: session.customer,
       subscription: subscription.id,
+      ...(typeof uid === "string" && uid.length > 0 && uid.length <= 128 ? { uid } : {}),
       settled: false,
     };
     await this.state.storage.put("pending", issued);
@@ -148,19 +179,29 @@ export class ClaimSession {
     return this.settle(issued, key);
   }
 
+  private async replaced(subscription: string, hash: string): Promise<boolean> {
+    const current = await this.env.KEYS.get(`sub:${subscription}`);
+    if (current === null || current === hash) return false;
+    return (await getRecord(this.env, hash))?.status === "revoked";
+  }
+
   private async settle(pending: Pending, key: string): Promise<ClaimOutcome> {
+    const hash = await sha256Hex(key);
     const issue: Held = {
-      hash: await sha256Hex(key),
+      hash,
       record: {
         plan: pending.plan,
         status: "active",
         stripeCustomer: pending.customer,
         stripeSubscription: pending.subscription,
         created: Math.floor(Date.now() / 1000),
+        hint: key.slice(-4),
+        ...(pending.uid ? { uid: pending.uid } : {}),
       },
     };
     const record = await callSync(this.env.CLAIM, pending.subscription, issue).catch(() => null);
     if (!record) return { status: 503, body: { error: "data_unavailable" } };
+    if (pending.uid) await callAccountOp(this.env.CLAIM, pending.uid, { op: "attach", hash });
     await this.state.storage.put("pending", { ...pending, plan: record.plan, settled: true });
     return { status: 200, body: { key, plan: record.plan } };
   }
@@ -169,6 +210,35 @@ export class ClaimSession {
 export async function callClaim(ns: DurableObjectNamespace, sessionId: string, nonce: string): Promise<Response> {
   const stub = ns.get(ns.idFromName(sessionId));
   return stub.fetch("https://claim.internal/", { method: "POST", body: JSON.stringify({ sessionId, nonce }) });
+}
+
+export async function callKeyOp(ns: DurableObjectNamespace, subscription: string, op: KeyOp): Promise<KeyResult> {
+  const stub = ns.get(ns.idFromName(`sub:${subscription}`));
+  const res = await stub.fetch("https://claim.internal/key", { method: "POST", body: JSON.stringify({ subscription, op }) });
+  return (await res.json()) as KeyResult;
+}
+
+export async function callTrialKeyOp(ns: DurableObjectNamespace, uid: string, op: KeyOp): Promise<KeyResult> {
+  const stub = ns.get(ns.idFromName(`acct:${uid}`));
+  const res = await stub.fetch("https://claim.internal/trial-key", { method: "POST", body: JSON.stringify({ op }) });
+  return (await res.json()) as KeyResult;
+}
+
+export async function callAccountOp(ns: DurableObjectNamespace, uid: string, call: AccountCall): Promise<Outcome<{ account: AccountRecord }>> {
+  const stub = ns.get(ns.idFromName(`acct:${uid}`));
+  const res = await stub.fetch("https://claim.internal/account", { method: "POST", body: JSON.stringify(call) });
+  return (await res.json()) as Outcome<{ account: AccountRecord }>;
+}
+
+export async function callLock(ns: DurableObjectNamespace, name: string): Promise<boolean> {
+  const stub = ns.get(ns.idFromName(name));
+  const res = await stub.fetch("https://claim.internal/lock", { method: "POST" });
+  return ((await res.json()) as { locked: boolean }).locked;
+}
+
+export async function callUnlock(ns: DurableObjectNamespace, name: string): Promise<void> {
+  const stub = ns.get(ns.idFromName(name));
+  await stub.fetch("https://claim.internal/unlock", { method: "POST" });
 }
 
 export async function callRegister(ns: DurableObjectNamespace, sessionId: string, claimHash: string): Promise<Response> {

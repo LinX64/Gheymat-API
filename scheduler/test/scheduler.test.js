@@ -83,6 +83,8 @@ const env = {
   WORKFLOW: "w.yml",
   REF: "master",
   RECORD_REF: "develop",
+  RANGE_WORKFLOW: "range.yml",
+  RANGE_REF: "ranges",
   HOURS: "on",
   GH_DISPATCH_TOKEN: "tok",
 };
@@ -331,9 +333,27 @@ test("day record errors surface", async () => {
   assert.equal(await tick(noToken, now, makeFetch([])), "error:config");
 });
 
+test("the range record is asked for at 00:30 and 06:30 only, on its own workflow and ref", async () => {
+  for (const [h, m] of [[0, 30], [6, 30]]) {
+    const f = makeFetch([{ status: 204 }]);
+    assert.equal(await tick({ ...env, HOURS: "off" }, tehran(2026, 11, 20, h, m), f), "range-dispatched", `${h}:${m}`);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].url, "https://api.github.com/repos/o/r/actions/workflows/range.yml/dispatches");
+    assert.deepEqual(JSON.parse(f.calls[0].init.body), { ref: "ranges" });
+  }
+  for (const [h, m] of [[0, 29], [0, 31], [6, 0], [6, 29], [6, 31], [12, 30], [18, 30]]) {
+    assert.equal(await tick(env, tehran(2026, 11, 20, h, m), makeFetch([])), "closed", `${h}:${m}`);
+  }
+});
+
+test("range record errors surface", async () => {
+  assert.equal(await tick(env, tehran(2026, 11, 20, 0, 30), makeFetch([{ status: 404 }])), "error:404");
+});
+
 test("the settings name the job and the ref that exist", () => {
   const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
   assert.match(read("../wrangler.toml"), /^RECORD_REF = "develop"$/m);
+  assert.match(read("../wrangler.toml"), /^RANGE_WORKFLOW = "range-live.yml"\nRANGE_REF = "feat\/next-day-range-study"$/m);
   assert.match(read("../../.github/workflows/report.yml"), /options: \[[^\]]*\bday-record\b/);
 });
 
