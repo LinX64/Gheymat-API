@@ -103,7 +103,7 @@ function parseToken(token) {
 
 async function tokenClaims(env, token, now) {
   const parsed = typeof token === "string" ? parseToken(token) : null;
-  if (!parsed || parsed.header.alg !== "RS256") return null;
+  if (parsed?.header.alg !== "RS256") return null;
   const { claims } = parsed;
   if (claims.aud !== env.PROJECT_ID || claims.iss !== `https://securetoken.google.com/${env.PROJECT_ID}` || !(claims.exp * 1000 > now)) return null;
   const jwk = (await tokenKeys(now)).find((key) => key.kid === parsed.header.kid);

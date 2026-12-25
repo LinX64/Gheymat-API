@@ -86,6 +86,7 @@ test("reset sends our design with the link from Firebase", async () => {
   assert.deepEqual(sent.body.to, ["someone@example.com"]);
   assert.ok(sent.headers["user-agent"]);
   assert.equal(sent.body.from, "Gheymat AI <noreply@gheymatapp.com>");
+  assert.equal(sent.body.reply_to, "support@gheymatapp.com");
   assert.ok(sent.body.text.includes(LINK));
   assert.equal(to("sendOobCode").length, 1);
 });
