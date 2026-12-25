@@ -150,14 +150,16 @@ def test_tether_dated_a_day_off_in_one_year_fails_the_clock_check(days):
 
 
 def test_the_margin_is_the_median_of_the_days_around_and_not_of_the_day():
-    days = pd.date_range("2024-01-01", periods=40)
-    gap = pd.DataFrame({24: 0.02}, days)
-    gap.loc[days[20], 24] = 0.05
-    found = study.without_margin(gap)[24]
-    assert found[days[20]] == pytest.approx(0.03)
-    assert found.drop(days[20]).abs().max() == pytest.approx(0)
-    holed = gap.drop(days[5:30])
-    assert days[4] not in study.without_margin(holed).index
+    days = pd.date_range("2024-01-01", periods=31)
+    gap = pd.DataFrame({24: [0.01] * 15 + [0.05] + [0.03] * 15}, days)
+    assert study.without_margin(gap)[24][days[15]] == pytest.approx(0.03)
+
+
+@pytest.mark.parametrize("dates, kept", [(9, False), (10, True)])
+def test_a_date_with_too_few_days_around_it_is_left_out(dates, kept):
+    days = pd.date_range("2024-01-01", periods=60)
+    gap = pd.DataFrame({24: 0.02}, days[[0, *range(16 - dates, 16), 16, 17]])
+    assert (days[0] in study.without_margin(gap).index) is kept
 
 
 def test_the_overlap_needs_near_values_and_enough_dates():
