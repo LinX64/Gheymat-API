@@ -205,6 +205,33 @@ test("a code works once, and wrong codes lock", async () => {
   assert.equal((await unlock()).status, 200);
 });
 
+test("locks get longer until a right code, and show in the history", async () => {
+  const { send, unlock, entries } = world();
+  const wrong = async () => (await send("/api/unlock", { body: { code: "x" } })).status;
+  const five = async () => assert.deepEqual([await wrong(), await wrong(), await wrong(), await wrong(), await wrong(), await wrong()], [403, 403, 403, 403, 403, 429]);
+  await five();
+  clock += 15 * 60_000;
+  await five();
+  clock += 15 * 60_000;
+  assert.equal(await wrong(), 429);
+  clock += 15 * 60_000;
+  await learn(clock);
+  assert.equal((await unlock()).status, 200);
+  assert.deepEqual((await entries()).map((e) => e.action.type), ["locked", "locked"]);
+});
+
+test("a block still works when emails are down, a delete does not", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  w.env.USERS.byId = w.env.USERS.confirmed = async () => {
+    throw new Error("down");
+  };
+  assert.equal((await w.send("/api/change", { body: { id: "u1", email: "u1@example.com", action: { type: "block" } }, cookie })).status, 200);
+  assert.equal((await w.send("/api/change", { body: { id: "u1", email: "u1@example.com", action: { type: "delete" }, confirm: "u1@example.com" }, cookie })).status, 502);
+  assert.equal((await w.send("/api/give", { body: { email: "known@example.com", plan: "pro", until: null }, cookie })).status, 200);
+  assert.deepEqual(w.calls.map(([name]) => name), ["change", "give"]);
+});
+
 test("every change is in the history, also when it fails", async () => {
   const w = world();
   const cookie = await w.cookie();
@@ -234,10 +261,11 @@ test("nothing runs when the history cannot be written", async () => {
 test("deleting needs the right email and clears it from the history", async () => {
   const w = world();
   const cookie = await w.cookie();
-  await w.send("/api/change", { body: { id: "u1", action: { type: "block" }, why: "private note" }, cookie });
+  await w.send("/api/change", { body: { id: "u1", action: { type: "ips", ips: ["203.0.113.9"] }, why: "private note" }, cookie });
+  await w.send("/api/give", { body: { email: "U1@example.com", plan: "pro", until: null, why: "private note" }, cookie });
   assert.equal((await w.send("/api/change", { body: { id: "u1", email: "x@example.com", action: { type: "delete" }, confirm: "x@example.com" }, cookie })).status, 400);
   assert.equal((await w.send("/api/change", { body: { id: "u1", action: { type: "delete" }, confirm: "u1@example.com" }, cookie })).status, 200);
-  assert.doesNotMatch(JSON.stringify(await w.entries()), /u1@example\.com|private note/);
+  assert.doesNotMatch(JSON.stringify(await w.entries()), /u1@example\.com|private note|203\.0/i);
 });
 
 test("free access goes to a confirmed account, otherwise it waits for the email", async () => {

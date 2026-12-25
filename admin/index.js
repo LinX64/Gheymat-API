@@ -60,8 +60,10 @@ async function unlock({ env, input, who, now }) {
   return reply(200, { unlockedUntil: result.until }, { "set-cookie": cookie });
 }
 
-async function recorded(env, now, entry, work, forget) {
-  const { key } = await ledger(env, "start", { entry, now });
+async function recorded(env, now, { action, ...entry }, work, forget) {
+  const { type, plan, until, limit, ips } = action;
+  const kept = { type: String(type).slice(0, 20), plan, until, limit, addresses: Array.isArray(ips) ? ips.length : undefined };
+  const { key } = await ledger(env, "start", { entry: { ...entry, action: kept }, now });
   let result;
   try {
     result = await work();
@@ -79,19 +81,21 @@ async function change({ env, input, now }) {
   if (typeof id !== "string" || id.length > 128 || typeof action?.type !== "string") return reply(400, { error: "bad_request" });
   const waiting = id.startsWith("grant_");
   const typed = typeof input.email === "string" ? input.email.slice(0, 254) : "";
-  const person = waiting || id.startsWith("sub_") ? null : ((await env.USERS.byId([id]))[id] ?? null);
+  const people = waiting || id.startsWith("sub_") ? {} : await env.USERS.byId([id]).catch(() => null);
+  if (people === null && action.type === "delete") return reply(502, { error: "no_email" });
+  const person = people?.[id];
   const email = person?.email ?? typed;
   if (action.type === "delete" && String(input.confirm ?? "").trim().toLowerCase() !== email.toLowerCase()) return reply(400, { error: "wrong_email" });
   if (waiting && action.type !== "endFree") return reply(409, { error: "no_key" });
   const work = () => (waiting ? env.API.cancelByEmail(email) : env.API.change(id, action));
-  return recorded(env, now, { id, email, action, why: note(input) }, work, action.type === "delete" ? id : undefined);
+  return recorded(env, now, { id, email, action, why: note(input) }, work, action.type === "delete" ? { id, email } : undefined);
 }
 
 async function give({ env, input, now }) {
   const { plan, until } = input;
   const email = typeof input.email === "string" ? input.email.trim() : "";
   if (!email || email.length > 254) return reply(400, { error: "bad_request" });
-  const uid = await env.USERS.confirmed(email);
+  const uid = await env.USERS.confirmed(email).catch(() => null);
   const action = { type: "free", plan, until };
   const work = () => (uid ? env.API.change(uid, action) : env.API.giveByEmail(email, plan, until));
   return recorded(env, now, { id: uid ?? "", email, action, why: note(input) }, work);

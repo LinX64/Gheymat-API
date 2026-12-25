@@ -5,7 +5,7 @@ A private page at `admin.gheymatapp.com` where the owner sees the customers of t
 ## Safety
 
 - Cloudflare Access stands in front. The Worker checks the Access token itself on every request, page files included: signature, team, application, time and the owner's email.
-- Every change needs a 6-digit code first. A code works once. Five wrong codes lock changes for 15 minutes. A right one opens changes for 10 minutes, in this browser and for this person only.
+- Every change needs a 6-digit code first. A code works once. Five wrong codes lock changes for 15 minutes, twice as long each next time up to a day, and leave a line in the history. A right one opens changes for 10 minutes, in this browser and for this person only.
 - Every change is written to the history before it runs, and its result after. Entries are kept for a year. Deleting a customer removes their email and notes from the history.
 - Without all four values below the Worker answers 503.
 - It has no Stripe or Google key and no storage of the API. It can only call `AdminApi` (`api-pro-worker`) and `AdminUsers` (`account-mail`).
@@ -13,7 +13,7 @@ A private page at `admin.gheymatapp.com` where the owner sees the customers of t
 
 ## Set up
 
-1. Deploy `api-pro-worker` and `account-mail` first, then `npx wrangler deploy` here.
+1. Deploy `api-pro-worker` and `account-mail` first, then `npx wrangler@4.176.2 deploy` here.
 2. In Cloudflare Zero Trust add a self-hosted application for `admin.gheymatapp.com` with one Allow policy for the owner's email.
 3. Run `node scripts/setup.mjs` in your own terminal. It asks for the team domain, the application's AUD tag and the email, makes the authenticator key and saves `TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAIL` and `TOTP_SECRET` as Worker secrets.
 

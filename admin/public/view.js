@@ -16,13 +16,14 @@ export const DONE = {
   free: (a) => `Free ${title(a.plan)}, ${a.until ? `until ${day(a.until)}` : "no end"}`,
   endFree: () => "Free access ended",
   limit: (a) => (a.limit === null ? "Limit back to normal" : `Limit set to ${number(a.limit)}`),
-  ips: (a) => (a.ips?.length ? "Addresses changed" : "Every address allowed"),
+  locked: () => "Too many wrong codes",
+  ips: (a) => (a.addresses ? "Addresses changed" : "Every address allowed"),
   replaceKey: () => "Key replaced",
   block: () => "Blocked",
   unblock: () => "Unblocked",
   delete: () => "API account deleted",
 };
-const LOG_ICONS = { free: "gift", endFree: "gift", limit: "gauge", ips: "globe", replaceKey: "key", block: "ban", unblock: "ban", delete: "user" };
+const LOG_ICONS = { free: "gift", endFree: "gift", limit: "gauge", ips: "globe", replaceKey: "key", locked: "shield", block: "ban", unblock: "ban", delete: "user" };
 export const ERRORS = {
   subscription_active: "This customer still has a running plan. Cancel it in Stripe first.",
   order_open: "This customer paid but has not opened the key yet. Refund or finish that order in Stripe first.",
@@ -30,7 +31,9 @@ export const ERRORS = {
   not_linked: "This key was bought without an account, so this is not possible.",
   wrong_email: "This is not the email of this customer.",
   wrong_code: "That code is not right, or it was already used. Wait for the next one.",
-  locked: "Too many wrong codes. Try again in 15 minutes.",
+  locked: "Too many wrong codes. Try again later.",
+  code_needed: "Your 10 minutes are over. Close this and start again.",
+  no_email: "Their email could not be checked, so nothing was deleted. Try again later.",
   bad_request: "Something in the form is not valid.",
 };
 
@@ -174,7 +177,7 @@ export function history(entries) {
       const { type } = entry.action;
       const at = new Date(entry.at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
       const what = Object.hasOwn(DONE, type) ? DONE[type](entry.action) : type;
-      return `<div class="acRow"><span class="acIco">${icon(LOG_ICONS[type] ?? "box")}</span><div><h3>${esc(what)}</h3><p>${esc(entry.email ?? "Deleted customer")} · ${at}${entry.why ? ` · ${esc(entry.why)}` : ""}${result(entry)}</p></div></div>`;
+      return `<div class="acRow"><span class="acIco">${icon(LOG_ICONS[type] ?? "box")}</span><div><h3>${esc(what)}</h3><p>${esc(entry.email ?? (type === "locked" ? "Changes were locked" : "Deleted customer"))} · ${at}${entry.why ? ` · ${esc(entry.why)}` : ""}${result(entry)}</p></div></div>`;
     })
     .join("");
 }

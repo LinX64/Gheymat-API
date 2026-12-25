@@ -32,7 +32,7 @@ async function publicKey(issuer, kid, now) {
   if (!known && age < REFETCH_MS) return null;
   const response = await fetch(`${issuer}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) throw new Error("access_keys_unavailable");
-  cached = { keys: (await response.json()).keys, at: now };
+  cached = { keys: (await response.json()).keys ?? [], at: now };
   return cached.keys.find((key) => key.kid === kid) ?? null;
 }
 

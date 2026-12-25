@@ -76,15 +76,17 @@ async function call(path, data) {
 
 const message = (error) => view.ERRORS[error.code] ?? "That did not work. Check the history before you try again.";
 
-function ask({ title, text, form, go, red = false }, done) {
-  dialog.innerHTML = `<form><h2 id="dlgT">${title}</h2><p>${text}</p>${form}<p class="cerr" role="alert"></p><div class="keyrow"><button class="btn ${red ? "ghost acDanger" : ""}" type="submit"><span>${go}</span></button><button class="btn ghost" type="button"><span>Cancel</span></button></div></form>`;
+function ask({ title, who, text, form, go, red = false }, done) {
+  dialog.innerHTML = `<form><h2 id="dlgT">${title}</h2>${who ? `<p class="mgWho">${esc(who)}</p>` : ""}<p>${text}</p>${form}<p class="cerr" role="alert"></p><div class="keyrow"><button class="btn ${red ? "ghost acDanger" : ""}" type="submit"><span>${go}</span></button><button class="btn ghost" type="button"><span>Cancel</span></button></div></form>`;
   const element = dialog.querySelector("form");
   const send = element.querySelector("[type=submit]");
-  element.querySelector("[type=button]").addEventListener("click", () => dialog.close());
+  const cancel = element.querySelector("[type=button]");
+  dialog.oncancel = (event) => send.disabled && event.preventDefault();
+  cancel.addEventListener("click", () => dialog.close());
   element.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (send.disabled) return;
-    send.disabled = true;
+    send.disabled = cancel.disabled = true;
     element.querySelector(".cerr").textContent = "";
     try {
       const next = await done(Object.fromEntries(new FormData(element)));
@@ -92,7 +94,7 @@ function ask({ title, text, form, go, red = false }, done) {
       next?.();
     } catch (error) {
       element.querySelector(".cerr").textContent = message(error);
-      send.disabled = false;
+      send.disabled = cancel.disabled = false;
       if (error.code === "code_needed") state.unlockedUntil = 0;
     }
   });
@@ -110,7 +112,7 @@ function gate(next) {
 
 function change(customer, type) {
   const item = MENU[type];
-  ask({ title: item.name, text: item.text, form: item.form(customer) + why(), go: item.go, red: item.red }, async (form) => {
+  ask({ title: item.name, who: customer.email ?? "No email found", text: item.text, form: item.form(customer) + why(), go: item.go, red: item.red }, async (form) => {
     await call("/api/change", { id: customer.id, email: customer.email, action: item.action(form), why: form.why, confirm: form.confirm });
     return () => {
       if (type === "delete" || customer.status === "waiting") location.hash = "customers";
@@ -182,6 +184,7 @@ async function load() {
 }
 
 addEventListener("hashchange", () => {
+  if (dialog.open) dialog.close();
   show();
   scrollTo(0, 0);
 });

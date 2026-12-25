@@ -18,7 +18,7 @@ if ((await matchingStep(TOTP_SECRET, code, Date.now())) === null) {
   console.error("That code does not match. Nothing was saved. Delete the entry in the app and start again.");
   process.exit(1);
 }
-const saved = spawnSync("npx", ["wrangler", "secret", "bulk"], {
+const saved = spawnSync("npx", ["--yes", "wrangler@4.176.2", "secret", "bulk"], {
   cwd: new URL("..", import.meta.url),
   input: JSON.stringify({ TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAIL, TOTP_SECRET }),
   stdio: ["pipe", "inherit", "inherit"],

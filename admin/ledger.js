@@ -1,5 +1,6 @@
 const ATTEMPTS = 5;
 const LOCK_MS = 15 * 60_000;
+const LONGEST_LOCK_MS = 86_400_000;
 export const UNLOCK_MS = 10 * 60_000;
 const KEEP_MS = 365 * 86_400_000;
 const SHOWN = 200;
@@ -20,11 +21,17 @@ export class Ledger {
 
   async unlock({ step, who, token, now }) {
     const stored = await this.storage.get("tries");
-    const tries = stored && now < stored.until ? stored : { count: 0, until: now + LOCK_MS };
+    const tries = stored && now < stored.until ? stored : { count: 0, until: now + LOCK_MS, locks: stored?.locks ?? 0 };
     if (tries.count >= ATTEMPTS) return { ok: false, error: "locked", until: tries.until };
     const last = (await this.storage.get("step")) ?? 0;
     if (step === null || step <= last) {
-      await this.storage.put("tries", { ...tries, count: tries.count + 1 });
+      const count = tries.count + 1;
+      if (count < ATTEMPTS) await this.storage.put("tries", { ...tries, count });
+      else {
+        await this.storage.put("tries", { count, until: now + Math.min(LOCK_MS * 2 ** tries.locks, LONGEST_LOCK_MS), locks: tries.locks + 1 });
+        const { key } = await this.start({ entry: { id: "", email: null, action: { type: "locked" }, why: "" }, now });
+        await this.finish({ key });
+      }
       return { ok: false, error: "wrong_code" };
     }
     const until = now + UNLOCK_MS;
@@ -52,7 +59,7 @@ export class Ledger {
     await this.storage.put(key, { ...entry, state: error ? "failed" : "done", ...(error ? { error } : {}) });
     if (forget && !error) {
       for (const [other, old] of await this.storage.list({ prefix: "log:" })) {
-        if (old.id === forget) await this.storage.put(other, { ...old, email: null, why: "" });
+        if (old.id === forget.id || old.email?.toLowerCase() === forget.email.toLowerCase()) await this.storage.put(other, { ...old, email: null, why: "" });
       }
     }
     return { ok: true };
