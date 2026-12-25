@@ -3,6 +3,8 @@
 ## Unreleased
 
 - The scheduler starts the nightly range record of the live test, with one retry.
+- Added a private record of market ideas with fixed rules for scoring. It is off by default and publishes nothing.
+- Two Invest documents can be published from that record, each behind its own switch. Both are off.
 
 ## 3.0.0 (2026-12-25)
 
