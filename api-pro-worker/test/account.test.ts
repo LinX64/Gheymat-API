@@ -65,6 +65,7 @@ async function accountSetup(overrides: Record<string, string> = {}) {
       email,
       email_verified: true,
       iat: Math.floor(NOW / 1000) - 10,
+      auth_time: Math.floor(NOW / 1000) - 10,
       exp: Math.floor(NOW / 1000) + 3000,
       ...extra,
     });
@@ -486,6 +487,57 @@ describe("account key changes", () => {
       expect((await call(env, deps, "PUT", "/account/ips", token, { ips: [] })).status).toBe(200);
     });
     await expectError(await checkout(env, deps, token), 409, "already_linked");
+  });
+
+  it("deletes a trial account, stops its key and keeps the trial used", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const key = await trialKey(env, deps, token);
+    const gone = await call(env, deps, "DELETE", "/account", token);
+    expect([gone.status, await gone.json()]).toEqual([200, { deleted: true }]);
+    await expectError(await handle(api("/v1/rates", key), env, deps), 403, "disabled_key");
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: null, key: null, ips: [] });
+    await expectError(await call(env, deps, "POST", "/account/trial", await as("uid-new")), 409, "trial_used");
+    expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+  });
+
+  it("deletes only after a recent sign-in", async () => {
+    const { env, deps, as } = await accountSetup();
+    const key = await trialKey(env, deps, await as());
+    const old = await as("uid-1", "a@example.com", { auth_time: Math.floor(NOW / 1000) - 241 });
+    await expectError(await call(env, deps, "DELETE", "/account", old), 403, "recent_sign_in_required");
+    await expectError(await call(env, deps, "DELETE", "/account", await as("uid-1", "a@example.com", { auth_time: undefined })), 403, "recent_sign_in_required");
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+  });
+
+  it("refuses to delete while the plan renews, and revokes the key for good once it is cancelled", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key, hash } = await provision(env, "pro");
+    const token = await as();
+    await call(env, deps, "POST", "/account/link", token, { key });
+    await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+    await withSubscription({ ...ACTIVE_SUB_1, cancel_at_period_end: true }, async () => {
+      expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+    });
+    await expectError(await handle(api("/v1/rates", key), env, deps), 403, "disabled_key");
+    await callSync(env.CLAIM, "sub_1");
+    const stored = JSON.parse(env.KEYS.data.get(`key:${hash}`) ?? "{}");
+    expect([stored.status, stored.uid]).toEqual(["revoked", undefined]);
+  });
+
+  it("refuses to delete while a paid checkout has not been claimed", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as("uid-7", "g@example.com");
+    const session = "/v1/checkout/sessions/cs_test_abcdefgh";
+    const trial = await trialKey(env, deps, token);
+    expect((await checkout(env, deps, token)).status).toBe(200);
+    stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "active" } };
+    await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+    expect((await handle(api("/v1/rates", trial), env, deps)).status).toBe(200);
+    stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "active", cancel_at_period_end: true } };
+    expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+    delete stripeRoutes[session];
   });
 
   it("counts plus-addressed mail on any domain as one mailbox", async () => {

@@ -13,6 +13,7 @@ export interface VerifiedUser {
   uid: string;
   email: string;
   emailVerified: boolean;
+  authTime: number;
 }
 
 export class KeyUnavailable extends Error {}
@@ -113,5 +114,10 @@ export async function verifyIdToken(token: string, projectId: string, keys: Goog
   if (key === null) return null;
   const signed = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
   if (!(await crypto.subtle.verify(RSA, key, signature, signed))) return null;
-  return { uid: claims.sub as string, email: claims.email as string, emailVerified: claims.email_verified === true };
+  return {
+    uid: claims.sub as string,
+    email: claims.email as string,
+    emailVerified: claims.email_verified === true,
+    authTime: typeof claims.auth_time === "number" ? claims.auth_time : 0,
+  };
 }

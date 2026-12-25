@@ -12,12 +12,13 @@ import { createPortalSession, retrieveCustomerEmail } from "./stripe";
 const MAX_ACCOUNT_BODY = 4096;
 const CHANGE_LIMIT = 30;
 const CHANGE_WINDOW_MS = 10 * 60 * 1000;
+const RECENT_SIGN_IN_S = 240;
 const PLAN_STATUS: Record<KeyStatus, string> = { active: "active", disabled: "past_due", revoked: "canceled" };
 
 export function accountCors(origin: string): Record<string, string> {
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+    "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
     "access-control-allow-headers": "authorization, content-type",
     "access-control-max-age": "600",
     vary: "origin",
@@ -205,6 +206,20 @@ async function billing(env: Env, user: VerifiedUser, cors: Record<string, string
   }
 }
 
+async function closeAccount(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
+  if (seconds(deps.now()) - user.authTime > RECENT_SIGN_IN_S) return fail(403, "recent_sign_in_required", cors);
+  const { keyHash } = await readAccount(env, user.uid);
+  const record = keyHash === null ? null : await getRecord(env, keyHash);
+  if (keyHash !== null && record === null) return fail(503, "data_unavailable", cors);
+  if (record?.stripeSubscription && record.status !== "revoked") {
+    const closed = await callKeyOp(env.CLAIM, record.stripeSubscription, { type: "close", uid: user.uid });
+    if (!closed.ok && closed.error !== "no_key") return fail(closed.status, closed.error, cors);
+  }
+  const result = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash });
+  if (!result.ok) return fail(result.status, result.error, cors);
+  return json(200, { deleted: true }, cors);
+}
+
 export async function handleAccount(request: Request, env: Env, deps: Deps, path: string, origin: string | null, ip: string | null): Promise<Response> {
   if (origin === null) return env.ACCOUNTS === "on" ? fail(403, "forbidden_origin") : fail(404, "not_found");
   const cors = accountCors(origin);
@@ -221,6 +236,8 @@ export async function handleAccount(request: Request, env: Env, deps: Deps, path
       const account = await readAccount(env, user.uid);
       return json(200, await accountView(env, deps, user, ip, account, await currentRecord(env, account)), cors);
     }
+    case "DELETE account":
+      return closeAccount(env, deps, user, cors);
     case "POST account/trial":
       return createTrial(env, deps, user, cors);
     case "POST account/key":

@@ -1,6 +1,6 @@
 import { callLock, callUnlock } from "./claim";
 import type { Env } from "./env";
-import { applyKeyOp, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
+import { applyKeyOp, closedRecord, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
 import { closeCheckout } from "./stripe";
 
 export interface AccountRecord {
@@ -14,7 +14,8 @@ export type AccountCall =
   | { op: "trial"; email: string; hash: string; meter: string; record: KeyRecord }
   | { op: "attach"; hash: string }
   | { op: "follow"; retired: string[]; hash: string }
-  | { op: "checkout"; session: string };
+  | { op: "checkout"; session: string }
+  | { op: "close"; hash: string | null };
 
 const EMPTY: AccountRecord = { keyHash: null, trialMeter: null };
 
@@ -24,6 +25,7 @@ export async function accountOperation(env: Env, storage: DurableObjectStorage, 
   if (call.op === "trial") return createTrial(env, storage, account, call);
   if (call.op === "attach") return attach(env, storage, account, call.hash);
   if (call.op === "follow") return follow(storage, account, call);
+  if (call.op === "close") return close(env, storage, account, call.hash);
   return startCheckout(env, storage, account, call.session);
 }
 
@@ -44,6 +46,15 @@ async function follow(
 async function startCheckout(env: Env, storage: DurableObjectStorage, account: AccountRecord, session: string): Promise<Outcome<{ account: AccountRecord }>> {
   if (account.checkout && !(await closeCheckout(env, account.checkout))) return refuse(409, "already_linked");
   return save(storage, { ...account, checkout: session });
+}
+
+async function close(env: Env, storage: DurableObjectStorage, account: AccountRecord, hash: string | null): Promise<Outcome<{ account: AccountRecord }>> {
+  if (account.keyHash !== hash) return refuse(503, "data_unavailable");
+  if (account.checkout && !(await closeCheckout(env, account.checkout, true))) return refuse(409, "subscription_active");
+  const record = hash === null ? null : await getRecord(env, hash);
+  if (hash !== null && record?.plan === "trial") await putRecord(env, hash, closedRecord(record));
+  await storage.delete("account");
+  return { ok: true, account: EMPTY };
 }
 
 async function createTrial(

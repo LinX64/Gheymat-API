@@ -1,7 +1,7 @@
 import { callAccountOp } from "./claim";
 import type { Env } from "./env";
 import { applyKeyOp, finishChange, getRecord, keyStatusFor, putRecord, type KeyOp, type KeyRecord, type KeyResult, type Tier, type Written } from "./keys";
-import { retrieveSubscription, StripeError, type StripeSubscription } from "./stripe";
+import { isEnding, retrieveSubscription, StripeError, type StripeSubscription } from "./stripe";
 
 export interface Held {
   hash: string;
@@ -63,7 +63,7 @@ async function refresh(env: Env, storage: DurableObjectStorage, id: string, clai
     ...base,
     status: terminal ? "revoked" : keyStatusFor(remote.status),
     plan: planForPrice(env, remote) ?? base.plan,
-    cancelAtPeriodEnd: remote.cancel_at_period_end === true || typeof remote.cancel_at === "number",
+    cancelAtPeriodEnd: isEnding(remote),
     ...(typeof periodEnd === "number" ? { periodEnd } : {}),
   };
   return { hash, previous, record, held, mapped };
