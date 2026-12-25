@@ -28,7 +28,8 @@ LIMITS = RULES["limits"]
 SIDES = {"buy": 1, "sell": -1}
 PLAIN = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-") | {"\u2019": "'", "\u02bc": "'"})
 CAREFUL = re.compile(
-    r"\b(?:not|never|no|nothing is|isn't|aren't|cannot|can't|doesn't|don't) (?:an? |any )?(?:guarantee[ds]?|certain(?:ty)?|assured)\b|\bnot without (?:any )?risk\b|\bno \w+ is (?:guaranteed|certain|assured)\b|"
+    r"\b(?:not|never|no|nothing is|isn't|aren't|cannot|can't|doesn't|don't) (?:an? |any )?(?:guarantee[ds]?|certain(?:ty)?|assured)\b|\bnot without (?:any )?risk\b|\bno (?!risk\b|doubt\b)\w+ is (?:guaranteed|certain|assured)\b|"
+    r"\b(?:nobody|no one|not) (?:knows?|known|can say) for sure\b|"
     r"(?:تضمینی|ضمانتی) (?:نیست|ندارد|وجود ندارد)|(?:تضمین شده|قطعی|یقینی|مطمئن) نیست|حد ضرر ندارد|تضمین نمی", re.IGNORECASE)
 PROMISE = re.compile(
     r"guarant|risk[- ]?free|\bno[- ]risk|without (?:any )?risk|zero risk|(?<!not )(?<!a )\bcertain(?:ly)?\b|\ba certain (?:profit|gain|win|return)|"
@@ -40,7 +41,7 @@ PROMISE = re.compile(
     r"(?:100|۱۰۰|١٠٠) ?(?:%|٪|درصد) ?(?:سود|برد|امن)|دقت بالا", re.IGNORECASE)
 TENS = "بیست|سی|چهل|پنجاه|شصت|هفتاد|هشتاد|نود"
 LOOSE = re.compile(
-    r"(?<!\d)(?<!\d )\b(?:hundred|thousand|million|billion|trillion)s?\b|\b(?:halves|half|halved|quarters?|dozens?)\b|\b(?:by|one|two)[ -](?:an? )?(?:thirds?|fifths?|tenths?)\b|\btwice (?:the|its|as)\b|"
+    r"(?<!\d)(?<!\d )\b(?:hundred|thousand|million|billion|trillion)s?\b|\b(?:halves|half|halved|quarters?|dozens?)\b|\b(?:by|one|two)[ -](?:an? )?(?:thirds?|fifths?|tenths?)\b|\btwice (?:the|its|as (?:much|many|fast|high|big|large))\b|"
     r"\ban? (?:third|fifth|tenth) of\b|"
     r"\b(?:double|triple)[sd]?\b(?![ -](?:top|bottom))|\b(?:doubl|tripl)ing\b|"
     r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](?:one|two|three|four|five|six|seven|eight|nine)\b|\d\u2044\d|"
