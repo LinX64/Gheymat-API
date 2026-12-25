@@ -2,9 +2,11 @@
 
 A Cloudflare Worker that sends the password reset and email confirmation emails of the apps and the website in our own design. Browsers may call it only from `https://gheymatapp.com`. It asks Firebase for the link, puts its one-time code into a link to the website's `/account` page and sends the email through Resend. If Resend fails, or 90 emails went out in a day, a reset goes out as Firebase's plain email; for a confirmation the Worker answers 502 and the app asks Firebase itself. The API is in `CONTRACT.md` of Gheymat-iOS, "Languages and accounts" (D378).
 
+`POST /v1/account/signout` with `{"idToken": "..."}` signs the token's account out on all devices. It answers 200 `{"ok":true}`, 401, 429 or 502.
+
 ## Limits
 
-Per day: 5 emails for one address, 20 requests from one visitor, 90 designed emails in all (Resend's free plan allows 100). Change them in `wrangler.toml`. Quotas are kept under a SHA-256 of the address and are deleted after a day. The logs never hold an address, a link or a token.
+Per day: 5 emails for one address, 5 sign-outs for one account, 20 requests from one visitor, 90 designed emails in all (Resend's free plan allows 100). Change them in `wrangler.toml`. Quotas are kept under a SHA-256 of the address or account ID and are deleted after a day. The logs never hold an address, a link or a token.
 
 ## Secrets
 

@@ -181,6 +181,14 @@ async function verify({ env, input }) {
   return reply(200, { ok: true });
 }
 
+async function signout({ env, input }) {
+  const claims = await tokenClaims(env, input.idToken, Date.now());
+  if (typeof claims?.sub !== "string" || !claims.sub) return reply(401, { error: "token_invalid" });
+  if (!(await take(env, `signout:${claims.sub}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
+  await firebase(env, "update", { localId: claims.sub, validSince: String(Math.floor(Date.now() / 1000)) });
+  return reply(200, { ok: true });
+}
+
 export function visitor(ip) {
   if (!ip) return "unknown";
   if (!ip.includes(":") || ip.includes(".")) return ip;
@@ -191,7 +199,7 @@ export function visitor(ip) {
   return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":");
 }
 
-const ROUTES = { "/v1/account/reset": reset, "/v1/account/verify": verify };
+const ROUTES = { "/v1/account/reset": reset, "/v1/account/verify": verify, "/v1/account/signout": signout };
 
 async function readJson(request) {
   const text = await request.text();

@@ -42,7 +42,7 @@ function post(path, body, headers = {}) {
 
 function idToken(extra = {}, key = signer.privateKey) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const claims = { aud: "gheymat-6508d", iss: "https://securetoken.google.com/gheymat-6508d", exp: Date.now() / 1000 + 600, email: "New@Example.com", email_verified: false, ...extra };
+  const claims = { aud: "gheymat-6508d", iss: "https://securetoken.google.com/gheymat-6508d", exp: Date.now() / 1000 + 600, sub: "uid-1", email: "New@Example.com", email_verified: false, ...extra };
   const signed = `${part({ alg: "RS256", kid: "k1" })}.${part(claims)}`;
   return `${signed}.${createSign("RSA-SHA256").update(signed).sign(key).toString("base64url")}`;
 }
@@ -228,6 +228,58 @@ test("only the website may call from a browser", async () => {
   assert.equal(other.status, 405);
   assert.equal(other.headers.get("access-control-allow-origin"), null);
   assert.equal(world.calls.filter((call) => call.url.includes("resend")).length, 0);
+});
+
+test("signout revokes the sessions of the account in the token, never one from the request", async () => {
+  const before = Math.floor(Date.now() / 1000);
+  const response = await run(post("/v1/account/signout", { idToken: idToken({ email: undefined }), localId: "other", uid: "other" }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  const [update, ...more] = to("accounts:update");
+  assert.equal(more.length, 0);
+  assert.deepEqual(Object.keys(update.body), ["localId", "validSince"]);
+  assert.equal(update.body.localId, "uid-1");
+  assert.equal(typeof update.body.validSince, "string");
+  assert.ok(Number(update.body.validSince) >= before && Number(update.body.validSince) <= Date.now() / 1000);
+  assert.equal(to("sendOobCode").length + to("resend").length, 0);
+});
+
+test("signout refuses bad tokens", async () => {
+  const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+  const tokens = [idToken({}, other), idToken({ exp: 1 }), idToken({ aud: "other" }), idToken({ iss: "https://securetoken.google.com/other" }), idToken({ sub: undefined }), idToken({ sub: "" }), idToken({ sub: 7 }), "a.b.c", undefined];
+  for (const token of tokens) {
+    const response = await run(post("/v1/account/signout", { idToken: token, localId: "uid-1" }));
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { error: "token_invalid" });
+  }
+  assert.equal(to("accounts:update").length, 0);
+});
+
+test("signout is limited per account and leaves the mail quotas alone", async () => {
+  const bindings = env({ ADDRESS_LIMIT: "1", DAILY_LIMIT: "1" });
+  const signout = () => run(post("/v1/account/signout", { idToken: idToken() }), bindings);
+  assert.equal((await signout()).status, 200);
+  assert.equal((await signout()).status, 429);
+  assert.equal(to("accounts:update").length, 1);
+  assert.equal((await run(post("/v1/account/verify", { idToken: idToken() }), bindings)).status, 200);
+  assert.equal(to("resend").length, 1);
+});
+
+test("signout reports a Firebase failure, and the log has no account data", async () => {
+  world.code = () => json(500, { error: { message: "INTERNAL_ERROR : uid-1 new@example.com" } });
+  const token = idToken();
+  const response = await run(post("/v1/account/signout", { idToken: token }));
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: "send_failed" });
+  const logs = world.logs.join();
+  assert.ok(logs.includes("INTERNAL_ERROR"));
+  for (const secret of ["uid-1", "new@example.com", token]) assert.ok(!logs.includes(secret));
+});
+
+test("the website may preflight signout", async () => {
+  const preflight = await run(new Request("https://api.gheymatapp.com/v1/account/signout", { method: "OPTIONS", headers: { origin: "https://gheymatapp.com" } }));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "https://gheymatapp.com");
 });
 
 test("the mail escapes the address and the link", () => {
