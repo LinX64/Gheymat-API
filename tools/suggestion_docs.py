@@ -60,7 +60,8 @@ def market_row(market: str, found: dict) -> dict:
     facts, closes = found["facts"], [row[3] for row in found["input"]["candles"]["1h"]]
     return {"id": market, "name_key": f"market_{market}", "kind": KIND, "price": facts["price"], "decimals": facts["decimals"],
             "price_at": sh.stamp(facts["price_at"]), "change_percent": round(100 * (closes[-1] / closes[-25] - 1), 2),
-            "frames": [frame(found, name) for name in STEPS]}
+            "frames": [frame(found, name) for name in STEPS],
+            "daily": {"t": [sh.stamp(t) for t, _ in found["daily"]], "c": [close for _, close in found["daily"]]}}
 
 
 def marked_candle(found: dict, level: float | None) -> int:
@@ -182,7 +183,8 @@ def record_of(records: list[dict], state: dict) -> dict:
             "days_lost": len({day for body in records for day in body["lost"] if day > records[0]["day"]}), "decisions": outcomes(records),
             "gate": {k: state[k] for k in ("state", "looks", "paused", "next_look")},
             "rules": {"looks_after_days": GATE["look_days"], "least_closed": GATE["min_closed"],
-                      "closed_needed": {str(edge): needed(float(edge)) for edge in RULES["size"]["needed"]}},
+                      "closed_needed": {str(edge): needed(float(edge)) for edge in RULES["size"]["needed"]},
+                      "confidence": {level: RULES["confidence"][level] for level in ("medium", "high")}},
             "first_day": iso_day(records[0]["made"])}
 
 

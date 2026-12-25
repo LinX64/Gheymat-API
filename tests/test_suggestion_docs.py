@@ -7,9 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from suggestion_samples import NOW, Hub, Model, found_at, none_reply, reason, reply_for
+from suggestion_samples import ENV, LATER, NOW, Hub, two_day_records
 
 import day_record as dr
+import make_invest_sample as sample
 import feed_publish
 import gheymat_markets
 import gheymat_seal
@@ -17,56 +18,26 @@ import gheymat_snapshot
 import headline_log
 import suggestion_ask as sa
 import suggestion_docs as sd
-import suggestion_facts as sf
 import suggestion_history as sh
 import suggestion_market as sm
-import suggestion_record as sr
 import verify_sealed
-from suggestion_score import DAY, HOUR, RULES, whole_hour
+from suggestion_score import DAY, HOUR, RULES
 
-ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key"}
 KEYS = headline_log.state_keys({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, sh.INFO)
 PUBLISH = (Path(__file__).resolve().parents[1] / ".github/workflows/gheymat-latest.yml").read_text()
 ON = {"SUGGESTIONS_SHOW": "on", "SUGGESTION_FACTS_SHOW": "on"}
 STATE = {"state": "passed", "looks": [], "paused": False, "next_look": None}
-LATER = NOW + DAY + 200
-
-
-def made_hours(start, prices):
-    return {whole_hour(start) + i * HOUR: (p, p * 1.0001, p * 0.9999, p, 1.0) for i, p in enumerate(prices)}
 
 
 @pytest.fixture(scope="module")
 def two_days():
-    patch = pytest.MonkeyPatch()
-    patch.setattr(sf, "CHECK_DAYS", 20)
-    facts = {m: sf.build(found_at(seed=ord(m[0]))) for m in sm.SOURCES}
-    btc, eth, sol = (reply_for(facts[m]) for m in ("btc", "eth", "sol"))
-    btc["reasons"][0]["level"] = facts["btc"]["levels"]["support"][0]["price"]
-    ends = {"btc": btc["entry_low"], "eth": eth["invalidation"] * 0.99, "sol": sol["targets"][0] * 1.01}
+    return two_day_records()
 
-    def source(session, code, moment):
-        found = found_at(NOW, seed=ord(code[0]))
-        if moment > NOW:
-            entry = {"btc": btc, "eth": eth, "sol": sol}.get(code, {}).get("entry_high", facts[code]["price"])
-            end = ends.get(code, facts[code]["price"])
-            found["hours"] |= made_hours(NOW, [facts[code]["price"], *[entry] * 4, *[end] * 19])
-            found["days"] = found_at(moment, seed=ord(code[0]))["days"]
-            found["second"] = found["hours"]
-        return found
 
-    patch.setattr(sm, "SOURCES", dict.fromkeys(sm.SOURCES, source))
-    news = [{"id": "n", "seen": facts["btc"]["biggest_move"]["from"], "category": "crypto", "text": "Short text",
-             "en": "Short text", "fa": "متن کوتاه"}]
-    patch.setattr(sr, "news_rows", lambda env: news)
-    records = []
-    price = facts["xrp"]["price"]
-    watch = none_reply(buy_above=price + facts["xrp"]["atr_day"], reasons=[reason(against=True)])
-    for i, replies in enumerate(({"btc": btc, "eth": eth, "sol": sol, "xrp": watch}, {"xrp": watch})):
-        body = sr.build(ENV, Model(replies), records, [], iter([NOW + i * DAY, NOW + i * DAY + 90]).__next__, NOW + i * DAY)
-        records.append(json.loads(json.dumps(body)))
-    patch.undo()
-    return records
+def outline(node):
+    if isinstance(node, dict):
+        return {k: outline(v) for k, v in node.items()}
+    return [outline(v) for v in node[:1]] if isinstance(node, list) else type(node).__name__
 
 
 def shown(records, monkeypatch, state=None, now=LATER):
@@ -156,6 +127,23 @@ def test_watching_and_markets(two_days, monkeypatch):
         assert [f["frame"] for f in market["frames"]] == ["1h", "4h", "1d"]
         for frame in market["frames"]:
             assert len({len(frame[k]) for k in ("t", *"ohlcv")}) == 1 and frame["t"] == sorted(frame["t"])
+        daily, shown_days = market["daily"], market["frames"][2]
+        assert len(daily["t"]) == len(daily["c"]) == 400 and daily["t"] == sorted(daily["t"])
+        assert daily["t"][-60:] == shown_days["t"] and daily["c"][-60:] == shown_days["c"]
+
+
+def test_the_record_carries_the_rules_of_confidence(two_days, monkeypatch):
+    rules = shown(two_days, monkeypatch)["record"]["rules"]["confidence"]
+    assert rules == {"medium": {"closed": 100, "above": 0.0}, "high": {"closed": 200, "above": 0.15}}
+
+
+def test_the_sealed_sample_opens_and_has_the_shape_of_the_document(two_days, monkeypatch):
+    kept = json.loads(sample.OUT.read_text(encoding="utf-8"))
+    fresh, public = sample.made(), Ed25519PrivateKey.from_private_bytes(sample.SEED).public_key()
+    assert kept["opaquePath"] == fresh["opaquePath"] and [v["name"] for v in kept["vectors"]] == ["recording", "passed"]
+    for vector, again in zip(kept["vectors"], fresh["vectors"]):
+        docs = [gheymat_seal.open_envelope(json.loads(v["envelope"]), sample.KEY, public, sd.IDEAS, now=LATER) for v in (vector, again)]
+        assert outline(docs[0]) == outline(docs[1])
 
 
 def test_every_text_has_both_languages(two_days, monkeypatch):

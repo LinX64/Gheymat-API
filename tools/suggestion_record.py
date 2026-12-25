@@ -49,6 +49,7 @@ def looked_at(code: str, found: dict, news: list[dict], now: float) -> dict:
     around, second = set(sf.seen_near(near, move["from"], move["to"])), found["second"][max(found["hours"])][3]
     kept = {"facts": facts, "input": data, "input_hash": sa.digest(data),
             "times": {name: list(sm.newest(rows, sa.SHOWN[name])) for name, rows in sm.frames(found).items()},
+            "daily": [[t, round(c[3], facts["decimals"])] for t, c in sm.newest(found["days"], sm.LIMITS["whole_days"]).items()],
             "second_gap_percent": round(100 * (facts["price"] / second - 1), 4),
             "news": [{k: r[k] for k in ("id", "seen", "en", "fa")} for r in news if r["id"] in around],
             "checks": sf.checks(found, near)}

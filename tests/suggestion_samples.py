@@ -1,3 +1,4 @@
+import base64
 import copy
 import io
 import json
@@ -5,13 +6,20 @@ import math
 import random
 import zipfile
 
+import pytest
+
 import suggestion_ask
 import suggestion_facts
+import suggestion_facts as sf
 import suggestion_history as sh
+import suggestion_market as sm
+import suggestion_record as sr
 from suggestion_market import NAMES
 from suggestion_score import DAY, HOUR, whole_hour
 
 NOW = 1_800_000_900
+LATER = NOW + DAY + 200
+ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key"}
 
 
 def series(count, step, end, price=100.0, moves=0.01, seed=4):
@@ -130,3 +138,39 @@ class Hub:
 
     def get(self, path, name=None, per_page=100, page=1):
         return Response(items=self.items[name][::-1][per_page * (page - 1):per_page * page]) if name else Response(self.copies[path])
+
+
+def made_hours(start, prices):
+    return {whole_hour(start) + i * HOUR: (p, p * 1.0001, p * 0.9999, p, 1.0) for i, p in enumerate(prices)}
+
+
+def two_day_records():
+    patch = pytest.MonkeyPatch()
+    patch.setattr(sf, "CHECK_DAYS", 20)
+    facts = {m: sf.build(found_at(seed=ord(m[0]))) for m in sm.SOURCES}
+    btc, eth, sol = (reply_for(facts[m]) for m in ("btc", "eth", "sol"))
+    btc["reasons"][0]["level"] = facts["btc"]["levels"]["support"][0]["price"]
+    ends = {"btc": btc["entry_low"], "eth": eth["invalidation"] * 0.99, "sol": sol["targets"][0] * 1.01}
+
+    def source(session, code, moment):
+        found = found_at(NOW, seed=ord(code[0]))
+        if moment > NOW:
+            entry = {"btc": btc, "eth": eth, "sol": sol}.get(code, {}).get("entry_high", facts[code]["price"])
+            end = ends.get(code, facts[code]["price"])
+            found["hours"] |= made_hours(NOW, [facts[code]["price"], *[entry] * 4, *[end] * 19])
+            found["days"] = found_at(moment, seed=ord(code[0]))["days"]
+            found["second"] = found["hours"]
+        return found
+
+    patch.setattr(sm, "SOURCES", dict.fromkeys(sm.SOURCES, source))
+    news = [{"id": "n", "seen": facts["btc"]["biggest_move"]["from"], "category": "crypto", "text": "Short text",
+             "en": "Short text", "fa": "متن کوتاه"}]
+    patch.setattr(sr, "news_rows", lambda env: news)
+    records = []
+    price = facts["xrp"]["price"]
+    watch = none_reply(buy_above=price + facts["xrp"]["atr_day"], reasons=[reason(against=True)])
+    for i, replies in enumerate(({"btc": btc, "eth": eth, "sol": sol, "xrp": watch}, {"xrp": watch})):
+        body = sr.build(ENV, Model(replies), records, [], iter([NOW + i * DAY, NOW + i * DAY + 90]).__next__, NOW + i * DAY)
+        records.append(json.loads(json.dumps(body)))
+    patch.undo()
+    return records
