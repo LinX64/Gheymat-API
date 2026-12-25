@@ -516,7 +516,7 @@
             }
           },
           "403": {
-            "description": "The origin is not allowed, the account email is not verified, or the sign-in is older than 4 minutes.",
+            "description": "The origin is not allowed, or the sign-in is older than 4 minutes. An unverified email may still delete its account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -529,7 +529,6 @@
                       "type": "string",
                       "enum": [
                         "forbidden_origin",
-                        "email_not_verified",
                         "recent_sign_in_required"
                       ]
                     }
@@ -562,7 +561,7 @@
             }
           },
           "409": {
-            "description": "The subscription still renews: cancel it first. Also sent while a paid checkout has not been claimed: contact support.",
+            "description": "`subscription_active`: the subscription still renews, cancel it first. `order_open`: a paid checkout has not been claimed, contact support.",
             "content": {
               "application/json": {
                 "schema": {
@@ -574,7 +573,8 @@
                     "error": {
                       "type": "string",
                       "enum": [
-                        "subscription_active"
+                        "subscription_active",
+                        "order_open"
                       ]
                     }
                   },

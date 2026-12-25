@@ -33,7 +33,13 @@ function iso(value: number | undefined): string | null {
   return value === undefined ? null : new Date(value * 1000).toISOString();
 }
 
-export async function signedIn(request: Request, env: Env, deps: Deps, cors: Record<string, string>): Promise<VerifiedUser | Response> {
+export async function signedIn(
+  request: Request,
+  env: Env,
+  deps: Deps,
+  cors: Record<string, string>,
+  allowUnverified = false,
+): Promise<VerifiedUser | Response> {
   const token = bearer(request);
   if (token === null) return fail(401, "invalid_token", cors);
   let user: VerifiedUser | null;
@@ -44,7 +50,7 @@ export async function signedIn(request: Request, env: Env, deps: Deps, cors: Rec
     throw error;
   }
   if (user === null) return fail(401, "invalid_token", cors);
-  if (!user.emailVerified) return fail(403, "email_not_verified", cors);
+  if (!user.emailVerified && !allowUnverified) return fail(403, "email_not_verified", cors);
   return user;
 }
 
@@ -197,7 +203,9 @@ async function billing(env: Env, user: VerifiedUser, cors: Record<string, string
   const record = await currentRecord(env, await readAccount(env, user.uid));
   if (record === null || !record.stripeCustomer) return fail(409, "no_key", cors);
   const hash = await env.KEYS.get(`sub:${record.stripeSubscription}`);
-  const owned = (hash === null ? null : await getRecord(env, hash)) ?? record;
+  const mapped = hash === null ? null : await getRecord(env, hash);
+  const replaced = mapped?.status === "revoked" && mapped.uid === undefined;
+  const owned = mapped === null || replaced ? record : mapped;
   if (owned.uid !== user.uid) return fail(409, "no_key", cors);
   try {
     return json(200, { url: await createPortalSession(env, record.stripeCustomer) }, cors);
@@ -227,7 +235,7 @@ export async function handleAccount(request: Request, env: Env, deps: Deps, path
   const cors = accountCors(origin);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (env.ACCOUNTS !== "on") return fail(404, "not_found", cors);
-  const user = await signedIn(request, env, deps, cors);
+  const user = await signedIn(request, env, deps, cors, request.method === "DELETE" && path === "account");
   if (user instanceof Response) return user;
   if (request.method !== "GET") {
     const hit = await callLimiter(env.LIMITER, `account:${user.uid}`, "hit", CHANGE_LIMIT, CHANGE_WINDOW_MS);

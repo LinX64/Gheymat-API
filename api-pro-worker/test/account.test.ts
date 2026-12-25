@@ -553,6 +553,16 @@ describe("account key changes", () => {
     await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
   });
 
+  it("lets an unverified email delete its account, under the same rules", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    await call(env, deps, "POST", "/account/link", await as(), { key });
+    const unverified = await as("uid-1", "a@example.com", { email_verified: false });
+    await expectError(await call(env, deps, "DELETE", "/account", unverified), 409, "subscription_active");
+    const other = await as("uid-2", "b@example.com", { email_verified: false });
+    expect((await call(env, deps, "DELETE", "/account", other)).status).toBe(200);
+  });
+
   it("keeps a linked key working when an unclaimed paid checkout blocks the delete", async () => {
     const { env, deps, as } = await accountSetup();
     const token = await as();
@@ -562,7 +572,7 @@ describe("account key changes", () => {
     await call(env, deps, "POST", "/account/link", token, { key });
     stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "active" } };
     await withSubscription({ ...ACTIVE_SUB_1, cancel_at_period_end: true }, async () => {
-      await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+      await expectError(await call(env, deps, "DELETE", "/account", token), 409, "order_open");
       expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
     });
     delete stripeRoutes[session];
@@ -575,7 +585,7 @@ describe("account key changes", () => {
     const trial = await trialKey(env, deps, token);
     expect((await checkout(env, deps, token)).status).toBe(200);
     stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "active" } };
-    await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+    await expectError(await call(env, deps, "DELETE", "/account", token), 409, "order_open");
     expect((await handle(api("/v1/rates", trial), env, deps)).status).toBe(200);
     stripeRoutes[session] = { status: "complete", subscription: { id: "sub_9", status: "active", cancel_at_period_end: true } };
     expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);

@@ -55,12 +55,12 @@ async function close(
   { hash, final }: Extract<AccountCall, { op: "close" }>,
 ): Promise<Outcome<{ account: AccountRecord }>> {
   if (account.keyHash !== hash) return refuse(503, "data_unavailable");
-  if (account.checkout && !(await closeCheckout(env, account.checkout, true))) return refuse(409, "subscription_active");
+  if (account.checkout && !(await closeCheckout(env, account.checkout, true))) return refuse(409, "order_open");
   if (!final) return { ok: true, account };
   if (hash !== null) {
     const record = await getRecord(env, hash);
     if (record === null) return refuse(503, "data_unavailable");
-    if (record.plan === "trial") await putRecord(env, hash, closedRecord(record));
+    if (!record.stripeSubscription) await putRecord(env, hash, closedRecord(record));
   }
   await storage.delete("account");
   return { ok: true, account: EMPTY };
