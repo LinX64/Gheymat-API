@@ -139,7 +139,7 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
                       ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
         "compare": ("gheymat-news-eval", read, sorted([*state, "ANTHROPIC_API_KEY"])),
         "suggestion-record": ("gheymat-suggestion-record", [*read, ("actions", "read")],
-                              ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN"]),
+                              ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN", "SUGGESTIONS_WITHDRAWN"]),
         "telegram": ("telegram-channel", read, ["TELEGRAM_BOT_TOKEN"]),
         "test": ("deploy-api-pro-worker-test", read, []),
         "deploy": ("deploy-api-pro-worker", read, ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]),

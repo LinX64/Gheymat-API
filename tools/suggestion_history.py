@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+from collections import defaultdict
 from datetime import UTC, date, datetime
 from operator import itemgetter
 from pathlib import Path
@@ -14,9 +16,10 @@ from suggestion_score import DAY, HOUR, OPEN_STATES, RULES, SCORE, end_of, gate,
 
 INFO = b"suggestion-record"
 ARTIFACT, CLAIM = "suggestion-record", "suggestion-claim"
-REQUIRED = frozenset({"day", "made", "engine", "previous", "markets", "candles", "baselines", "looks", "withdrawn", "cost"})
-KEEP_COPIES = 3
+REQUIRED = frozenset({"day", "made", "as_of", "engine", "previous", "markets", "candles", "baselines", "settled", "gate", "withdrawn", "cost"})
+KEEP_COPIES, PAGES = 3, 10
 BRANCH = "master"
+CLAIM_FILE = "claim.json"
 OUT = Path(".suggestion-out")
 FIRST_HOURS = 48
 ASKED = ("idea", "none", "dropped", "no answer")
@@ -35,7 +38,12 @@ def day_of(moment: float) -> str:
 
 
 def own_items(hub: dr.GitHub, name: str) -> list[dict]:
-    items = hub.get("/actions/artifacts", name=name, per_page=100).json()["artifacts"]
+    items: list[dict] = []
+    for page in range(1, PAGES + 1):
+        found = hub.get("/actions/artifacts", name=name, per_page=100, page=page).json()["artifacts"]
+        items += found
+        if len(found) < 100:
+            break
     own = [i for i in items if i["workflow_run"]["head_repository_id"] == i["workflow_run"]["repository_id"]
            and i["workflow_run"]["head_branch"] == BRANCH]
     return sorted(own, key=itemgetter("created_at"))
@@ -57,7 +65,7 @@ def loaded(hub: dr.GitHub, keys) -> tuple[dict[str, bytes], list[dict]]:
         raise dr.NotReady("the stored days have expired")
     files: dict[str, bytes] = {}
     try:
-        for item in fresh:
+        for item in reversed(fresh):
             for name, raw in dr.downloaded(hub, item["archive_download_url"]).items():
                 if match := dr.MEMBER.fullmatch(name):
                     files.setdefault(match[1], raw)
@@ -69,11 +77,30 @@ def loaded(hub: dr.GitHub, keys) -> tuple[dict[str, bytes], list[dict]]:
     return files, records
 
 
-def claims(hub: dr.GitHub) -> list[str]:
+def claims(hub: dr.GitHub) -> list[dict]:
     try:
-        return [i["created_at"][:10] for i in own_items(hub, CLAIM)]
+        return [{"id": str(i["id"]), "day": i["created_at"][:10], "expired": i["expired"], "url": i["archive_download_url"]}
+                for i in own_items(hub, CLAIM)]
     except (requests.RequestException, KeyError, TypeError, ValueError) as e:
         raise dr.NotReady(f"claims cannot be read ({type(e).__name__})") from e
+
+
+def newest_of(files: dict[str, bytes]) -> dict:
+    day = max(files, default=None)
+    return {"day": day, "sha256": hashlib.sha256(files[day]).hexdigest() if day else None}
+
+
+def nothing_lost(hub: dr.GitHub, claimed: list[dict], files: dict[str, bytes]) -> None:
+    last = next((c for c in reversed(claimed) if not c["expired"]), None)
+    if last is None:
+        return
+    try:
+        seen = json.loads(dr.downloaded(hub, last["url"])[CLAIM_FILE])
+        day, wanted = seen["day"], seen["sha256"]
+    except Exception as e:
+        raise dr.NotReady(f"the last claim cannot be read ({type(e).__name__})") from e
+    if day and (day not in files or hashlib.sha256(files[day]).hexdigest() != wanted):
+        raise dr.NotReady("a stored day is gone")
 
 
 def spent(records: list[dict], claimed: list[str], today: str, worst_day: float) -> float:
@@ -92,14 +119,20 @@ def known_candles(records: list[dict]) -> dict[str, dict]:
     return out
 
 
-def new_candles(hours: dict, known: dict) -> dict:
-    if not hours:
-        return {}
-    end = end_of(hours)
+def new_candles(hours: dict, known: dict, last_as_of: int) -> dict:
     if not known:
-        return {t: c for t, c in hours.items() if t >= end - FIRST_HOURS * HOUR}
-    last, patient = max(known), end_of(known) - SCORE["gap_hours"] * HOUR
-    return {t: c for t, c in hours.items() if t > last or (t not in known and patient < t + HOUR and t > min(known))}
+        return {t: c for t, c in hours.items() if t >= end_of(hours) - FIRST_HOURS * HOUR}
+    settled = last_as_of - SCORE["gap_hours"] * HOUR
+    return {t: c for t, c in hours.items() if t not in known and t > min(known) and t + HOUR > settled}
+
+
+def current(records: list[dict], engine: str) -> list[dict]:
+    first = next((i for i in range(len(records), 0, -1) if records[i - 1]["engine"] != engine), 0)
+    return records[first:]
+
+
+def settled_in(records: list[dict]) -> dict[str, dict]:
+    return {ident: result for body in reversed(records) for ident, result in body["settled"].items()}
 
 
 def ideas_of(records: list[dict]) -> list[dict]:
@@ -107,8 +140,8 @@ def ideas_of(records: list[dict]) -> list[dict]:
             for body in records for found in body["markets"].values() if found["outcome"] == "idea"]
 
 
-def tracked(ideas: list[dict], candles: dict) -> dict:
-    results = [score(idea, candles.get(idea["market"], {})) for idea in ideas]
+def tracked(ideas: list[dict], candles: dict, as_of: int, known: dict) -> dict:
+    results = [known.get(idea["id"]) or score(idea, candles.get(idea["market"], {}), as_of) for idea in ideas]
     return {"ideas": ideas, "results": results, "summary": summary(ideas, results)}
 
 
@@ -116,8 +149,12 @@ def busy(track: dict) -> set[str]:
     return {i["market"] for i, r in zip(track["ideas"], track["results"]) if r["state"] in OPEN_STATES}
 
 
-def baseline_track(records: list[dict], name: str, candles: dict) -> dict:
-    return tracked([i for body in records for i in body["baselines"] if i["name"] == name], candles)
+def newly_settled(track: dict, known: dict) -> dict[str, dict]:
+    return {i["id"]: r for i, r in zip(track["ideas"], track["results"]) if r["state"] not in OPEN_STATES and i["id"] not in known}
+
+
+def simple_ideas_of(records: list[dict], name: str) -> list[dict]:
+    return [i for body in records for i in body["baselines"] if i["name"] == name]
 
 
 def slots_of(records: list[dict]) -> dict[str, list[float]]:
@@ -125,10 +162,10 @@ def slots_of(records: list[dict]) -> dict[str, list[float]]:
             for market in {m for body in records for m in body["markets"]}}
 
 
-def gate_of(records: list[dict], track: dict, candles: dict) -> dict:
-    as_of = min((end_of(rows) for rows in candles.values()), default=0)
-    return gate(track["ideas"], track["results"], candles, slots_of(records), as_of, records[0]["made"],
-                tuple(records[-1]["looks"]))
+def gate_of(records: list[dict], track: dict, candles: dict, now: float) -> dict:
+    first, looks = (records[0]["made"], records[-1]["gate"]["looks"]) if records else (now, [])
+    known = defaultdict(dict, candles)
+    return gate(track["ideas"], track["results"], known, slots_of(records), now, first, tuple(looks))
 
 
 def side_of(name: str, closes: list[float], price: float) -> str | None:
@@ -166,7 +203,7 @@ def past_test(name: str, market: str, found: dict) -> dict:
             result = score(idea, hours)
             busy_until = result.get("closed_at", end_of(hours))
             ideas.append(idea)
-    return {"name": name, "live": False, "from": first, "to": end_of(hours), **tracked(ideas, {market: hours})["summary"]}
+    return {"name": name, "live": False, "from": first, "to": end_of(hours), **tracked(ideas, {market: hours}, end_of(hours), {})["summary"]}
 
 
 def days_missed(records: list[dict]) -> int:

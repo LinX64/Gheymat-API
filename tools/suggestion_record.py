@@ -8,6 +8,7 @@ import secrets
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import requests
 
@@ -17,11 +18,14 @@ import suggestion_ask as sa
 import suggestion_facts as sf
 import suggestion_history as sh
 import suggestion_market as sm
+from suggestion_score import whole_hour
 from times import parsed
 
 CAP_USD = 20.0
 WORST_DAY = len(sm.SOURCES) * sa.WORST_USD
 SETTLE = 5
+SECONDS, LONGEST_ANSWER, SHORTEST_ANSWER = 170, 150, 60
+CLAIM = Path(".suggestion-claim") / sh.CLAIM_FILE
 PROOF = ("market", "side", "price", "entry_low", "entry_high", "stop", "targets", "made", "until", "model", "prompt", "rules",
          "input_hash", "salt")
 
@@ -37,26 +41,37 @@ def news_rows(env) -> list[dict]:
     return sorted(news, key=lambda r: r["seen"])
 
 
+def looked_at(code: str, found: dict, news: list[dict], now: float) -> dict:
+    facts = sf.build(found)
+    body = sa.request_body(sa.input_for(code, found, facts, news, now))
+    data, near, move = json.loads(body["messages"][0]["content"]), [(r["seen"], r["id"]) for r in news], facts["biggest_move"]
+    around, second = set(sf.seen_near(near, move["from"], move["to"])), found["second"][max(found["hours"])][3]
+    kept = {"facts": facts, "input": data, "input_hash": sa.digest(data),
+            "times": {name: list(sm.newest(rows, sa.SHOWN[name])) for name, rows in sm.frames(found).items()},
+            "second_gap_percent": round(100 * (facts["price"] / second - 1), 4),
+            "news": [{k: r[k] for k in ("id", "seen", "en", "fa")} for r in news if r["id"] in around],
+            "checks": sf.checks(found, near)}
+    return {"body": body, "kept": kept,
+            "simple": {name: sh.simple_idea(name, code, found["days"], facts["price"], now) for name in sh.BASELINES},
+            "past": [{"market": code, **sh.past_test(name, code, found)} for name in sh.BASELINES]}
+
+
 def prepared(session, code: str, news: list[dict], now: float) -> dict:
-    found = {"hours": {}, "days": {}, "second": {}}
+    hours: dict = {}
     try:
         found = sm.SOURCES[code](session, code, now)
         why = sm.problem(found, now)
-        if why:
-            return {"found": found, "why": why}
-        facts = sf.build(found)
-        body = sa.request_body(sa.input_for(code, found, facts, news, now))
+        hours = found["hours"] if why in sm.COMPARED else {}
+        return {"hours": hours, "why": why} if why else {"hours": hours, **looked_at(code, found, news, now)}
     except Exception as e:
-        return {"found": found, "why": type(e).__name__}
-    return {"found": found, "facts": facts, "body": body, "input": json.loads(body["messages"][0]["content"])}
+        return {"hours": hours, "why": type(e).__name__}
 
 
-def answers(http, key: str, wanted: dict[str, dict]) -> dict[str, dict]:
-    if not wanted:
+def at_once(work, codes) -> dict:
+    if not codes:
         return {}
-    with ThreadPoolExecutor(len(wanted)) as pool:
-        waiting = {code: pool.submit(sa.ask, http, key, body) for code, body in wanted.items()}
-        return {code: future.result() for code, future in waiting.items()}
+    with ThreadPoolExecutor(len(codes)) as pool:
+        return dict(zip(codes, pool.map(work, codes)))
 
 
 def sealed_idea(idea: dict, input_hash: str) -> dict:
@@ -66,42 +81,25 @@ def sealed_idea(idea: dict, input_hash: str) -> dict:
     return {**full, "id": proof[:16], "hash": proof}
 
 
-def kept_facts(ready: dict, news: list[dict]) -> dict:
-    found, facts = ready["found"], ready["facts"]
-    near, move = [(r["seen"], r["id"]) for r in news], facts["biggest_move"]
-    around = set(sf.seen_near(near, move["from"], move["to"]))
-    second = found["second"][max(found["hours"])][3]
-    return {"facts": facts, "input": ready["input"], "input_hash": sa.digest(ready["input"]),
-            "times": {name: list(sm.newest(rows, sa.SHOWN[name])) for name, rows in sm.frames(found).items()},
-            "second_gap_percent": round(100 * (facts["price"] / second - 1), 4),
-            "news": [{k: r[k] for k in ("id", "seen", "en", "fa")} for r in news if r["id"] in around],
-            "checks": sf.checks(found, near)}
-
-
-def judged(code: str, ready: dict, answer: dict | None, skipped: str, news: list[dict], made: float) -> dict:
-    if "facts" not in ready:
+def judged(code: str, ready: dict, answer: dict | None, skipped: str, made: float) -> dict:
+    if "kept" not in ready:
         return {"outcome": "source problem", "why": ready["why"], "cost": 0.0}
-    out = {**kept_facts(ready, news), "cost": 0.0}
+    out = ready["kept"]
     if answer is None:
-        return {**out, "outcome": skipped}
+        return {**out, "outcome": skipped, "cost": 0.0}
     try:
-        verdict = sa.checked(code, answer, ready["input"], ready["facts"], made)
-    except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as e:
+        verdict = sa.checked(code, answer, out["input"], out["facts"], made)
+        if "idea" in verdict:
+            verdict["idea"] = sealed_idea(verdict["idea"], out["input_hash"])
+    except Exception as e:
         verdict = {"outcome": "dropped", "why": type(e).__name__}
-    if "idea" in verdict:
-        verdict["idea"] = sealed_idea(verdict["idea"], out["input_hash"])
     return {**out, **verdict, "cost": answer["cost"], "usage": answer["usage"], "reply": answer["reply"], "stop": answer["stop"],
             "answered_by": answer["model"]}
 
 
-def simple_ideas(ready: dict[str, dict], records: list[dict], candles: dict, made: float) -> list[dict]:
-    out = []
-    for name in sh.BASELINES:
-        busy = sh.busy(sh.baseline_track(records, name, candles))
-        for code, one in ready.items():
-            if "facts" in one and code not in busy:
-                out.append(sh.simple_idea(name, code, one["found"]["days"], one["facts"]["price"], made))
-    return [idea for idea in out if idea]
+def simple_ideas(ready: dict[str, dict], tracks: dict[str, dict]) -> list[dict]:
+    return [one["simple"][name] for name, track in tracks.items() for code, one in ready.items()
+            if one.get("simple", {}).get(name) and code not in sh.busy(track)]
 
 
 def withdrawn(env, records: list[dict]) -> list[str]:
@@ -110,29 +108,40 @@ def withdrawn(env, records: list[dict]) -> list[str]:
     return sorted(named & {idea["id"] for idea in sh.ideas_of(records)} - before)
 
 
-def build(env, http, records: list[dict], claimed: list[str], clock) -> dict:
-    now = clock()
-    today, own = sh.day_of(now), [r for r in records if r["engine"] == sa.ENGINE]
+def scored(records: list[dict], own: list[dict], candles: dict, as_of: int) -> tuple[dict, dict, dict]:
+    known = sh.settled_in(records)
+
+    def track(ideas: list[dict]) -> dict:
+        return sh.tracked(ideas, candles, as_of, known)
+
+    every = [sh.ideas_of(records), *(sh.simple_ideas_of(records, name) for name in sh.BASELINES)]
+    settled = {ident: result for ideas in every for ident, result in sh.newly_settled(track(ideas), known).items()}
+    return settled, track(sh.ideas_of(own)), {name: track(sh.simple_ideas_of(own, name)) for name in sh.BASELINES}
+
+
+def build(env, http, records: list[dict], claimed: list[str], clock, now: float) -> dict:
+    today, as_of, own = sh.day_of(now), whole_hour(now), sh.current(records, sa.ENGINE)
     news = news_rows(env)
-    ready = {code: prepared(http, code, news, now) for code in sm.SOURCES}
+    ready = at_once(lambda code: prepared(http, code, news, now), list(sm.SOURCES))
     known = sh.known_candles(records)
-    fresh = {code: sh.new_candles(one["found"]["hours"], known.get(code, {})) for code, one in ready.items()}
+    last = records[-1]["as_of"] if records else as_of
+    fresh = {code: sh.new_candles(one["hours"], known.get(code, {}), last) for code, one in ready.items()}
     candles = {code: {**rows, **known.get(code, {})} for code, rows in fresh.items()}
-    busy = sh.busy(sh.tracked(sh.ideas_of(own), candles))
+    settled, track, simple = scored(records, own, candles, as_of)
+    body = {"day": today, "as_of": as_of, "engine": sa.ENGINE, "model": sa.MODEL, "prompt": sa.PROMPT_ID, "rules": sa.rules_id(),
+            "candles": {code: rows for code, rows in fresh.items() if rows}, "settled": settled,
+            "gate": sh.gate_of(own, track, candles, now), "baselines": simple_ideas(ready, simple),
+            "withdrawn": withdrawn(env, records), "past": [test for one in ready.values() for test in one.get("past", [])]}
+    busy = sh.busy(track)
     wanted = {code: one["body"] for code, one in ready.items() if "body" in one and code not in busy}
+    wait = min(LONGEST_ANSWER, SECONDS - (clock() - now))
     room = sh.spent(records, claimed, today, WORST_DAY) + len(wanted) * sa.WORST_USD <= CAP_USD
-    replies = answers(http, env["ANTHROPIC_API_KEY"], wanted) if room else {}
+    skipped = "cap" if not room else "no time"
+    replies = at_once(lambda code: sa.ask(http, env["ANTHROPIC_API_KEY"], wanted[code], wait),
+                      list(wanted) if room and wait >= SHORTEST_ANSWER else [])
     made = clock()
-    markets = {code: judged(code, one, replies.get(code), "open" if code in busy else "cap", news, made)
-               for code, one in ready.items()}
-    body = {"day": today, "made": made, "engine": sa.ENGINE, "model": sa.MODEL, "prompt": sa.PROMPT_ID, "rules": sa.rules_id(),
-            "markets": markets, "candles": {code: rows for code, rows in fresh.items() if rows},
-            "baselines": simple_ideas(ready, own, candles, made), "withdrawn": withdrawn(env, records),
-            "past": [{"market": code, **sh.past_test(name, code, one["found"])} for code, one in ready.items() if "facts" in one
-                     for name in sh.BASELINES],
-            "cost": sum(found["cost"] for found in markets.values()), "looks": own[-1]["looks"] if own else []}
-    every = [*own, body]
-    return {**body, "looks": sh.gate_of(every, sh.tracked(sh.ideas_of(every), candles), candles)["looks"]}
+    markets = {code: judged(code, one, replies.get(code), "open" if code in busy else skipped, made) for code, one in ready.items()}
+    return {**body, "made": made, "markets": markets, "cost": sum(found["cost"] for found in markets.values())}
 
 
 def counts(body: dict) -> str:
@@ -141,32 +150,41 @@ def counts(body: dict) -> str:
             f"without prices {outcomes.count('source problem')}, no answer {outcomes.count('no answer')}")
 
 
-def claimed_days(hub: dr.GitHub, today: str) -> list[str]:
+def claimed_with(hub: dr.GitHub, ident: str) -> list[dict]:
     for attempt in range(dr.TRIES):
         found = sh.claims(hub)
-        if today in found:
+        if ident in [claim["id"] for claim in found]:
             return found
         if attempt < dr.TRIES - 1:
             dr.pause(SETTLE)
     raise dr.NotReady("the day is not claimed")
 
 
+def checked_day(env, files: dict[str, bytes], is_open: bool) -> None:
+    CLAIM.parent.mkdir(parents=True, exist_ok=True)
+    CLAIM.write_text(json.dumps(sh.newest_of(files)), encoding="utf-8")
+    if env.get("GITHUB_OUTPUT"):
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write(f"open={str(is_open).lower()}\n")
+
+
 def record(env, log, clock, hub: dr.GitHub, http, check: bool) -> int:
     keys = headline_log.state_keys({headline_log.STATE_ENV: env.get(headline_log.STATE_ENV)}, sh.INFO)
     if not keys:
         raise dr.NotReady("no state key")
+    now = clock()
     files, records = sh.loaded(hub, keys)
-    today = sh.day_of(clock())
+    claimed = sh.claims(hub) if check else claimed_with(hub, env.get("CLAIM_ID", ""))
+    sh.nothing_lost(hub, claimed, files)
+    today = sh.day_of(now)
     is_open = today not in files
     if check or not is_open:
-        if env.get("GITHUB_OUTPUT"):
-            with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-                handle.write(f"open={str(is_open).lower()}\n")
+        checked_day(env, files, is_open)
         log(f"suggestion record: {today} open {is_open}, earlier files {len(files)}")
         return 0
     if not env.get("ANTHROPIC_API_KEY"):
         raise dr.NotReady("no model key")
-    body = build(env, http, records, claimed_days(hub, today), clock)
+    body = build(env, http, records, [claim["day"] for claim in claimed], clock, now)
     before = hashlib.sha256(files[max(files)]).hexdigest() if files else None
     dr.keep({**files, today: dr.sealed({**body, "previous": before}, keys)}, sh.OUT)
     raw = (sh.OUT / f"{today}.bin").read_bytes()

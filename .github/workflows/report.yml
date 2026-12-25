@@ -358,17 +358,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
-        run: |
-          python tools/suggestion_record.py --check
-          mkdir -p .suggestion-claim
-          echo none > .suggestion-claim/claim.bin
+        run: python tools/suggestion_record.py --check
 
       - name: Claim the day
+        id: claim
         if: steps.check.outputs.open == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suggestion-claim
-          path: .suggestion-claim/claim.bin
+          path: .suggestion-claim/claim.json
           retention-days: 45
           if-no-files-found: error
           include-hidden-files: true
@@ -388,11 +386,12 @@ jobs:
         if: steps.check.outputs.open == 'true'
         timeout-minutes: 4
         env:
+          CLAIM_ID: ${{ steps.claim.outputs.artifact-id }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
-          SUGGESTIONS_WITHDRAWN: ${{ vars.SUGGESTIONS_WITHDRAWN }}
+          SUGGESTIONS_WITHDRAWN: ${{ secrets.SUGGESTIONS_WITHDRAWN }}
         run: python tools/suggestion_record.py
 
       - name: Keep the sealed days
