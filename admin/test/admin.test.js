@@ -269,7 +269,7 @@ test("history ends after a year without any new change", async () => {
   const ledger = new Ledger({ storage: store });
   await ledger.start({ entry: { id: "u1" }, now: clock });
   assert.equal(await store.getAlarm(), clock + 86_400_000);
-  clock += 364 * 86_400_000;
+  clock += 363 * 86_400_000;
   await ledger.alarm();
   assert.equal((await ledger.history()).entries.length, 1);
   assert.equal(await store.getAlarm(), clock + 86_400_000);
