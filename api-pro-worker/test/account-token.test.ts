@@ -136,6 +136,24 @@ describe("Firebase ID token check", () => {
     expect(state.n).toBe(1);
   });
 
+  it("gives up on a refresh that never settles and starts a new one", async () => {
+    const s = await signer();
+    const counter = { n: 0 };
+    const keys = new GoogleKeys(
+      async () => {
+        counter.n++;
+        if (counter.n === 1) return new Promise<Response>(() => undefined);
+        return new Response(JSON.stringify({ keys: [s.jwk] }), { headers: { "cache-control": "max-age=3600" } });
+      },
+      undefined,
+      20,
+    );
+    const token = await tokenAt(s.privateKey, NOW);
+    await expect(verifyIdToken(token, PROJECT, keys, NOW)).rejects.toBeInstanceOf(KeyUnavailable);
+    expect(await verifyIdToken(token, PROJECT, keys, NOW + 20)).toMatchObject({ uid: "uid-1" });
+    expect(counter.n).toBe(2);
+  });
+
   it("reports an unavailable key download instead of an invalid token", async () => {
     const s = await signer();
     const token = await mint(s.privateKey, claims());

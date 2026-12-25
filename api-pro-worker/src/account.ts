@@ -249,10 +249,13 @@ async function closeAccount(env: Env, deps: Deps, user: VerifiedUser, cors: Reco
   if (keyHash !== null && record === null) return fail(503, "data_unavailable", cors);
   const allowed = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: false });
   if (!allowed.ok) return fail(allowed.status, allowed.error, cors);
-  for (const subscription of new Set([...pastSubscriptions, record?.stripeSubscription])) {
-    if (!subscription) continue;
-    const closed = await callKeyOp(env.CLAIM, subscription, { type: "close", uid: user.uid });
-    if (!closed.ok && closed.error !== "no_key") return fail(closed.status, closed.error, cors);
+  const subscriptions = new Set([...pastSubscriptions, record?.stripeSubscription]);
+  for (const check of [true, false]) {
+    for (const subscription of subscriptions) {
+      if (!subscription) continue;
+      const closed = await callKeyOp(env.CLAIM, subscription, { type: "close", uid: user.uid, check });
+      if (!closed.ok && closed.error !== "no_key") return fail(closed.status, closed.error, cors);
+    }
   }
   const result = await callAccountOp(env.CLAIM, user.uid, { op: "close", hash: keyHash, final: true });
   if (!result.ok) return fail(result.status, result.error, cors);

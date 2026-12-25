@@ -901,6 +901,31 @@ describe("paid order without a key", () => {
     await expectError(await handle(api("/v1/rates", key), env, deps), 403, "disabled_key");
   });
 
+  it("ends no key when the current plan still renews, then ends both", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const { key, hash } = await provision(env, "pro");
+    await call(env, deps, "POST", "/account/link", token, { key });
+    const newer = "b".repeat(64);
+    const record = { plan: "pro", status: "active", stripeCustomer: "cus_2", stripeSubscription: "sub_2", created: 1, uid: "uid-1" };
+    await env.KEYS.put(`key:${newer}`, JSON.stringify(record));
+    await env.KEYS.put("sub:sub_2", newer);
+    await callAccountOp(env.CLAIM, "uid-1", { op: "attach", hash: newer });
+    await withSubscription({ ...ACTIVE_SUB_1, cancel_at_period_end: true }, async () => {
+      await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
+      expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+      const route = "/v1/subscriptions/sub_2";
+      const renewing = stripeRoutes[route];
+      stripeRoutes[route] = { id: "sub_2", status: "active", cancel_at_period_end: true };
+      try {
+        expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+      } finally {
+        stripeRoutes[route] = renewing;
+      }
+    });
+    for (const name of [hash, newer]) expect(JSON.parse(env.KEYS.data.get(`key:${name}`) ?? "{}").status).toBe("revoked");
+  });
+
   it("returns billing to the account page and shows no renewal date for a paused key", async () => {
     const { env, deps, as, calls } = await accountSetup();
     const { key } = await provision(env, "pro");

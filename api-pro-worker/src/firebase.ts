@@ -26,10 +26,13 @@ export class GoogleKeys {
   private fetchedAt = Number.NEGATIVE_INFINITY;
   private failed = false;
   private pending: Promise<void> | null = null;
+  private startedAt = Number.NEGATIVE_INFINITY;
+  private readonly timeoutMs: number;
   private readonly fetcher: typeof fetch;
   private readonly url: string;
 
-  constructor(fetcher: typeof fetch = (input, init) => fetch(input, init), url: string = KEYS_URL) {
+  constructor(fetcher: typeof fetch = (input, init) => fetch(input, init), url: string = KEYS_URL, timeoutMs: number = KEY_TIMEOUT_MS) {
+    this.timeoutMs = timeoutMs;
     this.fetcher = fetcher;
     this.url = url;
   }
@@ -45,8 +48,22 @@ export class GoogleKeys {
     return null;
   }
 
-  private sharedRefresh(now: number): Promise<void> {
-    this.pending ??= this.refresh(now)
+  private async sharedRefresh(now: number): Promise<void> {
+    if (this.pending === null || now - this.startedAt >= this.timeoutMs) this.startRefresh(now);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const givenUp = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        this.failed = true;
+        resolve();
+      }, this.timeoutMs);
+    });
+    await Promise.race([this.pending, givenUp]);
+    clearTimeout(timer);
+  }
+
+  private startRefresh(now: number): void {
+    this.startedAt = now;
+    const run: Promise<void> = this.refresh(now)
       .then(
         () => {
           this.failed = false;
@@ -56,16 +73,16 @@ export class GoogleKeys {
         },
       )
       .finally(() => {
-        this.pending = null;
+        if (this.pending === run) this.pending = null;
       });
-    return this.pending;
+    this.pending = run;
   }
 
   private async refresh(now: number): Promise<void> {
     this.lastAttempt = now;
     let response: Response;
     try {
-      response = await this.fetcher(this.url, { signal: AbortSignal.timeout(KEY_TIMEOUT_MS) });
+      response = await this.fetcher(this.url, { signal: AbortSignal.timeout(this.timeoutMs) });
     } catch {
       throw new KeyUnavailable("fetch");
     }
