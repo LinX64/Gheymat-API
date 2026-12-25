@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 
 import requests
 
@@ -17,17 +18,21 @@ PRICES = {"input_tokens": 4 / MILLION, "cache_creation_input_tokens": 5 / MILLIO
           "cache_read_input_tokens": 0.2 / MILLION, "output_tokens": 20 / MILLION}
 MAX_BYTES, MAX_TOKENS = 40_000, 12_000
 WORST_USD = MAX_BYTES * PRICES["cache_creation_input_tokens"] + MAX_TOKENS * PRICES["output_tokens"]
-TIMEOUT = (5, 150)
+CONNECT = 5
+VERSION = 1
 SHOWN = {"1h": 48, "4h": 42, "1d": 60}
 NEWS_LINES, NEWS_HOURS = 30, 48
 MAX_REASONS = 5
 LENGTHS = {"short": 28, "title": 70, "detail": 140}
 LIMITS = RULES["limits"]
 SIDES = {"buy": 1, "sell": -1}
+PLAIN = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-") | {"\u2019": "'", "\u02bc": "'"})
 PROMISE = re.compile(
-    r"guarant|risk[- ]?free|no[- ]risk|without risk|\bcertain|\bsurely\b|\bdefinitely\b|sure (?:thing|win|profit)|"
-    r"(?:can(?:no|')?t|cannot) lose|easy (?:money|profit)|high accuracy|always (?:wins?|works?)|"
-    r"تضمین|(?:بدون|بی)[\s\u200c]*(?:ریسک|خطر|ضرر)|قطع[اًی]|حتم[اًی]|صد[\s\u200c]*در[\s\u200c]*صد|سود مطمئن|دقت بالا", re.IGNORECASE)
+    r"guarant|risk[- ]?free|\bno[- ]risk|without (?:any )?risk|zero risk|(?<!not )(?<!a )\bcertain(?:ly)?\b|\bsurely\b|\bdefinitely\b|"
+    r"(?<!not )\bsure (?:thing|win|bet|profit|gain|to)\b|(?:can(?:no|')?t|can not|never|no way to|will not|won't) (?:lose|fail)\b|"
+    r"easy (?:money|profit)|high accuracy|always (?:wins?|works?)|100 ?(?:%|percent) (?:safe|sure|win|profit|accura)|"
+    r"تضمین|ضمانت|(?:بدون|بی) ?(?:هیچ )?(?:ریسک|خطر|ضرر|شک|تردید)|قطع[اًی]|حتم[اًی]|یقین|مطمئن|صد ?در ?صد|"
+    r"(?:100|۱۰۰|١٠٠) ?(?:%|٪|درصد) ?(?:سود|برد|امن)|دقت بالا", re.IGNORECASE)
 SYSTEM = (
     "You study one market and decide whether there is a trade idea worth writing down now. The user message is one JSON "
     "object: the last price, facts computed from closed candles, the candles as [open, high, low, close, volume] from "
@@ -43,7 +48,7 @@ SYSTEM = (
     "price it is about, or null.\n"
     "For none leave the levels null and targets empty, and give the main reasons if there are any. In both cases, change "
     "says what would change your mind and watch says what to look at next. If a price would make a buy or a sell "
-    "interesting, give buy_above or sell_below, otherwise null.\n"
+    "interesting, give buy_above or sell_below, otherwise null. entry_low must be below entry_high.\n"
     "Write every text in simple English (en) and natural Persian (fa) for readers who are not experts. Limits in "
     f"characters: short {LENGTHS['short']}, title {LENGTHS['title']}, every other text {LENGTHS['detail']}. Copy numbers "
     "exactly as they are in the input or in your own levels, never rounded or calculated. Never promise a gain or call "
@@ -119,7 +124,7 @@ def digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-PROMPT_ID = digest([SYSTEM, SCHEMA, EFFORT, MAX_TOKENS, SHOWN, NEWS_LINES, NEWS_HOURS])[:12]
+PROMPT_ID = digest([SYSTEM, SCHEMA, EFFORT, MAX_TOKENS, SHOWN, NEWS_LINES, NEWS_HOURS, VERSION])[:12]
 ENGINE = digest([MODEL, PROMPT_ID, rules_id()])[:12]
 
 
@@ -132,10 +137,10 @@ def cost_of(usage) -> float:
         return WORST_USD
 
 
-def ask(http, key: str, body: dict) -> dict:
+def ask(http, key: str, body: dict, wait: float) -> dict:
     headers = {"x-api-key": key, "anthropic-version": gheymat_news.API_VERSION, "content-type": "application/json"}
     try:
-        resp = http.post(endpoints.AI_MESSAGES, headers=headers, json=body, timeout=TIMEOUT, allow_redirects=False)
+        resp = http.post(endpoints.AI_MESSAGES, headers=headers, json=body, timeout=(CONNECT, wait), allow_redirects=False)
     except requests.RequestException as e:
         return {"reply": None, "usage": None, "cost": WORST_USD, "stop": type(e).__name__, "model": None}
     if resp.status_code != 200:
@@ -175,11 +180,16 @@ def levels_problem(idea: dict, facts: dict) -> str | None:
     return None if reward >= LIMITS["min_reward_to_risk"] * (risk + side * (fill + idea["stop"])) else "reward too small"
 
 
+def promises(text: str) -> bool:
+    plain = unicodedata.normalize("NFKC", text.translate(PLAIN)).translate(gheymat_news.PERSIAN_FIX)
+    return bool(PROMISE.search(gheymat_news.SPACE.sub(" ", plain)))
+
+
 def text_of(value, limit: int, allowed: set[str]) -> dict | None:
     if not isinstance(value, dict):
         return None
     out = {script: gheymat_news.valid_summary(value.get(script), script, allowed) for script in ("en", "fa")}
-    return out if all(t and len(t) <= limit and not PROMISE.search(t) for t in out.values()) else None
+    return out if all(t and len(t) <= limit and not promises(t) for t in out.values()) else None
 
 
 def reason_of(found, allowed: set[str], digits: int) -> dict | None:
@@ -192,21 +202,16 @@ def reason_of(found, allowed: set[str], digits: int) -> dict | None:
     return {"kind": found["kind"], "against": found["against"], "level": level and round(level, digits), **texts}
 
 
-def own_numbers(reply: dict) -> list:
-    return [reply.get(k) for k in ("entry_low", "entry_high", "invalidation", "valid_hours", "buy_above", "sell_below")] + [
-        *(reply.get("targets") or [])]
-
-
-def words(reply: dict, data: dict, digits: int) -> dict | None:
-    allowed = gheymat_news.quantities(written([data, own_numbers(reply)]))
+def words(reply: dict, data: dict, digits: int, own: list) -> dict | None:
+    allowed = gheymat_news.quantities(written([data, own]))
     raw = reply.get("reasons")
     if not isinstance(raw, list) or len(raw) > MAX_REASONS:
         return None
     out = {"reasons": [reason_of(r, allowed, digits) for r in raw],
            **{name: text_of(reply.get(name), LENGTHS["detail"], allowed) for name in ("change", "watch")}}
-    known = gheymat_news.quantities(written(data)) | gheymat_news.quantities(written(own_numbers(reply)))
-    levels = [r["level"] for r in raw if isinstance(r, dict) and number(r.get("level"))]
-    if None in out["reasons"] or None in out.values() or not gheymat_news.quantities(written(levels)) <= known:
+    known = gheymat_news.quantities(written(data)) | gheymat_news.quantities(written(own))
+    marked = [r["level"] for r in raw if isinstance(r, dict) and number(r.get("level"))]
+    if None in out["reasons"] or None in out.values() or not gheymat_news.quantities(written(marked)) <= known:
         return None
     return out
 
@@ -236,16 +241,19 @@ def checked(market: str, answer: dict, data: dict, facts: dict, made: float) -> 
         return {"outcome": "no answer", "why": answer["stop"]}
     if reply.get("direction") not in ("none", *SIDES) or reply.get("confidence") not in ("low", "medium", "high"):
         return {"outcome": "dropped", "why": "shape"}
-    texts = words(reply, data, facts["decimals"])
+    idea = None if reply["direction"] == "none" else idea_of(market, reply, facts, made)
+    if isinstance(idea, str):
+        return {"outcome": "dropped", "why": idea}
+    near = {"buy_above": watch_level(reply.get("buy_above"), facts, 1), "sell_below": watch_level(reply.get("sell_below"), facts, -1)}
+    own = [reply[name] for name, level in near.items() if level is not None]
+    if idea:
+        own += [reply["entry_low"], reply["entry_high"], reply["invalidation"], reply["valid_hours"], *reply["targets"]]
+    texts = words(reply, data, facts["decimals"], own)
     if texts is None:
         return {"outcome": "dropped", "why": "text"}
-    said = {**texts, "said": reply["confidence"], "buy_above": watch_level(reply.get("buy_above"), facts, 1),
-            "sell_below": watch_level(reply.get("sell_below"), facts, -1)}
-    if reply["direction"] == "none":
+    said = {**texts, "said": reply["confidence"], **near}
+    if idea is None:
         return {"outcome": "none", **said}
     if {r["against"] for r in texts["reasons"]} != {True, False}:
         return {"outcome": "dropped", "why": "one-sided"}
-    idea = idea_of(market, reply, facts, made)
-    if isinstance(idea, str):
-        return {"outcome": "dropped", "why": idea}
     return {"outcome": "idea", **said, "idea": idea}

@@ -58,10 +58,10 @@ def test_the_schema_is_strict_everywhere():
 
 def test_an_answer_is_read_with_its_cost():
     http = Http(Answer(message(none_reply())))
-    answer = sa.ask(http, "key", {"a": 1})
+    answer = sa.ask(http, "key", {"a": 1}, 99)
     assert answer["reply"]["direction"] == "none" and answer["cost"] == pytest.approx(9000 * 4e-6 + 5000 * 2e-5)
     url, sent = http.calls[0]
-    assert url == endpoints.AI_MESSAGES and sent["headers"]["x-api-key"] == "key" and not sent["allow_redirects"]
+    assert url == endpoints.AI_MESSAGES and sent["headers"]["x-api-key"] == "key" and not sent["allow_redirects"] and sent["timeout"] == (5, 99)
 
 
 @pytest.mark.parametrize("answer, cost, stop", [
@@ -76,7 +76,7 @@ def test_an_answer_is_read_with_its_cost():
     (Answer(message(none_reply(), usage=None)), sa.WORST_USD, "end_turn"),
 ])
 def test_a_refused_late_or_broken_answer_is_no_suggestion(answer, cost, stop):
-    got = sa.ask(Http(answer), "key", {})
+    got = sa.ask(Http(answer), "key", {}, 99)
     assert got["cost"] == pytest.approx(cost) and got["stop"] == stop
     if stop != "end_turn" or got["reply"] is None:
         assert sa.checked("btc", got, DATA, FACTS, MADE) == {"outcome": "no answer", "why": stop}
@@ -130,6 +130,26 @@ def at(steps):
 def test_an_answer_that_breaks_a_rule_is_dropped(changes, why):
     out = judged(reply_for(FACTS, **changes))
     assert out == {"outcome": "dropped", "why": why}
+
+
+@pytest.mark.parametrize("changes", [{"entry_low": 987654.0}, {"buy_above": 987654.0}, {"targets": [987654.0]}, {"valid_hours": 987654}])
+def test_a_number_from_a_level_that_is_not_used_may_not_be_named(changes):
+    out = judged(none_reply(**changes, watch=both("Price will reach 987654 soon")))
+    assert out == {"outcome": "dropped", "why": "text"}
+
+
+@pytest.mark.parametrize("text", [
+    "You can\u2019t lose", "It is risk\u2011free", "It is sure to rise", "A sure bet", "100% safe", "No way to lose", "It cannot fail",
+    "This will certainly rise", "ضمانت سود", "مطمئناً بالا می\u200cرود", "یقیناً رشد می\u200cکند", "بی\u200cشک سود دارد", "بدون شک", "۱۰۰٪ سود",
+    "بدون ريسك", "قطعاً", "صد در صد", "بدون هیچ خطر"])
+def test_a_promise_is_found_in_every_spelling(text):
+    assert sa.promises(text)
+
+
+@pytest.mark.parametrize("text", ["It is not certain", "Below a certain level", "The trend is uncertain", "Not sure to hold",
+                                  "روند هنوز روشن نیست", "خطر افت هست"])
+def test_careful_words_are_allowed(text):
+    assert not sa.promises(text)
 
 
 def test_numbers_from_the_input_or_the_own_levels_may_be_used():

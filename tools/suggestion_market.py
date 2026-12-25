@@ -8,6 +8,7 @@ import endpoints
 from suggestion_score import DAY, HOUR, RULES, whole_hour
 
 LIMITS = RULES["sources"]
+COMPARED = (None, "gaps", "days late")
 DIGITS = 6
 NAMES = {"btc": "Bitcoin", "eth": "Ethereum", "sol": "Solana", "xrp": "XRP"}
 
@@ -62,6 +63,11 @@ def crypto_source(session, code: str, now: float) -> dict:
 SOURCES = dict.fromkeys(RULES["markets"], crypto_source)
 
 
+def holes(candles: dict, step: int, count: int) -> bool:
+    last = max(candles, default=0)
+    return any(last - i * step not in candles for i in range(count))
+
+
 def problem(found: dict, now: float) -> str | None:
     hours, second = found["hours"], found["second"]
     end = whole_hour(now)
@@ -70,17 +76,15 @@ def problem(found: dict, now: float) -> str | None:
     if now - (max(hours) + HOUR) > LIMITS["max_age_minutes"] * 60:
         return "late"
     last = max(hours)
-    if any(last - i * HOUR not in hours for i in range(LIMITS["whole_hours"])) or len(found["days"]) < LIMITS["whole_days"]:
-        return "gaps"
-    if max(found["days"]) + DAY < end // DAY * DAY:
-        return "late"
     common = [last - i * HOUR for i in range(LIMITS["compare_hours"])]
     if any(t not in second for t in common):
         return "late"
     apart = [abs(hours[t][3] / second[t][3] - 1) for t in common]
     if median(apart) > LIMITS["median_gap"] or apart[0] > LIMITS["last_gap"]:
         return "disagree"
-    return None
+    if holes(found["days"], DAY, LIMITS["whole_days"]) or holes(hours, HOUR, LIMITS["whole_hours"]):
+        return "gaps"
+    return "days late" if max(found["days"]) + DAY < end // DAY * DAY else None
 
 
 def grouped(hours: dict, size: int) -> dict:
