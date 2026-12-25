@@ -1,4 +1,4 @@
-import { type Access, accessFor, callAccess, entitlement, type Entitlement, liveGrant } from "./access";
+import { type Access, accessFor, callAccess, entitlement, type Entitlement, liveGrant, pickGrant } from "./access";
 import { normaliseEmail, type AccountRecord } from "./accounts";
 import { callAccountOp, callKeyOp, callRecover, callTrialKeyOp, paidOrder } from "./claim";
 import type { Deps, Env } from "./env";
@@ -99,7 +99,7 @@ function planView(record: KeyRecord, access: Access, right: Entitlement) {
 }
 
 async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string | null, account: AccountRecord, stored: KeyRecord | null) {
-  const access = await accessFor(env, user.uid, user.email);
+  const access = await accessFor(env, user.uid, user.email, deps.now());
   const free = liveGrant(access, deps.now()) !== null;
   const record = free && stored?.status === "revoked" ? null : stored;
   const right = record === null ? null : entitlement(env, record, access, deps.now());
@@ -148,7 +148,7 @@ async function jsonBody(request: Request, cors: Record<string, string>): Promise
 }
 
 async function createTrial(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
-  const access = await accessFor(env, user.uid, user.email);
+  const access = await accessFor(env, user.uid, user.email, deps.now());
   if (access.blocked) return fail(403, "disabled_key", cors);
   const key = newKey();
   const hash = await sha256Hex(key);
@@ -221,7 +221,8 @@ async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUse
   const moved = await callAccountOp(env.CLAIM, user.uid, { op: "attach", hash });
   if (!moved.ok) return fail(moved.status, moved.error, cors);
   if (held.limit !== undefined || held.grant) {
-    await callAccess(env, user.uid, { ...held, ...(await callAccess(env, user.uid)) });
+    const own = await callAccess(env, user.uid);
+    await callAccess(env, user.uid, { limit: own.limit ?? held.limit, grant: pickGrant(own, held.grant, deps.now()) });
     await callAccess(env, record.stripeSubscription, { limit: null, grant: null });
   }
   return json(200, await accountView(env, deps, user, ip, moved.account, result.record), cors);

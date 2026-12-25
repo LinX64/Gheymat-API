@@ -36,6 +36,7 @@ Accounts (`/v1/account*`, on in `wrangler.toml`)
 
 Admin entry (`src/admin.ts`)
 - The admin Worker in `admin/` reaches it through a service binding to the `AdminApi` entrypoint. It has no public route.
-- Free access, a custom limit and a block are stored per customer (`access:<account id or subscription id>`), not on the key record, so a Stripe update, a new key or a new plan does not undo them. The Durable Object holds the master copy and writes the KV copy the data routes read, cached up to 60 seconds.
-- Free access for an email without an account waits in `grant:<sha256 of the email>` with the email in its value, and moves to the account the first time that verified email opens the dashboard.
+- Free access, a custom limit and a block are stored per customer (`access:<account id or subscription id>`), not on the key record, so a Stripe update, a new key or a new plan does not undo them. The Durable Object holds the master copy and writes the KV copy the data routes read, cached up to 60 seconds. A change whose KV write fails twice is refused and nothing is saved.
+- A change to a subscription whose key is linked goes to that account. A subscription without a live key answers `409 no_key`, except for taking a block, a limit or free access away.
+- Free access for an email without an account waits in `grant:<sha256 of the email>` with the email in its value, and moves to the account the first time that verified email opens the dashboard. A Durable Object per email hash hands it to one account only. It never replaces free access that has a higher plan or a later end, and a dated one is dropped after its end.
 - Free access lifts a late payment, never a block and never an ended key. A customer whose plan ended makes a new key in the dashboard.

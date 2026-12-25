@@ -108,16 +108,20 @@ export async function getRecord(env: Env, hash: string): Promise<KeyRecord | nul
 const KV_WRITE_GAP_MS = 1100;
 
 export async function putRecord(env: Env, hash: string, record: KeyRecord): Promise<void> {
-  await env.KEYS.put(`key:${hash}`, JSON.stringify(record));
+  await env.KEYS.put(`key:${hash}`, JSON.stringify(record), { metadata: { status: record.status } });
 }
 
-export async function finishChange(label: string, step: () => Promise<void>): Promise<void> {
+export async function retryOnce(step: () => Promise<void>): Promise<void> {
   try {
     await step();
   } catch {
     await new Promise((resolve) => setTimeout(resolve, KV_WRITE_GAP_MS));
-    await step().catch(() => console.log(`key_change_unfinished ${label}`));
+    await step();
   }
+}
+
+export async function finishChange(label: string, step: () => Promise<void>): Promise<void> {
+  await retryOnce(step).catch(() => console.log(`key_change_unfinished ${label}`));
 }
 
 export interface Refusal {

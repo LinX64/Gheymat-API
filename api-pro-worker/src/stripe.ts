@@ -167,7 +167,7 @@ interface SubscriptionPage {
 
 const SUBSCRIPTION_PAGES = 5;
 
-export async function listSubscriptions(env: Env): Promise<ListedSubscription[]> {
+export async function listSubscriptions(env: Env): Promise<{ subscriptions: ListedSubscription[]; more: boolean }> {
   const found: ListedSubscription[] = [];
   for (let page = 0; page < SUBSCRIPTION_PAGES; page++) {
     const after = found.length > 0 ? `&starting_after=${encodeURIComponent(found[found.length - 1].id)}` : "";
@@ -175,9 +175,9 @@ export async function listSubscriptions(env: Env): Promise<ListedSubscription[]>
     for (const { id, status, created, customer, metadata } of data) {
       found.push({ id, status, created, customer: customer.id, email: customer.email ?? null, uid: metadata?.uid ?? null });
     }
-    if (!has_more || data.length === 0) break;
+    if (!has_more || data.length === 0) return { subscriptions: found, more: false };
   }
-  return found;
+  return { subscriptions: found, more: true };
 }
 
 export async function retrieveSubscription(env: Env, id: string): Promise<StripeSubscription> {
