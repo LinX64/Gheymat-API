@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import json
 import os
 import sys
 import time
@@ -11,9 +10,9 @@ from operator import itemgetter
 from pathlib import Path
 
 import day_record as dr
-import gheymat_seal
 import headline_log
 import suggestion_history as sh
+from archive_store import write_atomic
 from suggestion_ask import ENGINE
 from suggestion_facts import position_size
 from suggestion_market import NAMES
@@ -22,7 +21,7 @@ from suggestion_score import (DAY, GATE, HOUR, OPEN_STATES, RULES, SCORE, costs_
 
 IDEAS, FACTS = "v1/invest/suggestions", "v1/invest/facts"
 SWITCHES = {IDEAS: "SUGGESTIONS_SHOW", FACTS: "SUGGESTION_FACTS_SHOW"}
-OUT = Path("dist")
+STORED, FIELDS = "invest.bin", frozenset({"day", "wanted", "documents"})
 STEPS = {"1h": HOUR, "4h": 4 * HOUR, "1d": DAY}
 MARKED = "1d"
 KIND = "crypto"
@@ -249,23 +248,41 @@ def documents(env, records: list[dict], now: float) -> dict[str, dict]:
     return {name: build[name](records, now) for name, switch in SWITCHES.items() if env.get(switch) == "on" and ready[name]}
 
 
-def main(env=None, log=print, sealer=None, now=None) -> int:
-    env = os.environ if env is None else env
-    sealer = sealer or gheymat_seal.Sealer.from_env()
-    keys = headline_log.state_keys({headline_log.STATE_ENV: env.get(headline_log.STATE_ENV)}, sh.INFO)
-    if not any(env.get(switch) == "on" for switch in SWITCHES.values()) or not sealer or not keys:
+def held(state_dir, keys) -> dict:
+    path = Path(state_dir) / STORED
+    return dr.opened(path.read_bytes(), keys, FIELDS) if keys and path.is_file() else {"day": None, "wanted": [], "documents": {}}
+
+
+def publish(out: Path, state_dir, write, sealer) -> None:
+    made = held(state_dir, headline_log.state_keys(os.environ, sh.INFO))["documents"] if state_dir else {}
+    for name in SWITCHES:
+        if name in made:
+            write(name, made[name])
+        else:
+            for path in (name, *([sealer.opaque_path(name)] if sealer else [])):
+                (out / path).unlink(missing_ok=True)
+
+
+def main(env=None, log=print, now=None, hub=None) -> int:
+    env, now = os.environ if env is None else env, now or time.time()
+    keys, path = headline_log.state_keys(env, sh.INFO), dr.STATE / STORED
+    wanted = sorted(name for name, switch in SWITCHES.items() if env.get(switch) == "on")
+    if not keys or not wanted:
+        path.unlink(missing_ok=True)
         log("suggestion documents: off")
         return 0
     try:
-        records = [dr.opened(path.read_bytes(), keys, sh.REQUIRED) for path in sorted(sh.OUT.glob("*.bin"))]
-        made = {sealer.opaque_path(name): sealer.seal(name, doc) for name, doc in documents(env, records, now or time.time()).items()}
+        before = held(dr.STATE, keys)
+        if (before["day"], before["wanted"]) == (sh.day_of(now), wanted):
+            log("suggestion documents: already made today")
+            return 0
+        _, records = sh.loaded(hub or dr.GitHub(env), keys)
+        body = {"day": max((r["day"] for r in records), default=None), "wanted": wanted, "documents": documents(env, records, now)}
+        write_atomic(path, dr.sealed(body, keys))
     except Exception as e:
         log(f"::warning::suggestion documents: not made ({type(e).__name__})")
         return 1
-    for path, envelope in made.items():
-        (OUT / path).parent.mkdir(parents=True, exist_ok=True)
-        (OUT / path).write_text(json.dumps(envelope, separators=(",", ":")), encoding="utf-8")
-    log(f"suggestion documents: {len(made)}")
+    log(f"suggestion documents: {len(body['documents'])} made")
     return 0
 
 

@@ -155,6 +155,17 @@ jobs:
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           GHEYMAT_STATE_DIR: .feed-state
 
+      - name: Invest documents
+        if: steps.window.outputs.open == 'true'
+        continue-on-error: true
+        run: timeout 12 python tools/suggestion_docs.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
+          SUGGESTIONS_SHOW: ${{ vars.SUGGESTIONS_SHOW }}
+          SUGGESTION_FACTS_SHOW: ${{ vars.SUGGESTION_FACTS_SHOW }}
+
       - name: Tidy feed state
         if: always() && steps.window.outputs.open == 'true'
         run: rm -rf dist/.git

@@ -1,13 +1,17 @@
 import base64
+import hashlib
 import json
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from suggestion_samples import NOW, Model, found_at, none_reply, reason, reply_for
+from suggestion_samples import NOW, Hub, Model, found_at, none_reply, reason, reply_for
 
 import day_record as dr
+import feed_publish
 import gheymat_seal
+import gheymat_snapshot
 import headline_log
 import suggestion_ask as sa
 import suggestion_docs as sd
@@ -15,9 +19,12 @@ import suggestion_facts as sf
 import suggestion_history as sh
 import suggestion_market as sm
 import suggestion_record as sr
+import verify_sealed
 from suggestion_score import DAY, HOUR, RULES, whole_hour
 
 ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key"}
+KEYS = headline_log.state_keys({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, sh.INFO)
+PUBLISH = (Path(__file__).resolve().parents[1] / ".github/workflows/gheymat-latest.yml").read_text()
 ON = {"SUGGESTIONS_SHOW": "on", "SUGGESTION_FACTS_SHOW": "on"}
 STATE = {"state": "passed", "looks": [], "paused": False, "next_look": None}
 LATER = NOW + DAY + 200
@@ -226,18 +233,81 @@ def test_each_document_has_its_own_switch_and_is_off_by_default(two_days):
     assert set(sd.documents(ON, [{**two_days[0], "engine": "old"}], LATER)) == {sd.FACTS}
 
 
-def test_documents_are_sealed_like_the_others(two_days, tmp_path, monkeypatch):
+@pytest.fixture
+def stored(two_days, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    keys = headline_log.state_keys({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, sh.INFO)
-    dr.keep({r["day"]: dr.sealed({**r, "previous": None}, keys) for r in two_days}, sh.OUT)
-    sealer, lines = gheymat_seal.Sealer(b"p" * 32, Ed25519PrivateKey.generate()), []
-    assert sd.main(ENV, lines.append, sealer) == 0 and not sd.OUT.exists()
-    assert sd.main({**ENV, **ON}, lines.append, sealer, LATER) == 0
-    assert lines == ["suggestion documents: off", "suggestion documents: 2"]
-    opened = {name: gheymat_seal.load_published(sd.OUT, name, sealer) for name in (sd.IDEAS, sd.FACTS)}
-    assert opened == json.loads(json.dumps(sd.documents(ON, two_days, LATER)))
-    (sh.OUT / "2027-01-20.bin").write_bytes(b"broken")
-    assert sd.main({**ENV, **ON}, lines.append, sealer, LATER) == 1 and "InvalidTag" not in lines[0]
+    monkeypatch.setenv("GHEYMAT_STATE_KEY", ENV["GHEYMAT_STATE_KEY"])
+    monkeypatch.delenv("GHEYMAT_PAYLOAD_KEY", raising=False)
+    monkeypatch.setattr(feed_publish, "PLAIN_ALSO", False)
+    monkeypatch.setattr(feed_publish, "SEALER", gheymat_seal.Sealer(b"p" * 32, Ed25519PrivateKey.generate()))
+    dr.STATE.mkdir()
+    files, before = {}, None
+    for body in two_days:
+        raw = dr.sealed({**body, "previous": before}, KEYS)
+        files[f"{body['day']}.bin"], before = raw, hashlib.sha256(raw).hexdigest()
+    hub = Hub()
+    hub.add(sh.ARTIFACT, NOW + DAY, files)
+    return hub
+
+
+def run_docs(hub, switches, now=LATER):
+    lines = []
+    code = sd.main({**ENV, **switches}, lines.append, now, hub)
+    gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
+    shown = {name: gheymat_seal.load_published(Path("dist"), name, feed_publish.SEALER) for name in sd.SWITCHES}
+    return code, lines, {name: doc for name, doc in shown.items() if doc}
+
+
+def test_documents_are_sealed_like_the_others(stored, two_days):
+    code, lines, shown = run_docs(stored, ON)
+    assert (code, lines) == (0, ["suggestion documents: 2 made"])
+    assert shown == json.loads(json.dumps(sd.documents(ON, sh.loaded(stored, KEYS)[1], LATER)))
+    raw = b"".join(path.read_bytes() for path in (*dr.STATE.iterdir(), *Path("dist/d").iterdir()))
+    assert b"setups" not in raw and b"key_levels" not in raw and not Path("dist/v1").exists()
+
+
+def test_a_document_is_made_once_a_day(stored):
+    first = run_docs(stored, ON)[2]
+    assert run_docs(Hub(), ON) == (0, ["suggestion documents: already made today"], first)
+    assert run_docs(stored, ON, LATER + DAY)[1] == ["suggestion documents: 2 made"]
+
+
+def test_a_switched_off_document_leaves_the_feed(stored):
+    run_docs(stored, ON)
+    assert set(run_docs(stored, {"SUGGESTION_FACTS_SHOW": "on"})[2]) == {sd.FACTS}
+    assert run_docs(stored, {}) == (0, ["suggestion documents: off"], {})
+    assert not list(dr.STATE.iterdir())
+
+
+def test_a_broken_record_publishes_nothing_and_says_only_the_kind(stored):
+    stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
+    assert run_docs(stored, ON) == (1, ["::warning::suggestion documents: not made (NotReady)"], {})
+
+
+def test_an_empty_record_publishes_nothing(stored):
+    assert run_docs(Hub(), ON) == (0, ["suggestion documents: 0 made"], {})
+
+
+def test_a_broken_copy_never_stops_the_prices(stored, capsys):
+    (dr.STATE / sd.STORED).write_bytes(b"broken")
+    gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
+    assert capsys.readouterr().out.startswith("invest: skipped: ")
+    gheymat_snapshot.invest_step(Path("dist"), None)
+    assert not Path("dist").exists()
+
+
+def test_the_documents_belong_to_the_first_version_only():
+    names = {name.removeprefix("v1/") for name in sd.SWITCHES}
+    assert names <= set(verify_sealed.relative_logicals(["core"], {"usd"}))
+    assert not names & set(verify_sealed.relative_logicals(["ai"], {"usd"}))
+
+
+def test_the_step_runs_after_the_prices_and_cannot_fail_the_run():
+    step = PUBLISH.split("- name: Invest documents\n")[1].split("- name: ")[0]
+    assert "continue-on-error: true\n" in step and "run: timeout 12 python tools/suggestion_docs.py\n" in step
+    assert "ANTHROPIC" not in step and "SIGNING" not in step and all(f"{name}: ${{{{ vars.{name} }}}}\n" in step for name in sd.SWITCHES.values())
+    order = [PUBLISH.index(f"- name: {name}\n") for name in ("Run loop", "Invest documents", "Save feed state")]
+    assert order == sorted(order)
 
 
 def test_a_text_that_looks_like_a_promise_is_found():

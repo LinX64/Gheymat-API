@@ -1,10 +1,13 @@
 import copy
+import io
 import json
 import math
 import random
+import zipfile
 
 import suggestion_ask
 import suggestion_facts
+import suggestion_history as sh
 from suggestion_market import NAMES
 from suggestion_score import DAY, HOUR, whole_hour
 
@@ -94,3 +97,36 @@ class Model:
 def ticking(now):
     times = iter([now, now, now + 90])
     return lambda: next(times)
+
+
+OWN = {"head_repository_id": 1, "repository_id": 1, "head_branch": "master"}
+
+
+def packed(files):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, raw in files.items():
+            archive.writestr(name if "." in name else f"{name}.bin", raw)
+    return buffer.getvalue()
+
+
+class Response:
+    def __init__(self, content=b"", items=()):
+        self.content, self.items = content, items
+
+    def json(self):
+        return {"artifacts": list(self.items)}
+
+
+class Hub:
+    def __init__(self):
+        self.items, self.copies = {sh.ARTIFACT: [], sh.CLAIM: []}, {}
+
+    def add(self, name, moment, files=None, expired=False, **run):
+        ident = f"https://{len(self.copies)}"
+        self.copies[ident] = packed(files or {})
+        self.items[name].append({"id": ident, "expired": expired, "created_at": sh.stamp(moment), "workflow_run": {**OWN, **run},
+                                 "archive_download_url": ident})
+
+    def get(self, path, name=None, per_page=100, page=1):
+        return Response(items=self.items[name][::-1][per_page * (page - 1):per_page * page]) if name else Response(self.copies[path])

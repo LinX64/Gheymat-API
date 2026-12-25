@@ -1,13 +1,11 @@
 import base64
 import hashlib
-import io
 import json
 import re
-import zipfile
 
 import pytest
 import requests
-from suggestion_samples import NOW, Model, found_at, reply_for, ticking
+from suggestion_samples import NOW, OWN, Hub, Model, found_at, reply_for, ticking
 
 import day_record as dr
 import headline_log
@@ -22,37 +20,6 @@ from suggestion_score import DAY, HOUR, end_of, whole_hour
 ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key", "GITHUB_REPOSITORY": "a/b", "GH_TOKEN": "t"}
 KEYS = headline_log.state_keys({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, sh.INFO)
 NO_DAYS = dr.sealed({"day": None, "sha256": None}, KEYS)
-OWN = {"head_repository_id": 1, "repository_id": 1, "head_branch": "master"}
-
-
-def packed(files):
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name, raw in files.items():
-            archive.writestr(name if "." in name else f"{name}.bin", raw)
-    return buffer.getvalue()
-
-
-class Response:
-    def __init__(self, content=b"", items=()):
-        self.content, self.items = content, items
-
-    def json(self):
-        return {"artifacts": list(self.items)}
-
-
-class Hub:
-    def __init__(self):
-        self.items, self.copies = {sh.ARTIFACT: [], sh.CLAIM: []}, {}
-
-    def add(self, name, moment, files=None, expired=False, **run):
-        ident = f"https://{len(self.copies)}"
-        self.copies[ident] = packed(files or {})
-        self.items[name].append({"id": ident, "expired": expired, "created_at": sh.stamp(moment), "workflow_run": {**OWN, **run},
-                                 "archive_download_url": ident})
-
-    def get(self, path, name=None, per_page=100, page=1):
-        return Response(items=self.items[name][::-1][per_page * (page - 1):per_page * page]) if name else Response(self.copies[path])
 
 
 @pytest.fixture(autouse=True)
