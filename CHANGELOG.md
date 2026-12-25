@@ -7,6 +7,12 @@
 - Pull requests start three jobs instead of six. The mutation check tests the changed lines after a merge to develop and everything once a week, and one job does the security scan.
 - The paid API deploys by itself after a release, once its tests pass.
 
+## 3.2.1 (2026-12-26)
+
+More car photos. Installed apps keep working and need no update.
+
+- Added photos for 6 more cars, each with its credit.
+
 ## 3.2.0 (2026-12-25)
 
 Invest and accounts follow-up. Installed apps keep working and need no update.
