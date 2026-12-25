@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 3.2.2 (2026-12-26)
 
-- A private admin panel for the owner (`admin/`), behind Cloudflare Access and a 6-digit code. It is deployed by hand.
+Free access, custom limits and blocks per customer. Installed apps keep working and need no update.
+
+- A private admin panel for the owner (`admin/`) with a 6-digit code. It is not deployed yet.
 - The paid API can give a customer free access, a custom limit or a block, and can list customers for a private admin Worker. Nothing changes for customers without one of these.
+- `GET /v1/account` says when a customer is blocked.
+- The account mail Worker has a private, read-only entry for the admin panel. It is deployed by hand.
 - Pull requests start three jobs instead of six. The mutation check tests the changed lines after a merge to develop and everything once a week, and one job does the security scan.
 - The paid API deploys by itself after a release, once its tests pass.
 
