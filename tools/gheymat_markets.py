@@ -14,6 +14,7 @@ import requests
 
 import car_photos
 import car_specs
+import car_types
 import endpoints
 from archive_store import write_atomic
 from times import TEHRAN, iso, parsed
@@ -410,6 +411,7 @@ def merged(old: dict | None, fresh: dict, order, check, log) -> list[dict]:
 def write_cars(write, old: dict | None, groups: list[dict], stamp: str) -> None:
     groups, photos = car_photos.attached(groups)
     groups, specs_credit = car_specs.attached(groups)
+    groups = car_types.attached(groups)
     old = old or {}
     if groups and (groups != old.get("groups") or photos != old.get("photos") or specs_credit != old.get("specsCredit", [])):
         extra = {"specsCredit": specs_credit} if specs_credit else {}
