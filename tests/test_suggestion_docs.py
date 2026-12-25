@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from suggestion_samples import NOW, Model, both, found_at, none_reply, reason, reply_for
+from suggestion_samples import NOW, Model, found_at, none_reply, reason, reply_for
 
 import day_record as dr
 import gheymat_seal
@@ -15,7 +15,7 @@ import suggestion_facts as sf
 import suggestion_history as sh
 import suggestion_market as sm
 import suggestion_record as sr
-from suggestion_score import DAY, HOUR, whole_hour
+from suggestion_score import DAY, HOUR, RULES, whole_hour
 
 ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key"}
 ON = {"SUGGESTIONS_SHOW": "on", "SUGGESTION_FACTS_SHOW": "on"}
@@ -54,7 +54,7 @@ def two_days():
     price = facts["xrp"]["price"]
     watch = none_reply(buy_above=price + facts["xrp"]["atr_day"], reasons=[reason(against=True)])
     for i, replies in enumerate(({"btc": btc, "eth": eth, "sol": sol, "xrp": watch}, {"xrp": watch})):
-        body = sr.build(ENV, Model(replies), records, [], iter([NOW + i * DAY, NOW + i * DAY + 90]).__next__)
+        body = sr.build(ENV, Model(replies), records, [], iter([NOW + i * DAY, NOW + i * DAY + 90]).__next__, NOW + i * DAY)
         records.append(json.loads(json.dumps(body)))
     patch.undo()
     return records
@@ -62,7 +62,7 @@ def two_days():
 
 def shown(records, monkeypatch, state=None, now=LATER):
     if state:
-        monkeypatch.setattr(sh, "gate_of", lambda *_: state)
+        records = [*records[:-1], {**records[-1], "gate": state}]
     return sd.ideas_doc(records, now)
 
 
@@ -128,13 +128,15 @@ def test_results_hold_wins_and_losses_with_count_and_period(two_days, monkeypatc
 def test_an_idea_that_was_never_entered_stays_in_the_list(two_days, monkeypatch):
     first = json.loads(json.dumps(two_days[0]))
     idea = first["markets"]["btc"]["idea"]
+    second = {**two_days[1], "settled": {}}
     idea |= {"entry_low": 1.0, "entry_high": 1.1, "stop": 0.5, "until": idea["made"] // HOUR * HOUR + 3 * HOUR}
-    doc = shown([first, two_days[1]], monkeypatch)
+    doc = shown([first, second], monkeypatch)
     assert [r["market_id"] for r in doc["never_entered"]] == ["btc"] and doc["result_stats"][0]["never_entered"] == 1
 
 
 def test_watching_and_markets(two_days, monkeypatch):
-    doc = shown(two_days, monkeypatch)
+    assert shown(two_days, monkeypatch)["watching"] == []
+    doc = shown(two_days, monkeypatch, STATE)
     row = next(w for w in doc["watching"] if w["market_id"] == "xrp")
     assert row["buy_above"] > 0 and "sell_below" not in row and row["title"] == sd.QUIET and row["need"]["fa"]
     assert [m["id"] for m in doc["markets"]] == sorted(sm.NAMES)
@@ -147,7 +149,7 @@ def test_watching_and_markets(two_days, monkeypatch):
 def test_every_text_has_both_languages(two_days, monkeypatch):
     found = [*texts(shown(two_days, monkeypatch, STATE)), *texts(sd.facts_doc(two_days, LATER))]
     assert len(found) > 10 and all(t["en"] and t["fa"] for t in found)
-    assert not any(sa.PROMISE.search(t["en"] + t["fa"]) for t in found)
+    assert not any(sa.promises(f"{t['en']} {t['fa']}") for t in found)
 
 
 @pytest.mark.parametrize("said, closed, mean, expected", [
@@ -184,8 +186,33 @@ def test_the_part_without_direction(two_days):
 def test_an_earlier_engine_stays_visible_but_apart(two_days, monkeypatch):
     old = {**two_days[0], "engine": "old"}
     doc = shown([old, two_days[1]], monkeypatch)
-    assert doc["result_stats"][0]["made"] == 0 and doc["earlier_records"][0]["id"] == "old"
+    assert doc["result_stats"][0]["made"] == 0 and doc["earlier_records"][0]["id"].startswith("old-")
     assert doc["earlier_records"][0]["closed"] == 2
+
+
+def test_a_return_to_an_earlier_engine_is_a_new_record(two_days, monkeypatch):
+    third = {**two_days[1], "day": "2027-01-17", "settled": {}, "baselines": []}
+    doc = shown([two_days[0], {**two_days[1], "engine": "other"}, third], monkeypatch)
+    assert doc["record"]["days"] == 1 and len(doc["earlier_records"]) == 2 and doc["result_stats"][0]["made"] == 0
+    assert doc["earlier_records"][0]["closed"] == 2
+
+
+def test_an_idea_without_prices_today_is_not_shown(two_days, monkeypatch):
+    markets = {**two_days[1]["markets"], "btc": {"outcome": "source problem", "why": "late", "cost": 0.0}}
+    doc = shown([two_days[0], {**two_days[1], "markets": markets}], monkeypatch, STATE)
+    assert doc["setups"] == [] and doc["open_count"] == 1
+
+
+def test_the_marked_candle_keeps_its_time_in_the_newest_frame(two_days):
+    made, latest = (r["markets"]["btc"] for r in two_days)
+    index = sd.shown_candle(made, None, latest)
+    assert latest["times"]["1d"][index] == made["times"]["1d"][-1] and index == 58
+
+
+def test_a_settled_result_does_not_follow_later_costs(two_days, monkeypatch):
+    before = shown(two_days, monkeypatch)["results"]
+    monkeypatch.setitem(RULES["costs_by_market"], "eth", {"side": 0.05, "sell_per_day": 0.0})
+    assert shown(two_days, monkeypatch)["results"] == before and len(before) == 2
 
 
 def test_each_document_has_its_own_switch_and_is_off_by_default(two_days):
@@ -211,4 +238,4 @@ def test_documents_are_sealed_like_the_others(two_days, tmp_path, monkeypatch):
 
 
 def test_a_text_that_looks_like_a_promise_is_found():
-    assert sa.PROMISE.search(both("A sure win")["en"]) and not sa.PROMISE.search(both("A calm day")["en"])
+    assert sa.promises("A sure win") and not sa.promises("A calm day")
