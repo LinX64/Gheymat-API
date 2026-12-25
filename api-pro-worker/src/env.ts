@@ -1,3 +1,5 @@
+import type { GoogleKeys } from "./firebase";
+
 export interface Env {
   KEYS: KVNamespace;
   DAILY: DurableObjectNamespace;
@@ -15,6 +17,9 @@ export interface Env {
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
   GHEYMAT_PAYLOAD_KEY: string;
+  ACCOUNTS: string;
+  ACCOUNT_REQUIRED: string;
+  FIREBASE_PROJECT: string;
 }
 
 export interface CacheLike {
@@ -25,4 +30,5 @@ export interface CacheLike {
 export interface Deps {
   now: () => number;
   cache: CacheLike;
+  keys: GoogleKeys;
 }

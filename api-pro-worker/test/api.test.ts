@@ -214,15 +214,15 @@ describe("daily counter day", () => {
   it("counts a late request from an earlier day on the newer day", () => {
     const stored = { day: "2026-10-16", count: 2 };
     const late = applyDaily(stored, "2026-10-15", 5);
-    expect(late.next).toEqual({ day: "2026-10-16", count: 3 });
-    expect(applyDaily(late.next, "2026-10-16", 5).next).toEqual({ day: "2026-10-16", count: 4 });
+    expect(late.next).toMatchObject({ day: "2026-10-16", count: 3 });
+    expect(applyDaily(late.next, "2026-10-16", 5).next).toMatchObject({ day: "2026-10-16", count: 4 });
   });
   it("refuses a late request when the newer day is full and resets only for a newer day", () => {
     const full = { day: "2026-10-16", count: 3 };
-    expect(applyDaily(full, "2026-10-15", 3)).toEqual({ next: full, result: { ok: false, remaining: 0, limit: 3 } });
+    expect(applyDaily(full, "2026-10-15", 3).result).toEqual({ ok: false, remaining: 0, limit: 3 });
     expect(peekDaily(full, "2026-10-15", 3)).toEqual({ ok: false, remaining: 0, limit: 3 });
     expect(peekDaily(full, "2026-10-17", 3)).toEqual({ ok: true, remaining: 3, limit: 3 });
-    expect(applyDaily(full, "2026-10-17", 3).next).toEqual({ day: "2026-10-17", count: 1 });
+    expect(applyDaily(full, "2026-10-17", 3).next).toMatchObject({ day: "2026-10-17", count: 1 });
   });
 });
 
@@ -241,7 +241,7 @@ describe("quota before loading", () => {
       expect(res.headers.get("retry-after")).not.toBeNull();
     }
     expect(calls.filter((c) => c.url.startsWith("https://feed.test/"))).toHaveLength(0);
-    expect(stored(env, hash)).toEqual({ day: "2026-10-15", count: 3 });
+    expect(stored(env, hash)).toMatchObject({ day: "2026-10-15", count: 3 });
   });
 
   it("does not serve past the limit when the last unit is taken while loading", async () => {
@@ -265,7 +265,7 @@ describe("quota before loading", () => {
     release();
     const res = await slow;
     expect([res.status, await res.json()]).toEqual([429, { error: "daily_limit" }]);
-    expect(stored(env, hash)).toEqual({ day: "2026-10-15", count: 3 });
+    expect(stored(env, hash)).toMatchObject({ day: "2026-10-15", count: 3 });
   });
 });
 

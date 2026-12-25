@@ -6,6 +6,7 @@ import type { Tier } from "./keys";
 
 export const WEBHOOK_TOLERANCE_SECONDS = 300;
 const API_BASE = "https://api.stripe.com";
+const ENDED = ["canceled", "incomplete_expired"];
 const text = new TextEncoder();
 
 export class StripeError extends Error {
@@ -60,6 +61,7 @@ export interface CheckoutInput {
   tier: Tier;
   useCase?: string;
   claimHash: string;
+  uid?: string;
 }
 
 export async function createCheckoutSession(env: Env, input: CheckoutInput, price: string): Promise<{ id: string; url: string }> {
@@ -73,6 +75,10 @@ export async function createCheckoutSession(env: Env, input: CheckoutInput, pric
   form.set("metadata[tier]", input.tier);
   form.set("metadata[claim_hash]", input.claimHash);
   form.set("subscription_data[metadata][tier]", input.tier);
+  if (input.uid) {
+    form.set("metadata[uid]", input.uid);
+    form.set("subscription_data[metadata][uid]", input.uid);
+  }
   if (input.useCase) form.set("metadata[useCase]", input.useCase);
   const session = (await call(env, "/checkout/sessions", {
     method: "POST",
@@ -95,10 +101,49 @@ export async function retrieveSession(env: Env, id: string): Promise<StripeSessi
   return (await call(env, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=subscription`)) as StripeSession;
 }
 
+export async function expireSession(env: Env, id: string): Promise<void> {
+  await call(env, `/checkout/sessions/${encodeURIComponent(id)}/expire`, { method: "POST" });
+}
+
+export async function closeCheckout(env: Env, id: string): Promise<boolean> {
+  let session: StripeSession;
+  try {
+    session = await retrieveSession(env, id);
+  } catch (error) {
+    if (error instanceof StripeError && error.status === 404) return true;
+    throw error;
+  }
+  if (session.status === "open") await expireSession(env, id);
+  if (session.status !== "complete") return true;
+  const bought = typeof session.subscription === "object" ? session.subscription : null;
+  return ENDED.includes(bought?.status ?? "");
+}
+
 export interface StripeSubscription {
   id?: string;
   status?: string;
-  items?: { data?: { price?: { id?: string } }[] };
+  cancel_at_period_end?: boolean;
+  cancel_at?: number | null;
+  current_period_end?: number;
+  items?: { data?: { price?: { id?: string }; current_period_end?: number }[] };
+}
+
+export async function createPortalSession(env: Env, customer: string): Promise<string> {
+  const form = new URLSearchParams();
+  form.set("customer", customer);
+  form.set("return_url", `${env.SITE_URL}/api`);
+  const session = (await call(env, "/billing_portal/sessions", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  })) as { url?: unknown };
+  if (typeof session.url !== "string") throw new StripeError(502);
+  return session.url;
+}
+
+export async function retrieveCustomerEmail(env: Env, customer: string): Promise<string | null> {
+  const found = (await call(env, `/customers/${encodeURIComponent(customer)}`)) as { email?: unknown };
+  return typeof found.email === "string" ? found.email : null;
 }
 
 export async function retrieveSubscription(env: Env, id: string): Promise<StripeSubscription> {

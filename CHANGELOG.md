@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The paid API gets accounts (switched off until enabled): sign-in with the app's account, a free trial key of 5 requests, key replacement and linking, an IP allow-list, usage history and a billing link.
 - The scheduler starts the nightly range record of the live test, with one retry.
 - Cars can carry their body type and fuel. A value is left out when no source states it.
 - Cars can carry a brand and a model name in English and Persian, and the document lists the brands in use.
