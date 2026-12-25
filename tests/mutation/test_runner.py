@@ -116,7 +116,7 @@ def test_a_pull_request_runs_only_targets_it_touched(monkeypatch, capsys):
     assert "mutation: 1 targets run, 0 failed" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("changed", [["README.md"], ["tools/endpoints.py"], [".github/workflows/report.yml"]])
+@pytest.mark.parametrize("changed", [["README.md"], ["tools/endpoints.py"], [".github/workflows/ci.yml"]])
 def test_an_unrelated_pull_request_is_skipped(monkeypatch, capsys, changed):
     seen = fake_run(monkeypatch, changed)
     assert mutate.main(["--base", "HEAD^1"]) == 0
@@ -124,7 +124,7 @@ def test_an_unrelated_pull_request_is_skipped(monkeypatch, capsys, changed):
     assert "mutation: skipped, nothing relevant changed" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("changed", [".github/workflows/ci.yml", "tests/conftest.py"])
+@pytest.mark.parametrize("changed", ["tests/mutation/mutate.py", "tests/conftest.py"])
 def test_a_changed_mutation_setup_runs_every_target(monkeypatch, changed):
     seen = fake_run(monkeypatch, [changed])
     assert mutate.main(["--base", "HEAD^1"]) == 0
