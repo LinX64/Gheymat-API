@@ -68,7 +68,9 @@ export function applyDaily(
 
 export function usageOf(prev: DailyState | undefined, day: string): Usage {
   const cur = rolled(prev, day);
-  const start = addDays(day, -(WINDOW_DAYS - 1)) > cur.since ? addDays(day, -(WINDOW_DAYS - 1)) : cur.since;
+  const floor = addDays(day, -(WINDOW_DAYS - 1));
+  let start = cur.since;
+  if (floor > start) start = floor;
   const days: Day[] = [];
   for (let d = start; d <= day; d = addDays(d, 1)) {
     const count = d === day ? cur.count : (cur.days.find((entry) => entry.day === d)?.count ?? 0);

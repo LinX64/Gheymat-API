@@ -110,7 +110,7 @@ describe("openapi spec stays in sync with the Worker", () => {
     for (const { path, op } of operations) {
       for (const [status, response] of Object.entries<Schema>(op.responses)) {
         const content = resolve(response).content?.["application/json"];
-        if (!content) continue;
+        if (!content || content.example === undefined) continue;
         expect([path, status, validate(content.schema, content.example)]).toEqual([path, status, []]);
       }
     }

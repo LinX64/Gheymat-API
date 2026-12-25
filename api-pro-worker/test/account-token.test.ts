@@ -8,11 +8,11 @@ const PROJECT = "gheymat-6508d";
 const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64url");
 
 async function signer() {
-  const pair = await crypto.subtle.generateKey(
+  const pair = (await crypto.subtle.generateKey(
     { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
     true,
     ["sign", "verify"],
-  );
+  )) as CryptoKeyPair;
   const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
   return { privateKey: pair.privateKey, jwk };
 }
@@ -90,7 +90,8 @@ describe("Firebase ID token check", () => {
     const counter = { n: 0 };
     const keys = keysFor(s.jwk, counter);
     await verifyIdToken(await mint(s.privateKey, claims()), PROJECT, keys, NOW);
-    await verifyIdToken(await mint(s.privateKey, claims()), PROJECT, keys, NOW + 3_601_000);
+    const later = Math.floor((NOW + 3_601_000) / 1000);
+    await verifyIdToken(await mint(s.privateKey, claims({ iat: later - 10, exp: later + 3600 })), PROJECT, keys, NOW + 3_601_000);
     expect(counter.n).toBe(2);
   });
 

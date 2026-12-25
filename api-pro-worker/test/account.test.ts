@@ -12,11 +12,11 @@ const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64u
 const NONCE = "A".repeat(43);
 
 async function signer() {
-  const pair = await crypto.subtle.generateKey(
+  const pair = (await crypto.subtle.generateKey(
     { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
     true,
     ["sign", "verify"],
-  );
+  )) as CryptoKeyPair;
   const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
   return { privateKey: pair.privateKey, jwk };
 }
@@ -177,7 +177,7 @@ describe("account routes", () => {
     expect(results.map((r) => r.status).sort()).toEqual([200, 200, 200, 200, 200, 402, 402, 402, 402, 402]);
     const refused = results.find((r) => r.status === 402);
     expect(await refused?.json()).toEqual({ error: "trial_exhausted", plans: `${ORIGIN}/api` });
-    const view = await (await call(env, deps, "GET", "/account", token)).json();
+    const view = (await (await call(env, deps, "GET", "/account", token)).json()) as { usage: { total: number }; trial: { used: number } };
     expect(view.usage.total).toBe(5);
     expect(view.trial.used).toBe(5);
   });

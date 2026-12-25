@@ -6,7 +6,7 @@ import { googleKeys } from "./firebase";
 import { FeedNotFound, FeedUnavailable, isStale, loadFeed } from "./feed";
 import { fail, json, readCapped } from "./http";
 import { ipBucket, listAllows } from "./ip";
-import { limitFor, lookupKey, meterOf, nextUtcMidnight, sha256Hex, utcDay } from "./keys";
+import { limitFor, lookupKey, meterOf, nextUtcMidnight, sha256Hex, type Tier, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
 import spec from "../openapi.json";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
@@ -89,7 +89,7 @@ async function handleCheckout(request: Request, env: Env, deps: Deps): Promise<R
   if (!price) return fail(503, "data_unavailable", cors);
   try {
     const claimHash = await sha256Hex(nonce);
-    const checkout = { email: buyer?.email ?? email, tier, useCase: useCase || undefined, claimHash, uid: buyer?.uid };
+    const checkout = { email: buyer?.email ?? email, tier: tier as Tier, useCase: useCase || undefined, claimHash, uid: buyer?.uid };
     const { id, url } = await createCheckoutSession(env, checkout, price);
     const registered = await callRegister(env.CLAIM, id, claimHash);
     if (!registered.ok) return fail(503, "data_unavailable", cors);
@@ -197,7 +197,9 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
   const meter = meterOf(auth.hash, auth.record);
   const limit = limitFor(env, auth.record.plan);
   const reset = String(nextUtcMidnight(now));
-  const quota = lifetime ? { "x-ratelimit-limit": String(limit) } : { "x-ratelimit-limit": String(limit), "x-ratelimit-reset": reset };
+  const quota: Record<string, string> = lifetime
+    ? { "x-ratelimit-limit": String(limit) }
+    : { "x-ratelimit-limit": String(limit), "x-ratelimit-reset": reset };
   const day = utcDay(now);
   const exhausted = (remaining: number) =>
     lifetime
