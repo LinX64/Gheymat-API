@@ -561,7 +561,7 @@
             }
           },
           "409": {
-            "description": "`subscription_active`: the subscription still renews, cancel it first. `order_open`: a paid checkout has not been claimed, get the key first (`POST /v1/account/key`).",
+            "description": "`subscription_active`: the subscription still renews, cancel it first. `order_open`: a paid checkout has not been claimed. If `paidOrder` is true, get the key first (`POST /v1/account/key`), otherwise contact support.",
             "content": {
               "application/json": {
                 "schema": {
