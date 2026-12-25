@@ -8,13 +8,14 @@ export interface AccountRecord {
   keyHash: string | null;
   trialMeter: string | null;
   pastMeters?: string[];
+  pastSubscriptions?: string[];
   checkout?: string;
 }
 
 export type AccountCall =
   | { op: "get" }
   | { op: "trial"; email: string; hash: string; meter: string; record: KeyRecord }
-  | { op: "attach"; hash: string }
+  | { op: "attach"; hash: string; checkout?: string }
   | { op: "follow"; retired: string[]; hash: string }
   | { op: "checkout"; session: string }
   | { op: "close"; hash: string | null; final: boolean };
@@ -25,7 +26,10 @@ export async function accountOperation(env: Env, storage: DurableObjectStorage, 
   const account = (await storage.get<AccountRecord>("account")) ?? EMPTY;
   if (call.op === "get") return { ok: true, account };
   if (call.op === "trial") return createTrial(env, storage, account, call);
-  if (call.op === "attach") return attach(env, storage, account, call.hash);
+  if (call.op === "attach") {
+    if (call.checkout && account.checkout !== call.checkout) return refuse(409, "no_key");
+    return attach(env, storage, account, call.hash);
+  }
   if (call.op === "follow") return follow(storage, account, call);
   if (call.op === "close") return close(env, storage, account, call);
   return startCheckout(env, storage, account, call.session);
@@ -92,9 +96,13 @@ async function attach(env: Env, storage: DurableObjectStorage, account: AccountR
   const incoming = await getRecord(env, hash);
   if (incoming?.status === "revoked") return { ok: true, account };
   const pastMeters = [...(account.pastMeters ?? [])];
+  const pastSubscriptions = new Set(account.pastSubscriptions);
   if (account.keyHash !== null && account.keyHash !== hash) {
     const previous = await getRecord(env, account.keyHash);
     pastMeters.push(previous === null ? account.keyHash : meterOf(account.keyHash, previous));
+    if (previous?.uid && previous.stripeSubscription && previous.stripeSubscription !== incoming?.stripeSubscription) {
+      pastSubscriptions.add(previous.stripeSubscription);
+    }
     if (previous !== null && previous.status !== "revoked") {
       if (previous.plan === "trial") {
         await putRecord(env, account.keyHash, closedRecord(previous));
@@ -103,7 +111,7 @@ async function attach(env: Env, storage: DurableObjectStorage, account: AccountR
       }
     }
   }
-  return save(storage, { ...account, keyHash: hash, pastMeters });
+  return save(storage, { ...account, keyHash: hash, pastMeters, pastSubscriptions: [...pastSubscriptions] });
 }
 
 export async function trialKeyOperation(env: Env, storage: DurableObjectStorage, op: KeyOp): Promise<KeyResult> {

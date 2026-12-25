@@ -40,6 +40,11 @@ HOW = [
     {"en": "Losses, ideas never entered and withdrawn ideas stay in the record. This is information, not advice.",
      "fa": "زیان‌ها، ایده‌های واردنشده و پس‌گرفته‌شده در کارنامه می‌مانند. این اطلاعات است، نه توصیه."},
 ]
+HOW_FREE = [
+    {"en": "Code reads closed candles and works out the levels. It makes no suggestions at the moment.",
+     "fa": "برنامه شمع‌های بسته‌شده را می‌خواند و سطح‌ها را حساب می‌کند. فعلاً پیشنهادی نمی‌دهد."},
+    {"en": "This is information, not advice.", "fa": "این اطلاعات است، نه توصیه."},
+]
 
 
 def is_fresh(body: dict, now: float) -> bool:
@@ -60,7 +65,8 @@ def market_row(market: str, found: dict) -> dict:
     facts, closes = found["facts"], [row[3] for row in found["input"]["candles"]["1h"]]
     return {"id": market, "name_key": f"market_{market}", "kind": KIND, "price": facts["price"], "decimals": facts["decimals"],
             "price_at": sh.stamp(facts["price_at"]), "change_percent": round(100 * (closes[-1] / closes[-25] - 1), 2),
-            "frames": [frame(found, name) for name in STEPS]}
+            "frames": [frame(found, name) for name in STEPS],
+            **({"daily": {"t": [sh.stamp(t) for t, _ in found["daily"]], "c": [close for _, close in found["daily"]]}} if "daily" in found else {})}
 
 
 def marked_candle(found: dict, level: float | None) -> int:
@@ -182,7 +188,8 @@ def record_of(records: list[dict], state: dict) -> dict:
             "days_lost": len({day for body in records for day in body["lost"] if day > records[0]["day"]}), "decisions": outcomes(records),
             "gate": {k: state[k] for k in ("state", "looks", "paused", "next_look")},
             "rules": {"looks_after_days": GATE["look_days"], "least_closed": GATE["min_closed"],
-                      "closed_needed": {str(edge): needed(float(edge)) for edge in RULES["size"]["needed"]}},
+                      "closed_needed": {str(edge): needed(float(edge)) for edge in RULES["size"]["needed"]},
+                      "confidence": {level: RULES["confidence"][level] for level in ("medium", "high")}},
             "first_day": iso_day(records[0]["made"])}
 
 
@@ -194,6 +201,7 @@ def ideas_doc(every: list[dict], now: float) -> dict:
     made_in = {r["day"]: r["markets"] for r in records}
     current = [(i, r) for i, r in zip(track["ideas"], track["results"]) if r["state"] in OPEN_STATES and i["id"] not in gone and i["until"] > now
                and "facts" in latest["markets"][i["market"]]]
+    asked = any(m["outcome"] in sh.ASKED for r in records for m in r["markets"].values())
     shown = is_fresh(latest, now) and state["state"] == "passed" and not state["paused"]
     setups = [setup(i, made_in[i["day"]][i["market"]], latest["markets"][i["market"]], r, measured(i["said"], track, state, records[0]["made"]))
               for i, r in current] if shown else []
@@ -203,7 +211,7 @@ def ideas_doc(every: list[dict], now: float) -> dict:
             "withdrawn_count": sum(i["id"] in gone for i in track["ideas"]), "recent_poor": track["summary"]["recent_poor"],
             "result_stats": all_stats(records, track, candles), "compared_with": compared(every, records, track, candles),
             "past_tests": [rounded({**p, "from": sh.stamp(p["from"]), "to": sh.stamp(p["to"])}) for p in latest["past"]],
-            "earlier_records": earlier(every), "record": record_of(records, state), "how_it_works": HOW,
+            "earlier_records": earlier(every), "record": record_of(records, state), "how_it_works": HOW if asked else HOW_FREE,
             "markets": [market_row(m, found) for m in sorted(candles) if (found := newest(records, m))]}
 
 

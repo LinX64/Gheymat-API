@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.2.0 (2026-12-25)
+
+Invest and accounts follow-up. Installed apps keep working and need no update.
+
+- The unpublished suggestions document can carry 400 daily closes for each market and the rules behind the confidence level. It stays off.
+- The paid API can hand a buyer who closed the page before getting the key that key from the account. The website follows with its own release.
+- A signed-in buyer who leaves the checkout returns to the account page.
+- Deleting an account checks the current paid subscription and those replaced from this version on, and then ends their keys.
+- Linking a key closes an open checkout of the account first.
+- The website can ask for the designed confirmation and password emails too, and the links in them open the website's own page.
+- Bank transfer times are corrected, and the list of public holidays is filled in.
+- The scheduler starts the private record of market ideas at 09:11 Tehran time, with one retry. It takes effect with the next scheduler deploy.
+- That record runs on free price data only. The paid model is asked only when its own switch, `SUGGESTION_AI`, is on; without it there are no ideas.
+
 ## 3.1.0 (2026-12-25)
 
 Accounts release for the paid API. Installed apps keep working and need no update.

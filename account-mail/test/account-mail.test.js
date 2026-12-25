@@ -37,7 +37,7 @@ function env(extra) {
 }
 
 function post(path, body, headers = {}) {
-  return new Request(`https://api.gheymatapp.com${path}`, { method: "POST", headers: { "cf-connecting-ip": "192.0.2.1", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  return new Request(`https://api.gheymatapp.com${path}`, { method: "POST", headers: { "cf-connecting-ip": "192.0.2.1", "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 }
 
 function idToken(extra = {}, key = signer.privateKey) {
@@ -79,7 +79,7 @@ afterEach(() => {
   console.error = realError;
 });
 
-test("reset sends our design with the link from Firebase", async () => {
+test("reset sends our design with links to our own page", async () => {
   const response = await run(post("/v1/account/reset", { email: " Someone@Example.com " }));
   assert.equal(response.status, 200);
   const [sent] = to("resend");
@@ -87,7 +87,11 @@ test("reset sends our design with the link from Firebase", async () => {
   assert.ok(sent.headers["user-agent"]);
   assert.equal(sent.body.from, "Gheymat AI <noreply@gheymatapp.com>");
   assert.equal(sent.body.reply_to, "support@gheymatapp.com");
-  assert.ok(sent.body.text.includes(LINK));
+  for (const place of ["", "/fa"]) {
+    assert.ok(sent.body.text.includes(`https://gheymatapp.com${place}/account#mode=reset&code=abc`));
+    assert.ok(sent.body.html.includes(`href="https://gheymatapp.com${place}/account#mode=reset&#38;code=abc"`));
+  }
+  assert.ok(!sent.body.text.includes(LINK));
   assert.equal(to("sendOobCode").length, 1);
 });
 
@@ -210,9 +214,54 @@ test("bad requests are refused before anything is sent", async () => {
   assert.equal(world.calls.length, 0);
 });
 
+test("only the website may call from a browser", async () => {
+  const site = { origin: "https://gheymatapp.com" };
+  const path = "https://api.gheymatapp.com/v1/account/verify";
+  const preflight = await run(new Request(path, { method: "OPTIONS", headers: site }));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), site.origin);
+  assert.equal(preflight.headers.get("access-control-allow-headers"), "content-type");
+  const refused = await run(post("/v1/account/verify", { idToken: "x" }, site));
+  assert.equal(refused.status, 401);
+  assert.equal(refused.headers.get("access-control-allow-origin"), site.origin);
+  const other = await run(new Request(path, { method: "OPTIONS", headers: { origin: "https://example.com" } }));
+  assert.equal(other.status, 405);
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+  assert.equal(world.calls.filter((call) => call.url.includes("resend")).length, 0);
+});
+
 test("the mail escapes the address and the link", () => {
-  const { html } = mail("reset", "a&b@example.com", 'https://x.test/?a=1&b="2"');
+  const { html } = mail("reset", "a&b@example.com", 'https://x.test/?a=1&oobCode=%22%3C2');
   assert.ok(html.includes("a&#38;b@example.com"));
-  assert.ok(html.includes("?a=1&#38;b=&#34;2&#34;"));
+  assert.ok(html.includes("#mode=reset&#38;code=%22%3C2"));
+  assert.throws(() => mail("reset", "a@example.com", "https://x.test/?a=1"), /link_without_code/);
   assert.ok(mail("verify", "a@example.com", LINK).subject.startsWith("Confirm your email"));
+});
+
+test("only a JSON request is read, and others use no quota", async () => {
+  const bindings = env();
+  for (const path of ["/v1/account/reset", "/v1/account/verify"]) {
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "application/jsonp", ""]) {
+      const response = await run(post(path, { email: "someone@example.com" }, { "content-type": type }), bindings);
+      assert.equal(response.status, 415);
+      assert.deepEqual(await response.json(), { error: "unsupported_type" });
+    }
+  }
+  assert.equal(bindings.QUOTA.objects.size, 0);
+  assert.equal(world.calls.length, 0);
+  const response = await run(post("/v1/account/reset", { email: "someone@example.com" }, { "content-type": "Application/JSON; charset=utf-8" }), bindings);
+  assert.equal(response.status, 200);
+});
+
+test("spellings of one mailbox share a quota and mail goes to the address given", async () => {
+  const bindings = env({ ADDRESS_LIMIT: "2" });
+  const reset = (email) => run(post("/v1/account/reset", { email }), bindings);
+  assert.equal((await reset("some.one@gmail.com")).status, 200);
+  assert.equal((await reset("someone+news@googlemail.com")).status, 200);
+  assert.equal((await reset("s.o.meone@gmail.com")).status, 429);
+  assert.deepEqual(to("resend").map((call) => call.body.to[0]), ["some.one@gmail.com", "someone+news@googlemail.com"]);
+  assert.equal((await reset("some.one@example.com")).status, 200);
+  assert.equal((await reset("someone@example.com")).status, 200);
+  assert.equal((await reset("someone+news@example.com")).status, 200);
+  assert.equal((await reset("someone+shop@example.com")).status, 429);
 });
