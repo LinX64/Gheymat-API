@@ -5,6 +5,7 @@ import random
 
 import suggestion_ask
 import suggestion_facts
+from suggestion_market import NAMES
 from suggestion_score import DAY, HOUR, whole_hour
 
 NOW = 1_800_000_900
@@ -74,3 +75,22 @@ def prepared(market="btc", now=NOW, **kwargs):
     found = found_at(now, **kwargs)
     facts = suggestion_facts.build(found)
     return found, facts, suggestion_ask.input_for(market, found, facts, [], now)
+
+
+class Model:
+    def __init__(self, replies):
+        self.replies, self.asked = replies, []
+
+    def post(self, url, **kwargs):
+        name = json.loads(kwargs["json"]["messages"][0]["content"])["market"]
+        market = next(code for code, shown in NAMES.items() if shown == name)
+        self.asked.append(market)
+        reply = self.replies.get(market, none_reply())
+        if isinstance(reply, Exception):
+            raise reply
+        return Answer(message(reply))
+
+
+def ticking(now):
+    times = iter([now, now, now + 90])
+    return lambda: next(times)
