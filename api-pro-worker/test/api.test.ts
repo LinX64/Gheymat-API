@@ -289,7 +289,7 @@ describe("key format and failure limiter", () => {
     const other = await handle(api("/v1/rates", "gdk_bad", { headers: { "cf-connecting-ip": "9.9.9.8" } }), env, deps);
     expect(other.status).toBe(401);
   });
-  it("still serves a valid key when other callers on its IP filled the failure bucket", async () => {
+  it("serves a valid key regardless of failed requests", async () => {
     const { env, deps, key } = await setup();
     const ip = { "cf-connecting-ip": "9.9.9.6" };
     for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps)).status).toBe(401);

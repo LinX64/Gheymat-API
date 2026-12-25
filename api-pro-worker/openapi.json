@@ -561,7 +561,7 @@
             }
           },
           "409": {
-            "description": "`subscription_active`: the subscription still renews, cancel it first. `order_open`: a paid checkout has not been claimed. If `paidOrder` is true, get the key first (`POST /v1/account/key`), otherwise contact support.",
+            "description": "`subscription_active`: a subscription of the account, the current or an earlier one, still renews, cancel it first. `order_open`: a paid checkout has not been claimed. If `paidOrder` is true, get the key first (`POST /v1/account/key`), otherwise contact support.",
             "content": {
               "application/json": {
                 "schema": {
@@ -917,7 +917,7 @@
           "account"
         ],
         "summary": "Link a purchased key",
-        "description": "Attaches a key bought before accounts existed. The Stripe customer email must equal the verified account email.",
+        "description": "Attaches a key bought before accounts existed. The Stripe customer email must equal the verified account email. An open checkout of the account is closed first.",
         "security": [
           {
             "firebaseAuth": []
