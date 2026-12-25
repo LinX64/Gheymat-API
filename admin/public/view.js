@@ -37,12 +37,15 @@ export const ERRORS = {
 export const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (x) => `&#${x.charCodeAt(0)};`);
 export const number = (n) => Number(n).toLocaleString("en-US");
 export const icon = (name) => `<svg class="lu" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] ?? ""}</svg>`;
-export const day = (seconds) => new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+export function day(seconds) {
+  const near = Math.abs(seconds * 1000 - Date.now()) < 300 * DAY_S * 1000;
+  return new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(near ? {} : { year: "numeric" }) });
+}
 const title = (plan) => TITLES[plan] ?? "No plan";
 const used = (c) => (c.lifetime ? c.usage?.total : c.usage?.today) ?? 0;
 const share = (c) => (c.limit ? used(c) / c.limit : 0);
 const level = (c) => (share(c) >= 1 ? "full" : share(c) >= 0.8 ? "near" : "");
-const near = (c) => !c.lifetime && share(c) >= 0.8;
+const nearLimit = (c) => !c.lifetime && share(c) >= 0.8;
 const name = (c) => c.email ?? "No email found";
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 const pill = (status) => `<span class="acPill ${STATUS[status][1]}">${STATUS[status][0]}</span>`;
@@ -50,8 +53,8 @@ const usage = (c) => (c.limit ? `${number(used(c))} of ${number(c.limit)}${c.lif
 const meter = (c) => `<progress max="1" value="${Math.min(share(c), 1)}" aria-label="Usage"></progress>`;
 
 function when(c) {
-  if (c.status === "late") return "Payment late";
-  if (c.status === "nokey") return "Paid, key not opened";
+  if (c.status === "late") return "";
+  if (c.status === "nokey") return "Paid, not opened";
   if (c.status === "ended") return c.periodEnd ? `Ended ${day(c.periodEnd)}` : "Ended";
   if (c.free) return c.freeUntil ? `Free until ${day(c.freeUntil)}` : "Free, no end date";
   if (c.status === "ending") return `Ends ${day(c.periodEnd)}`;
@@ -59,7 +62,7 @@ function when(c) {
   return c.periodEnd ? `Renews ${day(c.periodEnd)}` : "";
 }
 
-const line = (c) => [title(c.plan), when(c)].filter(Boolean).join(" · ");
+const line = (c) => [c.plan ? title(c.plan) : "", when(c)].filter(Boolean).join(" · ");
 
 function row(c, { image = "user", text = line(c), full = false } = {}) {
   const right = full ? `<span class="mgUse ${level(c)}">${usage(c)}${c.limit ? meter(c) : ""}</span><span class="mgPill">${pill(c.status)}</span>` : pill(c.status);
@@ -100,7 +103,7 @@ export function overview({ customers, now }) {
   const alerts = [
     ...late.map((c) => row(c, { image: "card" })),
     ...customers.filter((c) => c.status === "nokey").map((c) => row(c, { image: "key" })),
-    ...running.filter(near).map((c) => row(c, { image: "gauge", text: usage(c) })),
+    ...running.filter(nearLimit).map((c) => row(c, { image: "gauge", text: usage(c) })),
   ];
   return `<p class="acHi">Overview</p>
 <section class="acHero"><h2 class="sr">New customers</h2><p class="acCap">${icon("user")} New customers</p><p class="acBig">${number(fresh.length)}</p><p class="acSub">in the last 7 days</p><p class="acLeft">${icon("gauge")} ${fresh.length - freshPaid} free or trial · ${freshPaid} paid</p></section>
@@ -115,7 +118,7 @@ export const FILTERS = {
   Free: (c) => c.free,
   Trial: (c) => c.plan === "trial",
   Late: (c) => c.status === "late",
-  "Near limit": near,
+  "Near limit": nearLimit,
 };
 
 export function customers() {

@@ -46,6 +46,7 @@ button.acRow:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .mgEmpty{padding:40px 0;text-align:center;color:var(--sec)}
 .mgNote{margin:32px 0 0;text-align:center;font-size:14px;line-height:20px;color:var(--sec)}
 @media(max-width:899px){.in .api.acct #acDash>.acHi{margin:8px 0 12px;font-size:28px;line-height:34px;font-weight:600;color:var(--ink)}}
-@media(max-width:600px){.nav .brand span{display:none}.mgUse{display:none}.mgNav{gap:0}.mgNav a{padding:0 11px;font-size:15px}.mgList .mgPill{width:auto}.mgList .acIco{display:none}.mgChips{flex-wrap:nowrap;width:100%;gap:0;overflow-x:auto;scrollbar-width:none}.mgChips button{padding:0 10px;font-size:14px;white-space:nowrap}}
+@media(max-width:600px){.nav .brand span{display:none}.mgUse{display:none}.mgNav{gap:0}.mgNav a{padding:0 11px;font-size:15px}.mgList .mgPill{width:auto}.in .api.acct .mgList .acIco{display:none}.mgChips{flex-wrap:nowrap;width:100%;gap:0;overflow-x:auto;scrollbar-width:none}.mgChips button{padding:0 10px;font-size:14px;white-space:nowrap}}
+.in .api.acct #acDash>.mgBare{text-align:start}
 .mgGive{margin-bottom:12px}
 .mgWarn{margin:0 0 16px;text-align:center;font-size:15px;color:var(--sec)}
