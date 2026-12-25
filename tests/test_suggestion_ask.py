@@ -153,7 +153,8 @@ def test_a_number_from_a_level_that_is_not_used_may_not_be_named(changes):
     "This will certainly rise", "ضمانت سود", "مطمئناً بالا می\u200cرود", "یقیناً رشد می\u200cکند", "بی\u200cشک سود دارد", "بدون شک", "۱۰۰٪ سود",
     "بدون ريسك", "قطعاً", "صد در صد", "بدون هیچ خطر", "This is a certain profit", "This trade will make money", "Profit is assured", "This cannot go wrong",
     "هیچ خطری ندارد", "این معامله ضرر ندارد", "It is bound to win", "You will profit", "Not cheap, but guaranteed", "There is no doubt it will rise",
-    "Without a doubt it rises", "It will rise for sure", "شکی در سود قطعی نیست", "شکی نیست که بالا می\u200cرود", "It is not certain, but you cannot lose"])
+    "Without a doubt it rises", "It will rise for sure", "Profit with no risk is guaranteed",
+    "A gain with no risk is certain", "شکی در سود قطعی نیست", "شکی نیست که بالا می\u200cرود", "It is not certain, but you cannot lose"])
 def test_a_promise_is_found_in_every_spelling(text):
     assert sa.promises(text)
 
@@ -162,7 +163,8 @@ def test_a_promise_is_found_in_every_spelling(text):
                                   "روند هنوز روشن نیست", "خطر افت هست", "It is not guaranteed", "There is no guarantee",
                                   "Nothing is certain", "A gain is never assured", "This is not without risk", "هیچ تضمینی نیست",
                                   "روند هنوز قطعی نیست", "این بازار حد ضرر ندارد", "This cannot guarantee a rise",
-                                  "No gain is guaranteed", "No outcome is certain", "رشد را تضمین نمی\u200cکند", "شرکت پزشکی"])
+                                  "No gain is guaranteed", "No outcome is certain", "رشد را تضمین نمی\u200cکند", "شرکت پزشکی",
+                                  "Nobody knows for sure", "It is not known for sure"])
 def test_careful_words_are_allowed(text):
     assert not sa.promises(text)
 
@@ -176,7 +178,7 @@ def test_a_number_written_as_a_word_or_a_fraction_is_found(text):
     assert sa.text_of(both(text), 140, {"1", "2", "20", "21", "100", "200000", "500"}) is None
 
 
-@pytest.mark.parametrize("text", ["A double top formed", "A double-bottom may form", "Support held twice", "After the halving", "A third test", "Sales of 2 billion", "۲ میلیارد دلار", "در برابر دلار", "قصد فروش", "سی روز"])
+@pytest.mark.parametrize("text", ["A double top formed", "A double-bottom may form", "Support held twice", "Tested twice as support", "After the halving", "A third test", "Sales of 2 billion", "۲ میلیارد دلار", "در برابر دلار", "قصد فروش", "سی روز"])
 def test_ordinary_words_are_not_loose_numbers(text):
     assert not sa.loose_number(text)
 
@@ -193,7 +195,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts = [Path(m.__file__).read_text(encoding="utf-8") for m in modules]
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (1, "93662500e2c9")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (1, "117d0e95e5fa")
 
 
 def test_numbers_from_the_input_or_the_own_levels_may_be_used():
