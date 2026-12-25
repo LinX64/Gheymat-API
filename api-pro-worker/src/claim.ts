@@ -1,3 +1,4 @@
+import { attachPurchase } from "./accounts";
 import { decodeBase64, encodeBase64 } from "./b64";
 import type { Env } from "./env";
 import { isTier, newKey, sha256Hex, type KeyRecord, type Tier } from "./keys";
@@ -15,6 +16,7 @@ interface Pending {
   nonceHash: string;
   customer: string;
   subscription: string;
+  uid?: string;
   settled: boolean;
 }
 
@@ -75,6 +77,11 @@ export class ClaimSession {
       const { subscription, issue } = (await request.json()) as { subscription: string; issue?: Held };
       return Response.json(await this.queue(() => syncSubscription(this.env, this.state.storage, subscription, issue)));
     }
+    if (pathname === "/lock") return Response.json({ locked: await this.queue(() => this.lock()) });
+    if (pathname === "/unlock") {
+      await this.queue(() => this.state.storage.delete("locked"));
+      return Response.json({ unlocked: true });
+    }
     const { sessionId, nonce } = (await request.json()) as { sessionId: string; nonce: string };
     const outcome = await this.queue(() => this.claim(sessionId, nonce));
     return Response.json(outcome.body, { status: outcome.status });
@@ -89,6 +96,12 @@ export class ClaimSession {
     const run = this.tail.then(task);
     this.tail = run.catch(() => undefined);
     return run;
+  }
+
+  private async lock(): Promise<boolean> {
+    if (await this.state.storage.get<boolean>("locked")) return false;
+    await this.state.storage.put("locked", true);
+    return true;
   }
 
   private async register(claimHash: string): Promise<void> {
@@ -134,12 +147,14 @@ export class ClaimSession {
       return { status: 409, body: { error: "not_active" } };
     }
     const key = newKey();
+    const uid = session.metadata?.uid;
     const issued: Pending = {
       sealedKey: await sealKey(nonce, key),
       plan: tier,
       nonceHash,
       customer: session.customer,
       subscription: subscription.id,
+      ...(typeof uid === "string" && uid.length > 0 && uid.length <= 128 ? { uid } : {}),
       settled: false,
     };
     await this.state.storage.put("pending", issued);
@@ -149,18 +164,21 @@ export class ClaimSession {
   }
 
   private async settle(pending: Pending, key: string): Promise<ClaimOutcome> {
+    const hash = await sha256Hex(key);
     const issue: Held = {
-      hash: await sha256Hex(key),
+      hash,
       record: {
         plan: pending.plan,
         status: "active",
         stripeCustomer: pending.customer,
         stripeSubscription: pending.subscription,
         created: Math.floor(Date.now() / 1000),
+        ...(pending.uid ? { uid: pending.uid } : {}),
       },
     };
     const record = await callSync(this.env.CLAIM, pending.subscription, issue).catch(() => null);
     if (!record) return { status: 503, body: { error: "data_unavailable" } };
+    if (pending.uid) await attachPurchase(this.env, pending.uid, hash);
     await this.state.storage.put("pending", { ...pending, plan: record.plan, settled: true });
     return { status: 200, body: { key, plan: record.plan } };
   }
@@ -169,6 +187,17 @@ export class ClaimSession {
 export async function callClaim(ns: DurableObjectNamespace, sessionId: string, nonce: string): Promise<Response> {
   const stub = ns.get(ns.idFromName(sessionId));
   return stub.fetch("https://claim.internal/", { method: "POST", body: JSON.stringify({ sessionId, nonce }) });
+}
+
+export async function callLock(ns: DurableObjectNamespace, name: string): Promise<boolean> {
+  const stub = ns.get(ns.idFromName(name));
+  const res = await stub.fetch("https://claim.internal/lock", { method: "POST" });
+  return ((await res.json()) as { locked: boolean }).locked;
+}
+
+export async function callUnlock(ns: DurableObjectNamespace, name: string): Promise<void> {
+  const stub = ns.get(ns.idFromName(name));
+  await stub.fetch("https://claim.internal/unlock", { method: "POST" });
 }
 
 export async function callRegister(ns: DurableObjectNamespace, sessionId: string, claimHash: string): Promise<Response> {

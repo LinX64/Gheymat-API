@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The paid API gets accounts (switched off until enabled): sign-in with the app's account, a free trial key of 5 requests, key replacement and linking, an IP allow-list, usage history and a billing link.
 - The scheduler starts the nightly range record of the live test, with one retry.
 
 ## 3.0.0 (2026-12-25)

@@ -1,0 +1,303 @@
+import { GoogleKeys } from "../src/firebase";
+import { handle } from "../src/index";
+import { sha256Hex } from "../src/keys";
+import { api, FORECAST, feedFetch, HISTORY, LATEST, makeDeps, makeEnv, NOW, provision, stubFetch } from "./helpers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const PROJECT = "gheymat-6508d";
+const ORIGIN = "https://gheymatapp.com";
+const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64url");
+const NONCE = "A".repeat(43);
+
+async function signer() {
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
+  return { privateKey: pair.privateKey, jwk };
+}
+
+async function mint(privateKey: CryptoKey, claims: Record<string, unknown>) {
+  const head = b64(JSON.stringify({ alg: "RS256", kid: "k1" }));
+  const body = b64(JSON.stringify(claims));
+  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(`${head}.${body}`));
+  return `${head}.${body}.${b64(new Uint8Array(sig))}`;
+}
+
+const feed = () =>
+  feedFetch({
+    "v1/latest": { doc: LATEST },
+    "v1/history/usd": { doc: HISTORY },
+    "v1/ai/forecast/usd": { doc: FORECAST },
+  });
+
+const stripeRoutes: Record<string, unknown> = {
+  "/v1/customers/cus_1": { email: "a@example.com" },
+  "/v1/subscriptions/sub_1": { id: "sub_1", status: "active", current_period_end: 1_800_000_000, items: { data: [{ price: { id: "price_pro" } }] } },
+  "/v1/subscriptions/sub_2": { id: "sub_2", status: "active", items: { data: [{ price: { id: "price_pro" } }] } },
+  "/v1/billing_portal/sessions": { url: "https://billing.stripe.test/session" },
+  "/v1/checkout/sessions": { id: "cs_test_abcdefgh", url: "https://checkout.stripe.test/c" },
+};
+
+function stripe(url: string): Response | null {
+  const { hostname, pathname } = new URL(url);
+  if (hostname !== "api.stripe.com") return null;
+  const body = stripeRoutes[pathname];
+  return body === undefined ? new Response("missing", { status: 404 }) : new Response(JSON.stringify(body));
+}
+
+async function accountSetup(overrides: Record<string, string> = {}) {
+  const s = await signer();
+  const env = makeEnv({ ACCOUNTS: "on", FIREBASE_PROJECT: PROJECT, ...overrides });
+  const deps = { ...makeDeps(), keys: new GoogleKeys(async () => new Response(JSON.stringify({ keys: [s.jwk] }), { headers: { "cache-control": "max-age=3600" } })) };
+  const calls = stubFetch([feed(), stripe]);
+  const as = (uid = "uid-1", email = "a@example.com", extra: Record<string, unknown> = {}) =>
+    mint(s.privateKey, {
+      aud: PROJECT,
+      iss: `https://securetoken.google.com/${PROJECT}`,
+      sub: uid,
+      email,
+      email_verified: true,
+      iat: Math.floor(NOW / 1000) - 10,
+      exp: Math.floor(NOW / 1000) + 3000,
+      ...extra,
+    });
+  return { env, deps, calls, as };
+}
+
+type Env = Awaited<ReturnType<typeof accountSetup>>["env"];
+type Deps = Awaited<ReturnType<typeof accountSetup>>["deps"];
+
+function call(env: Env, deps: Deps, method: string, path: string, token?: string, body?: unknown, ip = "203.0.113.4") {
+  const headers: Record<string, string> = { origin: ORIGIN, "cf-connecting-ip": ip };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  return handle(
+    new Request(`https://data.test/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
+    env,
+    deps,
+  );
+}
+
+async function expectError(res: Response, status: number, error: string) {
+  expect([res.status, await res.json()]).toEqual([status, { error }]);
+}
+
+async function trialKey(env: Env, deps: Deps, token: string): Promise<string> {
+  const res = await call(env, deps, "POST", "/account/trial", token);
+  return ((await res.json()) as { key: string }).key;
+}
+
+describe("account routes while switched off", () => {
+  it("answer 404 with CORS and leave data keys unchanged", async () => {
+    const env = makeEnv();
+    const deps = makeDeps();
+    const res = await call(env, deps, "GET", "/account", "x");
+    await expectError(res, 404, "not_found");
+    expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    const cors = await handle(new Request("https://data.test/v1/account", { method: "OPTIONS", headers: { origin: ORIGIN } }), env, deps);
+    expect(cors.status).toBe(204);
+  });
+
+  it("ignore an account token at checkout and never require one", async () => {
+    const s = await signer();
+    const env = makeEnv();
+    const deps = { ...makeDeps(), keys: new GoogleKeys(async () => new Response("{}", { status: 500 })) };
+    const calls = stubFetch([stripe]);
+    const res = await handle(
+      new Request("https://data.test/v1/checkout", {
+        method: "POST",
+        headers: { origin: ORIGIN, authorization: `Bearer ${await mint(s.privateKey, { sub: "x" })}`, "content-type": "application/json", "cf-connecting-ip": "203.0.113.4" },
+        body: JSON.stringify({ email: "other@example.com", tier: "pro", nonce: NONCE }),
+      }),
+      env,
+      deps,
+    );
+    expect(res.status).toBe(200);
+    const form = new URLSearchParams(String(calls.find((c) => c.url.endsWith("/v1/checkout/sessions"))?.init?.body));
+    expect(form.get("customer_email")).toBe("other@example.com");
+    expect(form.get("metadata[uid]")).toBeNull();
+    const required = makeEnv({ ACCOUNT_REQUIRED: "on" });
+    expect((await handle(new Request("https://data.test/v1/checkout", { method: "POST", headers: { origin: ORIGIN } }), required, deps)).status).toBe(400);
+  });
+});
+
+describe("account routes", () => {
+  it("refuse other origins, missing or bad tokens and unverified emails", async () => {
+    const { env, deps, as } = await accountSetup();
+    const noOrigin = await handle(new Request("https://data.test/v1/account"), env, deps);
+    await expectError(noOrigin, 403, "forbidden_origin");
+    await expectError(await call(env, deps, "GET", "/account"), 401, "invalid_token");
+    await expectError(await call(env, deps, "GET", "/account", "garbage"), 401, "invalid_token");
+    await expectError(await call(env, deps, "GET", "/account", await as("uid-2", "b@example.com", { email_verified: false })), 403, "email_not_verified");
+    await expectError(await call(env, deps, "GET", "/account/nothing", await as()), 404, "not_found");
+  });
+
+  it("shows an empty account, then one trial key per account and per normalised email", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const empty = await call(env, deps, "GET", "/account", token);
+    expect(await empty.json()).toMatchObject({
+      email: "a@example.com",
+      plan: null,
+      key: null,
+      usage: null,
+      trial: { limit: 5, used: 0, available: true },
+      ips: [],
+      yourIp: "203.0.113.4",
+      canManageBilling: false,
+    });
+    const created = await call(env, deps, "POST", "/account/trial", token);
+    expect(created.status).toBe(201);
+    const key = ((await created.json()) as { key: string }).key;
+    expect(key).toMatch(/^gdk_[A-Za-z0-9_-]{43}$/);
+    await expectError(await call(env, deps, "POST", "/account/trial", token), 409, "already_linked");
+    const view = await (await call(env, deps, "GET", "/account", token)).json();
+    expect(view).toMatchObject({
+      plan: { tier: "trial", status: "active", renewsAt: null, endsAt: null },
+      key: { hint: key.slice(-4) },
+      usage: { today: 0, limit: 5, resetsAt: null, total: 0 },
+      trial: { used: 0, available: false },
+    });
+    expect(
+      (await call(env, deps, "POST", "/account/trial", await as("uid-2", "a.b@gmail.com"))).status,
+    ).toBe(201);
+    await expectError(await call(env, deps, "POST", "/account/trial", await as("uid-3", "ab+promo@gmail.com")), 409, "trial_used");
+  });
+
+  it("gives a trial key five requests in total, even under concurrent calls", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const key = await trialKey(env, deps, token);
+    const results = await Promise.all(Array.from({ length: 10 }, () => handle(api("/v1/rates", key), env, deps)));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 200, 200, 200, 200, 402, 402, 402, 402, 402]);
+    const refused = results.find((r) => r.status === 402);
+    expect(await refused?.json()).toEqual({ error: "trial_exhausted", plans: `${ORIGIN}/api` });
+    const view = await (await call(env, deps, "GET", "/account", token)).json();
+    expect(view.usage.total).toBe(5);
+    expect(view.trial.used).toBe(5);
+  });
+
+  it("refuses other addresses once an IP list is set, and the account can always change it", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const key = await trialKey(env, deps, token);
+    const put = await call(env, deps, "PUT", "/account/ips", token, { ips: ["198.51.100.0/24"] });
+    expect(await put.json()).toMatchObject({ ips: ["198.51.100.0/24"], yourIp: "203.0.113.4" });
+    await expectError(await handle(api("/v1/rates", key, { headers: { "cf-connecting-ip": "203.0.113.4" } }), env, deps), 403, "ip_not_allowed");
+    expect((await handle(api("/v1/rates", key, { headers: { "cf-connecting-ip": "198.51.100.7" } }), env, deps)).status).toBe(200);
+    expect((await call(env, deps, "PUT", "/account/ips", token, { ips: [] })).status).toBe(200);
+    expect((await handle(api("/v1/rates", key, { headers: { "cf-connecting-ip": "203.0.113.4" } }), env, deps)).status).toBe(200);
+    await expectError(await call(env, deps, "PUT", "/account/ips", token, { ips: ["0.0.0.0/8"] }), 400, "bad_request");
+    await expectError(await call(env, deps, "PUT", "/account/ips", await as("uid-8", "h@example.com"), { ips: [] }), 409, "no_key");
+  });
+
+  it("replaces the key, keeps usage and the IP list, and stops the old key", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const old = await trialKey(env, deps, token);
+    await handle(api("/v1/rates", old, { headers: { "cf-connecting-ip": "203.0.113.4" } }), env, deps);
+    await call(env, deps, "PUT", "/account/ips", token, { ips: ["203.0.113.0/24"] });
+    const rotated = await call(env, deps, "POST", "/account/key", token);
+    expect(rotated.status).toBe(200);
+    const fresh = ((await rotated.json()) as { key: string }).key;
+    expect(fresh).not.toBe(old);
+    await expectError(await handle(api("/v1/rates", old, { headers: { "cf-connecting-ip": "203.0.113.4" } }), env, deps), 403, "disabled_key");
+    const second = await handle(api("/v1/rates", fresh, { headers: { "cf-connecting-ip": "203.0.113.4" } }), env, deps);
+    expect([second.status, second.headers.get("x-ratelimit-remaining")]).toEqual([200, "3"]);
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ usage: { total: 2 }, ips: ["203.0.113.0/24"] });
+    await expectError(await call(env, deps, "POST", "/account/key", await as("uid-5", "e@example.com")), 409, "no_key");
+  });
+
+  it("links a purchased key only when the Stripe customer email is the verified account email", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    await expectError(await call(env, deps, "POST", "/account/link", await as("uid-9", "b@example.com"), { key }), 403, "forbidden");
+    await expectError(await call(env, deps, "POST", "/account/link", await as("uid-9", "b@example.com"), "not json"), 400, "bad_request");
+    await expectError(await call(env, deps, "POST", "/account/link", await as("uid-9", "b@example.com"), { key: "nope" }), 400, "invalid_key");
+    await expectError(await call(env, deps, "POST", "/account/link", await as("uid-9", "b@example.com"), { key: `gdk_${"b".repeat(43)}` }), 400, "invalid_key");
+    const token = await as("uid-1", "a@example.com");
+    const linked = await call(env, deps, "POST", "/account/link", token, { key });
+    expect(linked.status).toBe(200);
+    expect(await linked.json()).toMatchObject({
+      plan: { tier: "pro", status: "active", renewsAt: expect.any(String) },
+      canManageBilling: true,
+    });
+    await expectError(await call(env, deps, "POST", "/account/link", token, { key }), 409, "already_linked");
+    await expectError(await call(env, deps, "POST", "/account/link", await as("uid-9", "a@example.com"), { key }), 409, "already_linked");
+    const portal = await call(env, deps, "POST", "/account/billing", token);
+    expect(await portal.json()).toEqual({ url: "https://billing.stripe.test/session" });
+    await expectError(await call(env, deps, "POST", "/account/billing", await as("uid-5", "e@example.com")), 409, "no_key");
+  });
+
+  it("ties a checkout to the signed-in account and then claims it, replacing the trial", async () => {
+    const { env, deps, as, calls } = await accountSetup();
+    const token = await as();
+    const trial = await trialKey(env, deps, token);
+    const res = await handle(
+      new Request("https://data.test/v1/checkout", {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json", authorization: `Bearer ${token}`, "cf-connecting-ip": "203.0.113.4" },
+        body: JSON.stringify({ email: "other@example.com", tier: "pro", nonce: NONCE }),
+      }),
+      env,
+      deps,
+    );
+    expect(res.status).toBe(200);
+    const form = new URLSearchParams(String(calls.find((c) => c.url.endsWith("/v1/checkout/sessions"))?.init?.body));
+    expect(form.get("customer_email")).toBe("a@example.com");
+    expect(form.get("metadata[uid]")).toBe("uid-1");
+    expect(form.get("subscription_data[metadata][uid]")).toBe("uid-1");
+    stripeRoutes["/v1/checkout/sessions/cs_test_abcdefgh"] = {
+      status: "complete",
+      payment_status: "paid",
+      customer: "cus_2",
+      subscription: { id: "sub_2", status: "active" },
+      metadata: { claim_hash: await sha256Hex(NONCE), tier: "pro", uid: "uid-1" },
+    };
+    const claimed = await handle(
+      new Request("https://data.test/v1/checkout/claim", {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json", "cf-connecting-ip": "203.0.113.4" },
+        body: JSON.stringify({ session_id: "cs_test_abcdefgh", nonce: NONCE }),
+      }),
+      env,
+      deps,
+    );
+    expect(claimed.status).toBe(200);
+    expect(await claimed.json()).toMatchObject({ plan: "pro" });
+    expect((await handle(api("/v1/rates", trial), env, deps)).status).toBe(403);
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: { tier: "pro", status: "active" } });
+    const again = await handle(
+      new Request("https://data.test/v1/checkout", {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json", authorization: `Bearer ${token}`, "cf-connecting-ip": "203.0.113.4" },
+        body: JSON.stringify({ email: "other@example.com", tier: "pro", nonce: NONCE }),
+      }),
+      env,
+      deps,
+    );
+    await expectError(again, 409, "already_linked");
+  });
+
+  it("asks for a signed-in buyer when accounts are required and an email is unverified at checkout", async () => {
+    const { env, deps, as } = await accountSetup({ ACCOUNT_REQUIRED: "on" });
+    const body = JSON.stringify({ email: "other@example.com", tier: "starter", nonce: NONCE });
+    const anonymous = await handle(new Request("https://data.test/v1/checkout", { method: "POST", headers: { origin: ORIGIN }, body }), env, deps);
+    await expectError(anonymous, 401, "account_required");
+    const unverified = await handle(
+      new Request("https://data.test/v1/checkout", {
+        method: "POST",
+        headers: { origin: ORIGIN, authorization: `Bearer ${await as("uid-2", "b@example.com", { email_verified: false })}` },
+        body,
+      }),
+      env,
+      deps,
+    );
+    await expectError(unverified, 403, "email_not_verified");
+  });
+});

@@ -1,10 +1,12 @@
 import { callClaim, callRegister, ClaimSession } from "./claim";
+import { hasPaidKey, handleAccount, signedIn, accountCors } from "./account";
 import { callDaily, DailyCounter } from "./daily";
 import type { Deps, Env } from "./env";
+import { googleKeys } from "./firebase";
 import { FeedNotFound, FeedUnavailable, isStale, loadFeed } from "./feed";
 import { fail, json, readCapped } from "./http";
-import { ipBucket } from "./ip";
-import { limitFor, lookupKey, nextUtcMidnight, sha256Hex, utcDay } from "./keys";
+import { ipBucket, listAllows } from "./ip";
+import { limitFor, lookupKey, meterOf, nextUtcMidnight, sha256Hex, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
 import spec from "../openapi.json";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
@@ -40,7 +42,7 @@ function corsHeaders(origin: string): Record<string, string> {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
+    "access-control-allow-headers": "authorization, content-type",
     "access-control-max-age": "600",
     vary: "origin",
   };
@@ -55,13 +57,18 @@ async function ipAllowed(request: Request, env: Env, scope: string, limit: numbe
   return hit.ok;
 }
 
-async function handleCheckout(request: Request, env: Env): Promise<Response> {
+async function handleCheckout(request: Request, env: Env, deps: Deps): Promise<Response> {
   const origin = allowedOrigin(request, env);
   if (!origin) return fail(403, "forbidden_origin");
   const cors = corsHeaders(origin);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "POST") return fail(405, "method_not_allowed", cors);
   if (!(await ipAllowed(request, env, "checkout", CHECKOUT_IP_LIMIT))) return fail(429, "too_many_requests", cors);
+  const accounts = env.ACCOUNTS === "on";
+  const buyer = accounts && request.headers.has("authorization") ? await signedIn(request, env, deps, cors) : null;
+  if (buyer instanceof Response) return buyer;
+  if (accounts && buyer === null && env.ACCOUNT_REQUIRED === "on") return fail(401, "account_required", cors);
+  if (buyer !== null && (await hasPaidKey(env, buyer.uid))) return fail(409, "already_linked", cors);
   const raw = await readCapped(request, MAX_CHECKOUT_BODY);
   if (raw === null) return fail(413, "payload_too_large", cors);
   let body: unknown;
@@ -82,7 +89,8 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
   if (!price) return fail(503, "data_unavailable", cors);
   try {
     const claimHash = await sha256Hex(nonce);
-    const { id, url } = await createCheckoutSession(env, { email, tier, useCase: useCase || undefined, claimHash }, price);
+    const checkout = { email: buyer?.email ?? email, tier, useCase: useCase || undefined, claimHash, uid: buyer?.uid };
+    const { id, url } = await createCheckoutSession(env, checkout, price);
     const registered = await callRegister(env.CLAIM, id, claimHash);
     if (!registered.ok) return fail(503, "data_unavailable", cors);
     return json(200, { url }, cors);
@@ -184,17 +192,22 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
     return fail(auth.status, auth.error);
   }
   const now = deps.now();
+  if (!listAllows(auth.record.ips ?? [], request.headers.get("cf-connecting-ip"))) return fail(403, "ip_not_allowed");
+  const lifetime = auth.record.plan === "trial";
+  const meter = meterOf(auth.hash, auth.record);
   const limit = limitFor(env, auth.record.plan);
   const reset = String(nextUtcMidnight(now));
-  const quota = { "x-ratelimit-limit": String(limit), "x-ratelimit-reset": reset };
+  const quota = lifetime ? { "x-ratelimit-limit": String(limit) } : { "x-ratelimit-limit": String(limit), "x-ratelimit-reset": reset };
   const day = utcDay(now);
   const exhausted = (remaining: number) =>
-    fail(429, "daily_limit", {
-      ...quota,
-      "x-ratelimit-remaining": String(remaining),
-      "retry-after": String(Math.max(1, Number(reset) - Math.floor(now / 1000))),
-    });
-  const budget = await callDaily(env.DAILY, auth.hash, "peek", day, limit);
+    lifetime
+      ? json(402, { error: "trial_exhausted", plans: `${env.SITE_URL}/api` }, { ...quota, "x-ratelimit-remaining": String(remaining) })
+      : fail(429, "daily_limit", {
+          ...quota,
+          "x-ratelimit-remaining": String(remaining),
+          "retry-after": String(Math.max(1, Number(reset) - Math.floor(now / 1000))),
+        });
+  const budget = await callDaily(env.DAILY, meter, "peek", day, limit, lifetime);
   if (!budget.ok) return exhausted(budget.remaining);
 
   let served: { body: unknown } | { error: string; status: number };
@@ -207,7 +220,7 @@ async function serveData(request: Request, env: Env, deps: Deps, segments: strin
   }
   if ("error" in served && served.status !== 404) return fail(served.status, served.error, quota);
 
-  const counter = await callDaily(env.DAILY, auth.hash, "hit", day, limit);
+  const counter = await callDaily(env.DAILY, meter, "hit", day, limit, lifetime);
   if (!counter.ok) return exhausted(counter.remaining);
   const counted = { ...quota, "x-ratelimit-remaining": String(counter.remaining) };
   if ("error" in served) return fail(served.status, served.error, counted);
@@ -257,7 +270,8 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   } catch (error) {
     console.log(`request_failed ${error instanceof Error ? error.name : "unknown"}`);
     const origin = allowedOrigin(request, env);
-    const cors = origin ? (new URL(request.url).pathname.startsWith("/v1/checkout") ? corsHeaders(origin) : dataCorsHeaders(origin)) : {};
+    const pathname = new URL(request.url).pathname;
+    const cors = origin ? (pathname.startsWith("/v1/checkout") ? corsHeaders(origin) : pathname.startsWith("/v1/account") ? accountCors(origin) : dataCorsHeaders(origin)) : {};
     return fail(503, "data_unavailable", cors);
   }
 }
@@ -268,7 +282,8 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
   const rest = segments.slice(1);
   const path = rest.join("/");
   if (path === "openapi.json") return handleSpec(request);
-  if (path === "checkout") return handleCheckout(request, env);
+  if (path === "checkout") return handleCheckout(request, env, deps);
+  if (rest[0] === "account") return handleAccount(request, env, deps, path, allowedOrigin(request, env), request.headers.get("cf-connecting-ip"));
   if (path === "checkout/claim") return handleClaim(request, env);
   if (path === "stripe/webhook") return handleWebhook(request, env, deps);
   return handleData(request, env, deps, rest);
@@ -277,6 +292,6 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const cache = (caches as unknown as { default: Deps["cache"] }).default;
-    return handle(request, env, { now: Date.now, cache });
+    return handle(request, env, { now: Date.now, cache, keys: googleKeys });
   },
 };

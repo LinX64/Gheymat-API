@@ -59,6 +59,8 @@ const operations = Object.entries(spec.paths).flatMap(([path, item]) =>
   Object.entries(item as Record<string, Schema>).map(([method, op]) => ({ path, method, op })),
 );
 
+const dataOperations = operations.filter((o) => !o.path.startsWith("/v1/account"));
+
 const sources = readdirSync("src").map((f) => readFileSync(`src/${f}`, "utf8")).join("\n");
 
 describe("openapi spec stays in sync with the Worker", () => {
@@ -69,8 +71,22 @@ describe("openapi spec stays in sync with the Worker", () => {
     expect(spec.security).toEqual([{ bearerAuth: [] }]);
   });
 
+  it("documents the account routes with Firebase auth and no API key", () => {
+    const account = operations.filter((o) => o.path.startsWith("/v1/account"));
+    expect(account.map((o) => `${o.method.toUpperCase()} ${o.path}`).sort()).toEqual([
+      "GET /v1/account",
+      "POST /v1/account/billing",
+      "POST /v1/account/key",
+      "POST /v1/account/link",
+      "POST /v1/account/trial",
+      "PUT /v1/account/ips",
+    ]);
+    for (const o of account) expect([o.path, o.op.security]).toEqual([o.path, [{ firebaseAuth: [] }]]);
+    expect(spec.components.securitySchemes.firebaseAuth).toMatchObject({ type: "http", scheme: "bearer" });
+  });
+
   it("documents exactly the four public GET endpoints", () => {
-    expect(operations.map((o) => `${o.method.toUpperCase()} ${o.path}`).sort()).toEqual([
+    expect(dataOperations.map((o) => `${o.method.toUpperCase()} ${o.path}`).sort()).toEqual([
       "GET /v1/forecast/{code}",
       "GET /v1/history/{code}",
       "GET /v1/rates",
@@ -79,7 +95,7 @@ describe("openapi spec stays in sync with the Worker", () => {
   });
 
   it("every documented route is served and answers 200 with a body that validates", async () => {
-    for (const { path, op } of operations) {
+    for (const { path, op } of dataOperations) {
       const res = await call(path.replace("{code}", "usd"));
       expect([path, res.status]).toEqual([path, 200]);
       const schema = op.responses["200"].content["application/json"].schema;

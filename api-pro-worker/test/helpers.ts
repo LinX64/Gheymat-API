@@ -5,6 +5,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { vi } from "vitest";
 import { ClaimSession } from "../src/claim";
+import { GoogleKeys } from "../src/firebase";
 import { DailyCounter } from "../src/daily";
 import type { CacheLike, Deps, Env } from "../src/env";
 import { RateLimiter } from "../src/limiter";
@@ -137,7 +138,11 @@ export function makeEnv(overrides: Partial<Env> = {}): Env & { KEYS: FakeKV } {
 
 export function makeDeps(now = NOW): Deps & { clock: { t: number } } {
   const clock = { t: now };
-  return { now: () => clock.t, cache: makeCache(), clock };
+  return { now: () => clock.t, cache: makeCache(), keys: new GoogleKeys(stubKeyFetch()), clock };
+}
+
+export function stubKeyFetch(): typeof fetch {
+  return async () => new Response("{}", { status: 503 });
 }
 
 export const LATEST = {
