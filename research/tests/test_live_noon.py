@@ -55,6 +55,18 @@ def test_a_coin_that_rested_longer_than_five_days_is_left_out():
     assert base.open_days(prices) == [SATURDAY + 7 * base.MIDNIGHT] and noon.scored(prices).empty
 
 
+def test_a_rest_of_exactly_five_days_counts():
+    prices = first.step(first.still(9), "emami", "2026-12-28 08:00", 200)
+    first.step(prices, "emami", "2027-01-02 11:00", 210)
+    assert noon.scored(prices).plain.tolist() == pytest.approx([np.log(210 / 200)])
+
+
+def test_a_price_exactly_three_hours_old_at_noon_counts():
+    prices = rested(h13=210)
+    prices.loc["2026-12-26 10:00":"2026-12-26 12:00", "emami"] = np.nan
+    assert noon.scored(prices).plain.tolist() == [0]
+
+
 @pytest.mark.parametrize("link, passes", [(1, True), (0, False)])
 def test_when_every_change_comes_by_noon_both_tests_agree(link, passes):
     prices = first.market(link, days=140)
