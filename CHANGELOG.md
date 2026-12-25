@@ -10,6 +10,8 @@ Invest and accounts follow-up. Installed apps keep working and need no update.
 - Deleting an account checks the current paid subscription and those replaced from this version on, and then ends their keys.
 - Linking a key closes an open checkout of the account first.
 - The website can ask for the designed confirmation and password emails too, and the links in them open the website's own page.
+- Bank transfer times are corrected, and the list of public holidays is filled in.
+- The scheduler starts the private record of market ideas at 09:11 Tehran time, with one retry. It takes effect with the next scheduler deploy.
 
 ## 3.1.0 (2026-12-25)
 
