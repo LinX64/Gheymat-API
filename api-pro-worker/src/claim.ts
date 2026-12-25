@@ -1,9 +1,9 @@
-import { attachPurchase } from "./accounts";
+import { accountOperation, trialKeyOperation, type AccountCall, type AccountRecord } from "./accounts";
 import { decodeBase64, encodeBase64 } from "./b64";
 import type { Env } from "./env";
-import { isTier, newKey, sha256Hex, type KeyRecord, type Tier } from "./keys";
+import { isTier, newKey, sha256Hex, type KeyOp, type KeyRecord, type KeyResult, type Outcome, type Tier } from "./keys";
 import { constantTimeEqual, retrieveSession, StripeError } from "./stripe";
-import { syncSubscription, type Held } from "./subscription";
+import { keyOperation, syncSubscription, type Held } from "./subscription";
 
 export interface ClaimOutcome {
   status: number;
@@ -76,6 +76,18 @@ export class ClaimSession {
     if (pathname === "/sync") {
       const { subscription, issue } = (await request.json()) as { subscription: string; issue?: Held };
       return Response.json(await this.queue(() => syncSubscription(this.env, this.state.storage, subscription, issue)));
+    }
+    if (pathname === "/key") {
+      const { subscription, op } = (await request.json()) as { subscription: string; op: KeyOp };
+      return Response.json(await this.queue(() => keyOperation(this.env, this.state.storage, subscription, op)));
+    }
+    if (pathname === "/trial-key") {
+      const { op } = (await request.json()) as { op: KeyOp };
+      return Response.json(await this.queue(() => trialKeyOperation(this.env, this.state.storage, op)));
+    }
+    if (pathname === "/account") {
+      const call = (await request.json()) as AccountCall;
+      return Response.json(await this.queue(() => accountOperation(this.env, this.state.storage, call)));
     }
     if (pathname === "/lock") return Response.json({ locked: await this.queue(() => this.lock()) });
     if (pathname === "/unlock") {
@@ -173,12 +185,13 @@ export class ClaimSession {
         stripeCustomer: pending.customer,
         stripeSubscription: pending.subscription,
         created: Math.floor(Date.now() / 1000),
+        hint: key.slice(-4),
         ...(pending.uid ? { uid: pending.uid } : {}),
       },
     };
     const record = await callSync(this.env.CLAIM, pending.subscription, issue).catch(() => null);
     if (!record) return { status: 503, body: { error: "data_unavailable" } };
-    if (pending.uid) await attachPurchase(this.env, pending.uid, hash);
+    if (pending.uid) await callAccountOp(this.env.CLAIM, pending.uid, { op: "attach", hash });
     await this.state.storage.put("pending", { ...pending, plan: record.plan, settled: true });
     return { status: 200, body: { key, plan: record.plan } };
   }
@@ -187,6 +200,24 @@ export class ClaimSession {
 export async function callClaim(ns: DurableObjectNamespace, sessionId: string, nonce: string): Promise<Response> {
   const stub = ns.get(ns.idFromName(sessionId));
   return stub.fetch("https://claim.internal/", { method: "POST", body: JSON.stringify({ sessionId, nonce }) });
+}
+
+export async function callKeyOp(ns: DurableObjectNamespace, subscription: string, op: KeyOp): Promise<KeyResult> {
+  const stub = ns.get(ns.idFromName(`sub:${subscription}`));
+  const res = await stub.fetch("https://claim.internal/key", { method: "POST", body: JSON.stringify({ subscription, op }) });
+  return (await res.json()) as KeyResult;
+}
+
+export async function callTrialKeyOp(ns: DurableObjectNamespace, uid: string, op: KeyOp): Promise<KeyResult> {
+  const stub = ns.get(ns.idFromName(`acct:${uid}`));
+  const res = await stub.fetch("https://claim.internal/trial-key", { method: "POST", body: JSON.stringify({ op }) });
+  return (await res.json()) as KeyResult;
+}
+
+export async function callAccountOp(ns: DurableObjectNamespace, uid: string, call: AccountCall): Promise<Outcome<{ account: AccountRecord }>> {
+  const stub = ns.get(ns.idFromName(`acct:${uid}`));
+  const res = await stub.fetch("https://claim.internal/account", { method: "POST", body: JSON.stringify(call) });
+  return (await res.json()) as Outcome<{ account: AccountRecord }>;
 }
 
 export async function callLock(ns: DurableObjectNamespace, name: string): Promise<boolean> {

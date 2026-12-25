@@ -1,11 +1,11 @@
-import { callLock, callSync, callUnlock } from "./claim";
-import { normaliseEmail, readAccount, writeAccount, type AccountRecord } from "./accounts";
-import { callUsage } from "./daily";
+import { normaliseEmail, type AccountRecord } from "./accounts";
+import { callAccountOp, callKeyOp, callTrialKeyOp } from "./claim";
 import type { Deps, Env } from "./env";
 import { KeyUnavailable, verifyIdToken, type VerifiedUser } from "./firebase";
 import { fail, json, readCapped } from "./http";
 import { canonicalIps } from "./ip";
-import { bearer, getRecord, KEY_FORMAT, limitFor, meterOf, newKey, newMeter, nextUtcMidnight, putRecord, sha256Hex, TRIAL_LIMIT, utcDay, type KeyRecord, type KeyStatus } from "./keys";
+import { bearer, getRecord, KEY_FORMAT, limitFor, meterOf, newKey, newMeter, nextUtcMidnight, sha256Hex, TRIAL_LIMIT, utcDay, type KeyOp, type KeyRecord, type KeyStatus } from "./keys";
+import { callUsage } from "./daily";
 import { createPortalSession, retrieveCustomerEmail } from "./stripe";
 
 const MAX_ACCOUNT_BODY = 4096;
@@ -44,11 +44,19 @@ export async function signedIn(request: Request, env: Env, deps: Deps, cors: Rec
   return user;
 }
 
+async function readAccount(env: Env, uid: string): Promise<AccountRecord> {
+  const result = await callAccountOp(env.CLAIM, uid, { op: "get" });
+  if (!result.ok) throw new Error("account unavailable");
+  return result.account;
+}
+
+async function currentRecord(env: Env, account: AccountRecord): Promise<KeyRecord | null> {
+  return account.keyHash === null ? null : getRecord(env, account.keyHash);
+}
+
 export async function hasPaidKey(env: Env, uid: string): Promise<boolean> {
-  const account = await readAccount(env, uid);
-  if (account.keyHash === null) return false;
-  const record = await getRecord(env, account.keyHash);
-  return record !== null && record.plan !== "trial" && record.status === "active";
+  const record = await currentRecord(env, await readAccount(env, uid));
+  return record !== null && record.plan !== "trial" && record.status !== "revoked";
 }
 
 function planView(record: KeyRecord) {
@@ -61,11 +69,10 @@ function planView(record: KeyRecord) {
   };
 }
 
-async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string | null) {
-  const account = await readAccount(env, user.uid);
-  const record = account.keyHash === null ? null : await getRecord(env, account.keyHash);
+async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string | null, account: AccountRecord, record: KeyRecord | null) {
   const day = utcDay(deps.now());
-  const usage = account.keyHash !== null && record !== null ? await callUsage(env.DAILY, meterOf(account.keyHash, record), day) : null;
+  const usage =
+    account.keyHash !== null && record !== null ? await callUsage(env.DAILY, meterOf(account.keyHash, record), day) : null;
   const trial = account.trialMeter === null ? null : await callUsage(env.DAILY, account.trialMeter, day);
   const lifetime = record?.plan === "trial";
   return {
@@ -107,82 +114,87 @@ async function jsonBody(request: Request, cors: Record<string, string>): Promise
 }
 
 async function createTrial(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
-  const account = await readAccount(env, user.uid);
-  if (account.keyHash !== null) return fail(409, "already_linked", cors);
-  if (account.trialMeter !== null) return fail(409, "trial_used", cors);
-  const userLock = `trial:${user.uid}`;
-  if (!(await callLock(env.CLAIM, userLock))) return fail(409, "trial_used", cors);
-  if (!(await callLock(env.CLAIM, `trial-mail:${normaliseEmail(user.email)}`))) {
-    await callUnlock(env.CLAIM, userLock);
-    return fail(409, "trial_used", cors);
-  }
   const key = newKey();
   const hash = await sha256Hex(key);
   const meter = newMeter();
-  await putRecord(env, hash, {
-    plan: "trial",
-    status: "active",
-    stripeCustomer: "",
-    stripeSubscription: "",
-    created: seconds(deps.now()),
+  const result = await callAccountOp(env.CLAIM, user.uid, {
+    op: "trial",
+    email: normaliseEmail(user.email),
+    hash,
     meter,
-    hint: key.slice(-4),
-    ips: [],
-    uid: user.uid,
+    record: {
+      plan: "trial",
+      status: "active",
+      stripeCustomer: "",
+      stripeSubscription: "",
+      created: seconds(deps.now()),
+      meter,
+      hint: key.slice(-4),
+      ips: [],
+      uid: user.uid,
+    },
   });
-  await writeAccount(env, user.uid, { keyHash: hash, trialMeter: meter });
+  if (!result.ok) return fail(result.status, result.error, cors);
   return json(201, { key }, cors);
+}
+
+async function runKeyOp(env: Env, uid: string, record: KeyRecord | null, op: KeyOp) {
+  return record?.stripeSubscription ? callKeyOp(env.CLAIM, record.stripeSubscription, op) : callTrialKeyOp(env.CLAIM, uid, op);
 }
 
 async function rotateKey(env: Env, deps: Deps, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
   const account = await readAccount(env, user.uid);
-  const old = account.keyHash === null ? null : await getRecord(env, account.keyHash);
-  if (account.keyHash === null || old === null || old.status === "revoked") return fail(409, "no_key", cors);
+  const current = await currentRecord(env, account);
+  if (current === null) return fail(409, "no_key", cors);
   const key = newKey();
   const hash = await sha256Hex(key);
-  await putRecord(env, hash, { ...old, meter: meterOf(account.keyHash, old), hint: key.slice(-4), created: seconds(deps.now()) });
-  if (old.stripeSubscription) await env.KEYS.put(`sub:${old.stripeSubscription}`, hash);
-  await writeAccount(env, user.uid, { ...account, keyHash: hash });
-  await putRecord(env, account.keyHash, { ...old, status: "revoked" });
+  const result = await runKeyOp(env, user.uid, current, { type: "rotate", hash, hint: key.slice(-4), created: seconds(deps.now()) });
+  if (!result.ok) return fail(result.status, result.error, cors);
+  if (current.stripeSubscription) {
+    const moved = await callAccountOp(env.CLAIM, user.uid, { op: "attach", hash });
+    if (!moved.ok) return fail(moved.status, moved.error, cors);
+  }
   return json(200, { key }, cors);
 }
 
 async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUser, ip: string | null, cors: Record<string, string>): Promise<Response> {
   const body = await jsonBody(request, cors);
   if (body instanceof Response) return body;
-  const account = await readAccount(env, user.uid);
-  if (account.keyHash !== null) return fail(409, "already_linked", cors);
   const presented = body.key;
   if (typeof presented !== "string" || !KEY_FORMAT.test(presented)) return fail(400, "invalid_key", cors);
   const hash = await sha256Hex(presented);
+  const account = await readAccount(env, user.uid);
+  const current = account.keyHash === null || account.keyHash === hash ? null : await getRecord(env, account.keyHash);
+  if (current !== null && current.plan !== "trial" && current.status !== "revoked") return fail(409, "already_linked", cors);
   const record = await getRecord(env, hash);
   if (record === null) return fail(400, "invalid_key", cors);
-  if (record.uid !== undefined) return fail(409, "already_linked", cors);
-  if (record.plan === "trial" || !record.stripeCustomer) return fail(403, "forbidden", cors);
+  if (record.uid !== undefined && record.uid !== user.uid) return fail(409, "already_linked", cors);
+  if (record.plan === "trial" || !record.stripeCustomer || !record.stripeSubscription) return fail(403, "forbidden", cors);
   if (record.status !== "active") return fail(403, "disabled_key", cors);
   const customerEmail = await retrieveCustomerEmail(env, record.stripeCustomer);
   if (customerEmail === null || customerEmail.toLowerCase() !== user.email.toLowerCase()) return fail(403, "forbidden", cors);
-  await putRecord(env, hash, { ...record, uid: user.uid });
-  await writeAccount(env, user.uid, { ...account, keyHash: hash });
-  if (record.stripeSubscription) await callSync(env.CLAIM, record.stripeSubscription).catch(() => null);
-  return json(200, await accountView(env, deps, user, ip), cors);
+  const result = await callKeyOp(env.CLAIM, record.stripeSubscription, { type: "link", hash, uid: user.uid, hint: presented.slice(-4) });
+  if (!result.ok) return fail(result.status, result.error, cors);
+  const moved = await callAccountOp(env.CLAIM, user.uid, { op: "attach", hash });
+  if (!moved.ok) return fail(moved.status, moved.error, cors);
+  return json(200, await accountView(env, deps, user, ip, moved.account, result.record), cors);
 }
 
 async function setIps(request: Request, env: Env, deps: Deps, user: VerifiedUser, ip: string | null, cors: Record<string, string>): Promise<Response> {
   const body = await jsonBody(request, cors);
   if (body instanceof Response) return body;
   const account = await readAccount(env, user.uid);
-  const record = account.keyHash === null ? null : await getRecord(env, account.keyHash);
-  if (account.keyHash === null || record === null) return fail(409, "no_key", cors);
+  const current = await currentRecord(env, account);
+  if (current === null) return fail(409, "no_key", cors);
   const ips = canonicalIps(body.ips);
   if (ips === null) return fail(400, "bad_request", cors);
-  await putRecord(env, account.keyHash, { ...record, ips });
-  return json(200, await accountView(env, deps, user, ip), cors);
+  const result = await runKeyOp(env, user.uid, current, { type: "ips", ips });
+  if (!result.ok) return fail(result.status, result.error, cors);
+  return json(200, await accountView(env, deps, user, ip, account, result.record), cors);
 }
 
 async function billing(env: Env, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
-  const account: AccountRecord = await readAccount(env, user.uid);
-  const record = account.keyHash === null ? null : await getRecord(env, account.keyHash);
+  const record = await currentRecord(env, await readAccount(env, user.uid));
   if (record === null || !record.stripeCustomer) return fail(409, "no_key", cors);
   try {
     return json(200, { url: await createPortalSession(env, record.stripeCustomer) }, cors);
@@ -199,8 +211,10 @@ export async function handleAccount(request: Request, env: Env, deps: Deps, path
   const user = await signedIn(request, env, deps, cors);
   if (user instanceof Response) return user;
   switch (`${request.method} ${path}`) {
-    case "GET account":
-      return json(200, await accountView(env, deps, user, ip), cors);
+    case "GET account": {
+      const account = await readAccount(env, user.uid);
+      return json(200, await accountView(env, deps, user, ip, account, await currentRecord(env, account)), cors);
+    }
     case "POST account/trial":
       return createTrial(env, deps, user, cors);
     case "POST account/key":
@@ -215,4 +229,3 @@ export async function handleAccount(request: Request, env: Env, deps: Deps, path
       return fail(404, "not_found", cors);
   }
 }
-

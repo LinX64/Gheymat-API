@@ -260,10 +260,15 @@ async function serve(
 const SPEC_CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS", "access-control-max-age": "86400" };
 const SPEC_HEADERS = { ...SPEC_CORS, "cache-control": "public, max-age=3600" };
 
-function handleSpec(request: Request): Response {
+function publicSpec(env: Env) {
+  if (env.ACCOUNTS === "on") return spec;
+  return { ...spec, paths: Object.fromEntries(Object.entries(spec.paths).filter(([path]) => !path.startsWith("/v1/account"))) };
+}
+
+function handleSpec(request: Request, env: Env): Response {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: SPEC_CORS });
   if (request.method !== "GET") return fail(405, "method_not_allowed", SPEC_CORS);
-  return json(200, spec, SPEC_HEADERS);
+  return json(200, publicSpec(env), SPEC_HEADERS);
 }
 
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
@@ -283,7 +288,7 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
   if (segments[0] !== "v1") return fail(404, "not_found");
   const rest = segments.slice(1);
   const path = rest.join("/");
-  if (path === "openapi.json") return handleSpec(request);
+  if (path === "openapi.json") return handleSpec(request, env);
   if (path === "checkout") return handleCheckout(request, env, deps);
   if (rest[0] === "account") return handleAccount(request, env, deps, path, allowedOrigin(request, env), request.headers.get("cf-connecting-ip"));
   if (path === "checkout/claim") return handleClaim(request, env);

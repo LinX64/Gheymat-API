@@ -1,33 +1,80 @@
+import { callLock, callUnlock } from "./claim";
 import type { Env } from "./env";
-import { getRecord, putRecord } from "./keys";
+import { applyKeyOp, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
 
 export interface AccountRecord {
   keyHash: string | null;
   trialMeter: string | null;
 }
 
-export async function readAccount(env: Env, uid: string): Promise<AccountRecord> {
-  const stored = await env.KEYS.get<AccountRecord>(`acct:${uid}`, { type: "json" });
-  return stored ?? { keyHash: null, trialMeter: null };
+export type AccountCall =
+  | { op: "get" }
+  | { op: "trial"; email: string; hash: string; meter: string; record: KeyRecord }
+  | { op: "attach"; hash: string };
+
+const EMPTY: AccountRecord = { keyHash: null, trialMeter: null };
+
+export async function accountOperation(env: Env, storage: DurableObjectStorage, call: AccountCall): Promise<Outcome<{ account: AccountRecord }>> {
+  const account = (await storage.get<AccountRecord>("account")) ?? EMPTY;
+  if (call.op === "get") return { ok: true, account };
+  if (call.op === "trial") return createTrial(env, storage, account, call);
+  return attach(env, storage, account, call.hash);
 }
 
-export async function writeAccount(env: Env, uid: string, account: AccountRecord): Promise<void> {
-  await env.KEYS.put(`acct:${uid}`, JSON.stringify(account));
+async function createTrial(
+  env: Env,
+  storage: DurableObjectStorage,
+  account: AccountRecord,
+  call: Extract<AccountCall, { op: "trial" }>,
+): Promise<Outcome<{ account: AccountRecord }>> {
+  if (account.keyHash !== null) return refuse(409, "already_linked");
+  if (account.trialMeter !== null) return refuse(409, "trial_used");
+  const mailLock = `trial-mail:${call.email}`;
+  if (!(await callLock(env.CLAIM, mailLock))) return refuse(409, "trial_used");
+  try {
+    await putRecord(env, call.hash, call.record);
+    const next = { keyHash: call.hash, trialMeter: call.meter };
+    await storage.put("account", next);
+    return { ok: true, account: next };
+  } catch (error) {
+    await callUnlock(env.CLAIM, mailLock);
+    throw error;
+  }
 }
 
-export async function attachPurchase(env: Env, uid: string, hash: string): Promise<void> {
-  const account = await readAccount(env, uid);
+async function attach(env: Env, storage: DurableObjectStorage, account: AccountRecord, hash: string): Promise<Outcome<{ account: AccountRecord }>> {
+  const incoming = await getRecord(env, hash);
+  if (incoming?.status === "revoked") return { ok: true, account };
   if (account.keyHash !== null && account.keyHash !== hash) {
     const previous = await getRecord(env, account.keyHash);
-    if (previous?.plan === "trial" && previous.status !== "revoked") {
-      await putRecord(env, account.keyHash, { ...previous, status: "revoked" });
+    if (previous !== null && previous.status !== "revoked") {
+      if (previous.plan === "trial") {
+        await putRecord(env, account.keyHash, { ...previous, status: "revoked" });
+      } else {
+        console.log(`paid_key_replaced subscription=${previous.stripeSubscription}`);
+      }
     }
   }
-  await writeAccount(env, uid, { ...account, keyHash: hash });
+  const next = { ...account, keyHash: hash };
+  await storage.put("account", next);
+  return { ok: true, account: next };
+}
+
+export async function trialKeyOperation(env: Env, storage: DurableObjectStorage, op: KeyOp): Promise<KeyResult> {
+  const account = (await storage.get<AccountRecord>("account")) ?? EMPTY;
+  if (account.keyHash === null) return refuse(409, "no_key");
+  const base = await getRecord(env, account.keyHash);
+  const result = applyKeyOp(op, account.keyHash, base);
+  if (!result.ok) return result;
+  if (result.revoke) await putRecord(env, result.revoke.hash, result.revoke.record);
+  await putRecord(env, result.hash, result.record);
+  if (result.hash !== account.keyHash) await storage.put("account", { ...account, keyHash: result.hash });
+  return result;
 }
 
 export function normaliseEmail(email: string): string {
   const [local, domain] = email.trim().toLowerCase().split("@");
-  if (domain !== "gmail.com" && domain !== "googlemail.com") return `${local}@${domain}`;
-  return `${local.split("+")[0].replace(/\./g, "")}@gmail.com`;
+  const mailbox = local.split("+")[0];
+  if (domain === "gmail.com" || domain === "googlemail.com") return `${mailbox.replace(/\./g, "")}@gmail.com`;
+  return `${mailbox}@${domain}`;
 }

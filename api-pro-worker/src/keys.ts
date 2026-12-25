@@ -109,3 +109,45 @@ export async function getRecord(env: Env, hash: string): Promise<KeyRecord | nul
 export async function putRecord(env: Env, hash: string, record: KeyRecord): Promise<void> {
   await env.KEYS.put(`key:${hash}`, JSON.stringify(record));
 }
+
+export interface Refusal {
+  ok: false;
+  status: number;
+  error: string;
+}
+
+export type Outcome<T> = ({ ok: true } & T) | Refusal;
+
+export interface Written {
+  hash: string;
+  record: KeyRecord;
+  revoke?: { hash: string; record: KeyRecord };
+}
+
+export type KeyResult = Outcome<Written>;
+
+export type KeyOp =
+  | { type: "ips"; ips: string[] }
+  | { type: "rotate"; hash: string; hint: string; created: number }
+  | { type: "link"; hash: string; uid: string; hint: string };
+
+export function refuse(status: number, error: string): Refusal {
+  return { ok: false, status, error };
+}
+
+export function applyKeyOp(op: KeyOp, hash: string, base: KeyRecord | null): KeyResult {
+  if (base === null || (op.type !== "link" && base.status === "revoked")) return refuse(409, "no_key");
+  if (op.type === "ips") return { ok: true, hash, record: { ...base, ips: op.ips } };
+  if (op.type === "rotate") {
+    return {
+      ok: true,
+      hash: op.hash,
+      record: { ...base, meter: meterOf(hash, base), hint: op.hint, created: op.created },
+      revoke: { hash, record: { ...base, status: "revoked" } },
+    };
+  }
+  if (op.hash !== hash) return refuse(403, "disabled_key");
+  if (base.uid !== undefined && base.uid !== op.uid) return refuse(409, "already_linked");
+  if (base.status !== "active") return refuse(403, "disabled_key");
+  return { ok: true, hash, record: { ...base, uid: op.uid, hint: base.hint ?? op.hint } };
+}
