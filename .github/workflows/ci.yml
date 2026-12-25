@@ -31,6 +31,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Python and dependencies
         id: python
@@ -49,6 +50,10 @@ jobs:
         env:
           COVERAGE_CORE: sysmon
         run: pytest -q -n auto --durations=15 --cov=tools --cov=tests/mutation --cov-report=term-missing --cov-fail-under=95
+
+      - name: Mutation check of the merged lines
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.tools.outcome == 'success' }}
+        run: python tests/mutation/mutate.py --base HEAD^1
 
       - name: Lint workflows
         if: ${{ !cancelled() }}

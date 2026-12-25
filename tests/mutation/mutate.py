@@ -246,7 +246,7 @@ def with_helpers(tests: list[str]) -> list[str]:
 
 
 def needs_full(changed_files: list[str], tests: list[str]) -> bool:
-    return any(f.startswith("tests/mutation/") or f == ".github/workflows/ci.yml" or f in tests
+    return any(f.startswith("tests/mutation/") or f in tests
                for f in changed_files)
 
 

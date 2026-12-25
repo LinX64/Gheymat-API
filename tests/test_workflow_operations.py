@@ -194,7 +194,7 @@ def test_nothing_checked_before_was_dropped():
 
 
 @pytest.mark.parametrize("job,names", [
-    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows"]),
+    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Mutation check of the merged lines", "Lint workflows"]),
     ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Lint JavaScript and TypeScript", "Typecheck",
                  "Paid API Worker tests", "Lowest covered file of the paid API Worker",
                  "Bundle without install scripts"]),
@@ -210,3 +210,10 @@ def test_mutation_runs_weekly_or_by_hand_on_every_target():
     assert "cancel-in-progress: true" in head and "github.event.pull_request.number" in head
     assert "    - cron: '17 2 * * 6'\n" in head and "  workflow_dispatch:\n" in head
     assert "        run: python tests/mutation/mutate.py\n" in steps("mutation")["Mutation check"]
+
+
+def test_a_merge_to_develop_checks_its_own_lines_inside_the_first_job():
+    step = steps("checks")["Mutation check of the merged lines"]
+    assert "github.event_name == 'push' && steps.tools.outcome == 'success'" in step
+    assert "        run: python tests/mutation/mutate.py --base HEAD^1\n" in step
+    assert "          fetch-depth: 2\n" in steps("checks")["Checkout"]
