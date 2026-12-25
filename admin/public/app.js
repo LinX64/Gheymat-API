@@ -171,7 +171,7 @@ async function load() {
   try {
     const [people, log] = await Promise.all([call("/api/customers"), call("/api/history")]);
     Object.assign(state, { customers: people.customers, now: people.now, unlockedUntil: people.unlockedUntil ?? 0, entries: log.entries, ready: true });
-    const notes = [people.truncated ? "Only the newest 250 customers are shown." : "", people.namesMissing ? "Some emails could not be loaded. Reload to try again." : ""].filter(Boolean);
+    const notes = [people.truncated ? "There are more customers than this page can show." : "", people.namesMissing ? "Some emails could not be loaded. Reload to try again." : ""].filter(Boolean);
     warn.textContent = notes.join(" ");
     warn.hidden = notes.length === 0;
     show();
