@@ -292,7 +292,9 @@ def test_an_old_copy_leaves_the_feed_when_no_new_one_can_be_made(stored):
     shown = run_docs(stored, ON)[2]
     stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
     assert run_docs(stored, ON, LATER + DAY)[::2] == (1, shown)
-    assert run_docs(stored, ON, LATER + 2 * DAY)[::2] == (1, {})
+    midnight = (LATER // DAY + 2) * DAY
+    assert run_docs(stored, ON, midnight + 5 * HOUR)[::2] == (1, shown)
+    assert run_docs(stored, ON, midnight + 7 * HOUR)[::2] == (1, {})
 
 
 def test_a_switched_off_document_leaves_even_when_the_record_is_broken(stored):

@@ -262,7 +262,7 @@ def held(state_dir, keys) -> dict:
 
 def publish(out: Path, state_dir, write, sealer) -> None:
     copy = held(state_dir or "", state_keys(os.environ))
-    made = copy["documents"] if copy["day"] and copy["day"] >= sh.day_of(time.time() - DAY) else {}
+    made = copy["documents"] if copy["day"] and copy["day"] >= sh.day_of(time.time() - DAY - 6 * HOUR) else {}
     for name in SWITCHES:
         if name in made:
             write(name, made[name])
