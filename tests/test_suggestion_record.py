@@ -344,6 +344,7 @@ def test_a_newest_day_that_vanished_is_named_in_the_next_one():
     for i in range(3):
         run_day(hub, Model({}), NOW + i * DAY)
     del hub.items[sh.ARTIFACT][-1]
+    (sh.OUT / f"{sh.day_of(NOW + 2 * DAY)}.bin").unlink()
     run_day(hub, Model({}), NOW + 3 * DAY)
     records = bodies(hub)
     assert [r["lost"] for r in records] == [[], [], [sh.day_of(NOW + 2 * DAY)]]
