@@ -27,20 +27,25 @@ LENGTHS = {"short": 28, "title": 70, "detail": 140}
 LIMITS = RULES["limits"]
 SIDES = {"buy": 1, "sell": -1}
 PLAIN = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-") | {"\u2019": "'", "\u02bc": "'"})
+CAREFUL = re.compile(
+    r"\b(?:not|never|no|nothing is|isn't|aren't) (?:an? |any )?(?:guarantee[ds]?|certain(?:ty)?|assured)\b|\bnot without (?:any )?risk\b|"
+    r"(?:تضمینی|ضمانتی) (?:نیست|ندارد|وجود ندارد)|(?:تضمین شده|قطعی|یقینی|مطمئن) نیست|حد ضرر ندارد", re.IGNORECASE)
 PROMISE = re.compile(
     r"guarant|risk[- ]?free|\bno[- ]risk|without (?:any )?risk|zero risk|(?<!not )(?<!a )\bcertain(?:ly)?\b|\ba certain (?:profit|gain|win|return)|"
-    r"(?<!not )\bassured\b|will (?:make|earn) (?:you )?(?:money|a profit)|(?:can(?:no|')?t|can not|won't|will not) go wrong|\bsurely\b|\bdefinitely\b|"
+    r"(?<!not )\bassured\b|will (?:make|earn) (?:you )?(?:money|a profit)|\byou(?:'ll| will) (?:profit|win|gain|earn)\b|\bbound to (?:win|profit|gain|rise|fall)\b|"
+    r"(?:can(?:no|')?t|can not|won't|will not) go wrong|\bsurely\b|\bdefinitely\b|"
     r"(?<!not )\bsure (?:thing|win|bet|profit|gain|to)\b|(?:can(?:no|')?t|can not|never|no way to|will not|won't) (?:lose|fail)\b|"
     r"easy (?:money|profit)|high accuracy|always (?:wins?|works?)|100 ?(?:%|percent) (?:safe|sure|win|profit|accura)|"
     r"تضمین|ضمانت|(?:بدون|بی) ?(?:هیچ )?(?:ریسک|خطر|ضرر|شک|تردید)|(?:ریسک|خطر|ضرر)ی? ندارد|قطع[اًی]|حتم[اًی]|یقین|مطمئن|صد ?در ?صد|"
     r"(?:100|۱۰۰|١٠٠) ?(?:%|٪|درصد) ?(?:سود|برد|امن)|دقت بالا", re.IGNORECASE)
 TENS = "بیست|سی|چهل|پنجاه|شصت|هفتاد|هشتاد|نود"
 LOOSE = re.compile(
-    r"(?<!\d)(?<!\d )\b(?:hundred|thousand|million|billion|trillion)s?\b|\b(?:halves|half|halved|halving|quarters?|twice|dozens?)\b|"
-    r"\b(?:double|triple)[sd]?\b(?! (?:top|bottom))|\b(?:doubl|tripl)ing\b|"
+    r"(?<!\d)(?<!\d )\b(?:hundred|thousand|million|billion|trillion)s?\b|\b(?:halves|half|halved|quarters?|dozens?)\b|\b(?:by|one|two) (?:an? )?(?:thirds?|fifths?|tenths?)\b|"
+    r"\ban? (?:third|fifth|tenth) of\b|"
+    r"\b(?:double|triple)[sd]?\b(?![ -](?:top|bottom))|\b(?:doubl|tripl)ing\b|"
     r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](?:one|two|three|four|five|six|seven|eight|nine)\b|\d\u2044\d|"
     r"(?<!\d)(?<!\d )\b(?:صد|هزار|میلیون|میلیارد|تریلیون)(?:ها|ان)?\b|\b(?:دویست|سیصد|چهارصد|پانصد|ششصد|هفتصد|هشتصد|نهصد)\b|"
-    rf"\b(?:نصف|نیمی|(?:دو|سه|چند|\d) برابر)\b|\b(?:{TENS}) و \w", re.IGNORECASE)
+    rf"\b(?:نصف|نیم|نیمی|(?:یک|دو|سه) (?:سوم|چهارم|پنجم|دهم)|(?:دو|سه|چند|\d) برابر)\b|\b(?:{TENS}) و \w", re.IGNORECASE)
 SYSTEM = (
     "You study one market and decide whether there is a trade idea worth writing down now. The user message is one JSON "
     "object: the last price, facts computed from closed candles, the candles as [open, high, low, close, volume] from "
@@ -195,7 +200,7 @@ def plain(text: str) -> str:
 
 
 def promises(text: str) -> bool:
-    return bool(PROMISE.search(plain(text)))
+    return bool(PROMISE.search(CAREFUL.sub(" ", plain(text))))
 
 
 def loose_number(text: str) -> bool:
