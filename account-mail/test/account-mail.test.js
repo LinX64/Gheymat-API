@@ -210,6 +210,22 @@ test("bad requests are refused before anything is sent", async () => {
   assert.equal(world.calls.length, 0);
 });
 
+test("only the website may call from a browser", async () => {
+  const site = { origin: "https://gheymatapp.com" };
+  const path = "https://api.gheymatapp.com/v1/account/verify";
+  const preflight = await run(new Request(path, { method: "OPTIONS", headers: site }));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), site.origin);
+  assert.equal(preflight.headers.get("access-control-allow-headers"), "content-type");
+  const refused = await run(post("/v1/account/verify", { idToken: "x" }, site));
+  assert.equal(refused.status, 401);
+  assert.equal(refused.headers.get("access-control-allow-origin"), site.origin);
+  const other = await run(new Request(path, { method: "OPTIONS", headers: { origin: "https://example.com" } }));
+  assert.equal(other.status, 405);
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+  assert.equal(world.calls.filter((call) => call.url.includes("resend")).length, 0);
+});
+
 test("the mail escapes the address and the link", () => {
   const { html } = mail("reset", "a&b@example.com", 'https://x.test/?a=1&b="2"');
   assert.ok(html.includes("a&#38;b@example.com"));
