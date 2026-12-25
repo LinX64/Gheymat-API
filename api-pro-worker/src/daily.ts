@@ -26,6 +26,8 @@ export interface Usage {
 
 const WINDOW_DAYS = 30;
 
+export const CLEAR_AFTER_MS = 3_600_000;
+
 function addDays(day: string, offset: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
 }
@@ -101,9 +103,13 @@ export class DailyCounter {
     return run;
   }
 
+  async alarm(): Promise<void> {
+    await this.state.storage.deleteAll();
+  }
+
   private async apply(body: DailyRequest): Promise<Response> {
     if (body.op === "clear") {
-      await this.state.storage.deleteAll();
+      await this.state.storage.setAlarm(Date.now() + CLEAR_AFTER_MS);
       return Response.json({ cleared: true });
     }
     const prev = await this.state.storage.get<DailyState>("d");

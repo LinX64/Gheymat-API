@@ -114,8 +114,8 @@ export class ClaimSession {
 
   private async lock(): Promise<boolean> {
     if (await this.state.storage.get<boolean>("locked")) return false;
-    await this.state.storage.put("locked", true);
     await this.state.storage.setAlarm(Date.now() + LOCK_TTL_MS);
+    await this.state.storage.put("locked", true);
     return true;
   }
 
