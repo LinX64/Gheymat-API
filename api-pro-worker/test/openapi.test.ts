@@ -167,7 +167,7 @@ describe("openapi spec stays in sync with the Worker", () => {
 
 describe("GET /v1/openapi.json", () => {
   it("serves the spec without a key, cacheable, with CORS *", async () => {
-    const res = await handle(api("/v1/openapi.json"), makeEnv(), makeDeps());
+    const res = await handle(api("/v1/openapi.json"), makeEnv({ ACCOUNTS: "on" }), makeDeps());
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
     expect(res.headers.get("cache-control")).toMatch(/^public, max-age=\d+/);
