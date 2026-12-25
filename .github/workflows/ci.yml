@@ -10,7 +10,7 @@ on:
     - cron: '17 2 * * 6'
 
 concurrency:
-  group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -31,6 +31,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Python and dependencies
         id: python
@@ -61,6 +62,10 @@ jobs:
           echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
+
+      - name: Mutation check of the merged lines
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.tools.outcome == 'success' }}
+        run: python tests/mutation/mutate.py --base HEAD^1
 
   workers:
     runs-on: ubuntu-24.04-arm
