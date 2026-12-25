@@ -774,6 +774,8 @@ describe("subscription updates", () => {
   it("writes a change back even when the store returns an earlier matching record", async () => {
     const env = makeEnv();
     const { hash } = await provision(env, "pro");
+    stripe({ status: "active" });
+    await webhook(env, event("evt_start"));
     const earlier = kvOf(env).data.get(`key:${hash}`)!;
     stripe({ status: "past_due" });
     await webhook(env, event("evt_due"));

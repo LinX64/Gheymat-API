@@ -1,6 +1,6 @@
 import { callLock, callUnlock } from "./claim";
 import type { Env } from "./env";
-import { applyKeyOp, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
+import { applyKeyOp, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
 import { closeCheckout } from "./stripe";
 
 export interface AccountRecord {
@@ -90,8 +90,9 @@ export async function trialKeyOperation(env: Env, storage: DurableObjectStorage,
   if (!result.ok) return result;
   await putRecord(env, result.hash, result.record);
   if (base === null || result.hash === account.keyHash) return result;
+  const retired = account.keyHash;
   await storage.put("account", { ...account, keyHash: result.hash });
-  await putRecord(env, account.keyHash, { ...base, status: "revoked" });
+  await finishChange("trial", () => putRecord(env, retired, { ...base, status: "revoked" }));
   return result;
 }
 

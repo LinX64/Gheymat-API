@@ -1,6 +1,6 @@
 import { callAccountOp } from "./claim";
 import type { Env } from "./env";
-import { applyKeyOp, getRecord, keyStatusFor, putRecord, type KeyOp, type KeyRecord, type KeyResult, type Tier, type Written } from "./keys";
+import { applyKeyOp, finishChange, getRecord, keyStatusFor, putRecord, type KeyOp, type KeyRecord, type KeyResult, type Tier, type Written } from "./keys";
 import { retrieveSubscription, StripeError, type StripeSubscription } from "./stripe";
 
 export interface Held {
@@ -69,12 +69,17 @@ async function refresh(env: Env, storage: DurableObjectStorage, id: string, clai
   return { hash, previous, record, held, mapped };
 }
 
-async function commit(env: Env, storage: DurableObjectStorage, id: string, prior: Refreshed, next: Written): Promise<void> {
-  const current = await getRecord(env, next.hash);
-  if (JSON.stringify(current) !== JSON.stringify(next.record)) await putRecord(env, next.hash, next.record);
+async function store(env: Env, storage: DurableObjectStorage, prior: Refreshed, next: Written): Promise<string[]> {
+  const wanted = JSON.stringify(next.record);
+  const known = [await getRecord(env, next.hash), ...(prior.held?.hash === next.hash ? [prior.held.record] : [])];
+  if (known.some((record) => JSON.stringify(record) !== wanted)) await putRecord(env, next.hash, next.record);
   const dropped = prior.previous !== null && prior.previous !== next.hash ? [prior.previous] : [];
   const retired = [...(prior.held?.retired ?? []), ...dropped].slice(-RETIRED_LIMIT);
   await storage.put("held", { hash: next.hash, record: next.record, retired });
+  return retired;
+}
+
+async function follow(env: Env, id: string, prior: Refreshed, next: Written, retired: string[]): Promise<void> {
   if (prior.mapped !== next.hash) await env.KEYS.put(`sub:${id}`, next.hash);
   if (retired.length > 0 && next.record.uid) await callAccountOp(env.CLAIM, next.record.uid, { op: "follow", retired, hash: next.hash });
   for (const hash of retired) await revoke(env, hash, prior.held);
@@ -88,7 +93,7 @@ async function revoke(env: Env, hash: string, held: Held | null): Promise<void> 
 export async function syncSubscription(env: Env, storage: DurableObjectStorage, id: string, issue?: Held): Promise<KeyRecord | null> {
   const prior = await refresh(env, storage, id, issue);
   if (prior === null) return null;
-  await commit(env, storage, id, prior, prior);
+  await follow(env, id, prior, prior, await store(env, storage, prior, prior));
   return prior.record;
 }
 
@@ -96,6 +101,8 @@ export async function keyOperation(env: Env, storage: DurableObjectStorage, id: 
   const prior = await refresh(env, storage, id, undefined, op.type === "link" ? op.hash : undefined);
   if (prior === null) return { ok: false, status: 409, error: "no_key" };
   const result = applyKeyOp(op, prior.hash, prior.record);
-  await commit(env, storage, id, prior, result.ok ? result : prior);
+  const next = result.ok ? result : prior;
+  const retired = await store(env, storage, prior, next);
+  await finishChange(`subscription=${id}`, () => follow(env, id, prior, next, retired));
   return result;
 }

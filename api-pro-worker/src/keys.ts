@@ -106,8 +106,19 @@ export async function getRecord(env: Env, hash: string): Promise<KeyRecord | nul
   return env.KEYS.get<KeyRecord>(`key:${hash}`, { type: "json" });
 }
 
+const KV_WRITE_GAP_MS = 1100;
+
 export async function putRecord(env: Env, hash: string, record: KeyRecord): Promise<void> {
   await env.KEYS.put(`key:${hash}`, JSON.stringify(record));
+}
+
+export async function finishChange(label: string, step: () => Promise<void>): Promise<void> {
+  try {
+    await step();
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, KV_WRITE_GAP_MS));
+    await step().catch(() => console.log(`key_change_unfinished ${label}`));
+  }
 }
 
 export interface Refusal {
@@ -126,8 +137,8 @@ export interface Written {
 export type KeyResult = Outcome<Written>;
 
 export type KeyOp =
-  | { type: "ips"; ips: string[] }
-  | { type: "rotate"; hash: string; hint: string; created: number }
+  | { type: "ips"; uid: string; ips: string[] }
+  | { type: "rotate"; uid: string; hash: string; hint: string; created: number }
   | { type: "link"; hash: string; uid: string; hint: string };
 
 export function refuse(status: number, error: string): Refusal {
@@ -136,6 +147,7 @@ export function refuse(status: number, error: string): Refusal {
 
 export function applyKeyOp(op: KeyOp, hash: string, base: KeyRecord | null): KeyResult {
   if (base === null || (op.type !== "link" && base.status === "revoked")) return refuse(409, "no_key");
+  if (op.type !== "link" && base.uid !== op.uid) return refuse(409, "no_key");
   if (op.type === "ips") return { ok: true, hash, record: { ...base, ips: op.ips } };
   if (op.type === "rotate") {
     return {

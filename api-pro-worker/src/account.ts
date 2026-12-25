@@ -151,7 +151,7 @@ async function rotateKey(env: Env, deps: Deps, user: VerifiedUser, cors: Record<
   if (current === null) return fail(409, "no_key", cors);
   const key = newKey();
   const hash = await sha256Hex(key);
-  const result = await runKeyOp(env, user.uid, current, { type: "rotate", hash, hint: key.slice(-4), created: seconds(deps.now()) });
+  const result = await runKeyOp(env, user.uid, current, { type: "rotate", uid: user.uid, hash, hint: key.slice(-4), created: seconds(deps.now()) });
   if (!result.ok) return fail(result.status, result.error, cors);
   return json(200, { key }, cors);
 }
@@ -187,7 +187,7 @@ async function setIps(request: Request, env: Env, deps: Deps, user: VerifiedUser
   if (current === null) return fail(409, "no_key", cors);
   const ips = canonicalIps(body.ips);
   if (ips === null) return fail(400, "bad_request", cors);
-  const result = await runKeyOp(env, user.uid, current, { type: "ips", ips });
+  const result = await runKeyOp(env, user.uid, current, { type: "ips", uid: user.uid, ips });
   if (!result.ok) return fail(result.status, result.error, cors);
   return json(200, await accountView(env, deps, user, ip, account, result.record), cors);
 }
@@ -195,6 +195,9 @@ async function setIps(request: Request, env: Env, deps: Deps, user: VerifiedUser
 async function billing(env: Env, user: VerifiedUser, cors: Record<string, string>): Promise<Response> {
   const record = await currentRecord(env, await readAccount(env, user.uid));
   if (record === null || !record.stripeCustomer) return fail(409, "no_key", cors);
+  const hash = await env.KEYS.get(`sub:${record.stripeSubscription}`);
+  const owned = (hash === null ? null : await getRecord(env, hash)) ?? record;
+  if (owned.uid !== user.uid) return fail(409, "no_key", cors);
   try {
     return json(200, { url: await createPortalSession(env, record.stripeCustomer) }, cors);
   } catch {

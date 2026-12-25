@@ -361,34 +361,49 @@ describe("account key changes", () => {
     expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(403);
   });
 
-  it("recovers a trial replacement whose last write failed", async () => {
+  it.each(["trial", "paid, at the mapping", "paid, at the old key"])("finishes a replacement whose later write fails once: %s", async (kind) => {
     const { env, deps, as } = await accountSetup();
-    const token = await as();
-    const old = await trialKey(env, deps, token);
-    failPutOnce(env.KEYS, `key:${await sha256Hex(old)}`);
-    expect((await call(env, deps, "POST", "/account/key", token)).status).toBe(503);
-    const { key } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
-    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
-  });
-
-  it.each(["sub", "old key"])("recovers a paid replacement interrupted at the %s write", async (point) => {
-    const { env, deps, as } = await accountSetup();
-    const { key: old, hash } = await provision(env, "pro");
     const token = await as("uid-1", "a@example.com");
-    await call(env, deps, "POST", "/account/link", token, { key: old });
-    failPutOnce(env.KEYS, point === "sub" ? "sub:" : `key:${hash}`);
-    expect((await call(env, deps, "POST", "/account/key", token)).status).toBe(503);
-    expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(200);
-    await expectError(await checkout(env, deps, token), 409, "already_linked");
+    const old = kind === "trial" ? await trialKey(env, deps, token) : (await provision(env, "pro")).key;
+    if (kind !== "trial") await call(env, deps, "POST", "/account/link", token, { key: old });
+    failPutOnce(env.KEYS, kind === "paid, at the mapping" ? "sub:" : `key:${await sha256Hex(old)}`);
     const { key } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
     expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
     expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(403);
-    const active = [...env.KEYS.data].filter(([name, value]) => name.startsWith("key:") && JSON.parse(value).status === "active");
-    expect(active).toHaveLength(1);
-    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({
-      plan: { tier: "pro", status: "active" },
-      key: { hint: key.slice(-4) },
+    expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: { status: "active" }, key: { hint: key.slice(-4) } });
+  });
+
+  it("returns the new key and logs when the later writes keep failing, and the next change repairs it", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key: old } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    await call(env, deps, "POST", "/account/link", token, { key: old });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const put = env.KEYS.put.bind(env.KEYS);
+    const broken = vi.spyOn(env.KEYS, "put").mockImplementation(async (name, value, options) => {
+      if (name.startsWith("sub:")) throw new Error("kv");
+      return put(name, value, options);
     });
+    const { key } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+    expect(log).toHaveBeenCalledWith("key_change_unfinished subscription=sub_1");
+    broken.mockRestore();
+    log.mockRestore();
+    expect((await call(env, deps, "PUT", "/account/ips", token, { ips: [] })).status).toBe(200);
+    expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(403);
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
+  });
+
+  it("refuses changes to a key the owner reissued away from the account", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    await call(env, deps, "POST", "/account/link", token, { key });
+    const reissued = await provision(env, "pro");
+    await expectError(await call(env, deps, "POST", "/account/key", token), 409, "no_key");
+    await expectError(await call(env, deps, "PUT", "/account/ips", token, { ips: [] }), 409, "no_key");
+    await expectError(await call(env, deps, "POST", "/account/billing", token), 409, "no_key");
+    expect((await handle(api("/v1/rates", reissued.key), env, deps)).status).toBe(200);
   });
 
   it("never changes a paid key through the trial route", async () => {
@@ -396,7 +411,7 @@ describe("account key changes", () => {
     const { key } = await provision(env, "pro");
     const token = await as("uid-1", "a@example.com");
     await call(env, deps, "POST", "/account/link", token, { key });
-    const refused = await callTrialKeyOp(env.CLAIM, "uid-1", { type: "rotate", hash: "n", hint: "nnnn", created: 1 });
+    const refused = await callTrialKeyOp(env.CLAIM, "uid-1", { type: "rotate", uid: "uid-1", hash: "n", hint: "nnnn", created: 1 });
     expect(refused).toEqual({ ok: false, status: 503, error: "data_unavailable" });
     expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(200);
   });
