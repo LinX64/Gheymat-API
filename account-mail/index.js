@@ -10,13 +10,18 @@ const MAX_BODY = 8192;
 const DAY_MS = 86_400_000;
 const REPLY_FLOOR_MS = 1500;
 const TIMEOUT_MS = 4000;
+const KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+const KEYS_TTL_MS = 3_600_000;
+const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 const REQUEST_TYPES = { reset: "PASSWORD_RESET", verify: "VERIFY_EMAIL" };
 const UNKNOWN_ACCOUNT = ["EMAIL_NOT_FOUND", "USER_NOT_FOUND", "USER_DISABLED"];
 
 let cached = null;
+let cachedKeys = null;
 
 export function resetTokenCache() {
   cached = null;
+  cachedKeys = null;
 }
 
 function reply(status, body) {
@@ -37,9 +42,8 @@ async function assertion(env, now) {
   const input = `${b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64url(JSON.stringify(claims))}`;
   const pem = env.FIREBASE_SA_KEY.replace(/\\n/g, "\n").replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "");
   const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
-  const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
-  const key = await crypto.subtle.importKey("pkcs8", der, algorithm, false, ["sign"]);
-  const signature = await crypto.subtle.sign(algorithm.name, key, new TextEncoder().encode(input));
+  const key = await crypto.subtle.importKey("pkcs8", der, ALGORITHM, false, ["sign"]);
+  const signature = await crypto.subtle.sign(ALGORITHM.name, key, new TextEncoder().encode(input));
   return `${input}.${b64url(new Uint8Array(signature))}`;
 }
 
@@ -73,11 +77,46 @@ async function firebase(env, method, body) {
   throw Object.assign(new Error(`firebase_${response.status}_${code}`), { code });
 }
 
+function decode(part) {
+  return Uint8Array.from(atob(part.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+}
+
+async function tokenKeys(now) {
+  if (cachedKeys && cachedKeys.expiresAt > now) return cachedKeys.keys;
+  const response = await fetch(KEYS_URL, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`keys_${response.status}`);
+  const { keys } = await response.json();
+  cachedKeys = { keys, expiresAt: now + KEYS_TTL_MS };
+  return keys;
+}
+
+function parseToken(token) {
+  try {
+    const [header, payload, signature] = token.split(".");
+    const text = (part) => JSON.parse(new TextDecoder().decode(decode(part)));
+    return { header: text(header), claims: text(payload), signature: decode(signature), signed: `${header}.${payload}` };
+  } catch {
+    return null;
+  }
+}
+
+async function tokenClaims(env, token, now) {
+  const parsed = typeof token === "string" ? parseToken(token) : null;
+  if (!parsed || parsed.header.alg !== "RS256") return null;
+  const { claims } = parsed;
+  if (claims.aud !== env.PROJECT_ID || claims.iss !== `https://securetoken.google.com/${env.PROJECT_ID}` || !(claims.exp * 1000 > now)) return null;
+  const jwk = (await tokenKeys(now)).find((key) => key.kid === parsed.header.kid);
+  if (!jwk) return null;
+  const key = await crypto.subtle.importKey("jwk", jwk, ALGORITHM, false, ["verify"]);
+  const valid = await crypto.subtle.verify(ALGORITHM.name, key, parsed.signature, new TextEncoder().encode(parsed.signed));
+  return valid ? claims : null;
+}
+
 async function deliver(env, kind, email, link) {
   const { subject, html, text } = mail(kind, email, link);
   const response = await fetch(RESEND_URL, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.RESEND_API_KEY}` },
+    headers: { "content-type": "application/json", "user-agent": "gheymat-account-mail/1.0", authorization: `Bearer ${env.RESEND_API_KEY}` },
     body: JSON.stringify({ from: FROM, to: [email], reply_to: REPLY_TO, subject, html, text }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
@@ -95,47 +134,58 @@ async function take(env, key, limit) {
   return response.status === 200;
 }
 
-async function send(env, kind, email, plain) {
-  const request = { requestType: REQUEST_TYPES[kind], email };
+async function designed(env, kind, email, oobLink) {
+  if (!(await take(env, "all", env.DAILY_LIMIT))) throw new Error("daily_limit");
+  await deliver(env, kind, email, oobLink);
+}
+
+async function link(env, kind, email) {
   try {
-    if (!(await take(env, "all", env.DAILY_LIMIT))) throw new Error("daily_limit");
-    const { oobLink } = await firebase(env, "sendOobCode", { ...request, returnOobLink: true });
-    await deliver(env, kind, email, oobLink);
+    const { oobLink } = await firebase(env, "sendOobCode", { requestType: REQUEST_TYPES[kind], email, returnOobLink: true });
+    return oobLink;
   } catch (error) {
-    if (UNKNOWN_ACCOUNT.includes(error.code)) return;
-    console.error("designed_mail_failed", kind, error.message);
-    await firebase(env, "sendOobCode", { ...request, ...plain });
+    if (UNKNOWN_ACCOUNT.includes(error.code)) return null;
+    throw error;
   }
 }
 
-async function reset(env, input) {
+async function deliverReset(env, email, oobLink, userIp) {
+  try {
+    await designed(env, "reset", email, oobLink);
+  } catch (error) {
+    console.error("designed_mail_failed", "reset", error.message);
+    await firebase(env, "sendOobCode", { requestType: REQUEST_TYPES.reset, email, userIp }).catch((failure) => console.error("plain_mail_failed", failure.message));
+  }
+}
+
+async function reset({ env, input, ctx, ip }) {
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   if (!EMAIL.test(email)) return reply(400, { error: "email_invalid" });
   if (!(await take(env, `address:${email}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
-  const floor = new Promise((done) => setTimeout(done, REPLY_FLOOR_MS));
-  try {
-    await send(env, "reset", email, {});
-  } catch (error) {
-    if (!UNKNOWN_ACCOUNT.includes(error.code)) throw error;
-  } finally {
-    await floor;
-  }
+  const [oobLink] = await Promise.all([link(env, "reset", email), new Promise((done) => setTimeout(done, REPLY_FLOOR_MS))]);
+  if (oobLink) ctx.waitUntil(deliverReset(env, email, oobLink, ip));
   return reply(200, { ok: true });
 }
 
-async function verify(env, input) {
-  if (typeof input.idToken !== "string" || !input.idToken) return reply(400, { error: "token_missing" });
-  const { idToken } = input;
-  const account = await firebase(env, "lookup", { idToken }).catch((error) => {
-    if (error.code) return null;
-    throw error;
-  });
-  const user = account?.users?.[0];
-  if (!user?.email) return reply(401, { error: "token_invalid" });
-  if (user.emailVerified) return reply(200, { ok: true });
-  if (!(await take(env, `address:${user.email.toLowerCase()}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
-  await send(env, "verify", user.email, { idToken });
+async function verify({ env, input }) {
+  const claims = await tokenClaims(env, input.idToken, Date.now());
+  if (!claims?.email) return reply(401, { error: "token_invalid" });
+  if (claims.email_verified) return reply(200, { ok: true });
+  const email = claims.email.toLowerCase();
+  if (!(await take(env, `address:${email}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
+  const oobLink = await link(env, "verify", email);
+  if (oobLink) await designed(env, "verify", email, oobLink);
   return reply(200, { ok: true });
+}
+
+export function visitor(ip) {
+  if (!ip) return "unknown";
+  if (!ip.includes(":") || ip.includes(".")) return ip;
+  const [head, tail] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":");
 }
 
 const ROUTES = { "/v1/account/reset": reset, "/v1/account/verify": verify };
@@ -171,7 +221,7 @@ export class Quota {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const route = ROUTES[new URL(request.url).pathname];
     if (!route) return reply(404, { error: "not_found" });
     if (request.method !== "POST") return reply(405, { error: "method_not_allowed" });
@@ -180,9 +230,9 @@ export default {
     const input = await readJson(request);
     if (!input) return reply(400, { error: "bad_json" });
     try {
-      const visitor = request.headers.get("cf-connecting-ip") ?? "unknown";
-      if (!(await take(env, `visitor:${visitor}`, env.VISITOR_LIMIT))) return reply(429, { error: "rate_limited" });
-      return await route(env, input);
+      const ip = request.headers.get("cf-connecting-ip") ?? undefined;
+      if (!(await take(env, `visitor:${visitor(ip)}`, env.VISITOR_LIMIT))) return reply(429, { error: "rate_limited" });
+      return await route({ env, input, ctx, ip });
     } catch (error) {
       console.error("request_failed", error.message);
       return reply(502, { error: "send_failed" });
