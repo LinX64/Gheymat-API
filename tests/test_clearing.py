@@ -18,11 +18,11 @@ def test_shape_and_values():
     doc = gc.build(SOURCE)
     assert set(doc) == KEYS
     assert doc["version"] == 1 and doc["tz"] == "Asia/Tehran"
-    assert doc["generatedAt"] == "2026-12-02T00:00:00Z"
-    assert doc["normal"] == {"paya": ["03:45", "10:45", "13:45", "18:45"], "satnaCutoff": "14:30"}
-    assert doc["short"] == {"paya": ["13:45"], "satnaCutoff": "13:30"}
+    assert doc["generatedAt"] == "2026-12-25T00:00:00Z"
+    assert doc["normal"] == {"paya": ["03:45", "09:45", "12:45", "18:45"], "satnaCutoff": "13:00"}
+    assert doc["short"] == {"paya": ["12:45"], "satnaCutoff": "12:00"}
     assert doc["shortWeekdays"] == ["thu"] and doc["closedWeekdays"] == ["fri"]
-    assert doc["holidays"] == []
+    assert doc["holidays"][0] == "2027-01-06" and doc["holidays"][-1] == "2027-06-15"
 
 
 def test_holidays_sorted_valid_and_kept():
@@ -68,6 +68,8 @@ def test_publish_writes_logical_path_and_never_raises(tmp_path):
 def test_holiday_horizon_warning_only():
     logs = []
     gc.publish(lambda *_: None, NOW, logs.append)
+    assert not logs
+    gc.publish(lambda *_: None, datetime(2027, 4, 20, tzinfo=UTC), logs.append)
     assert any("holidays" in m for m in logs)
     far = gc.build({**SOURCE, "holidays": ["2027-06-01"]})
     assert gc.holidays_cover(far, NOW)
