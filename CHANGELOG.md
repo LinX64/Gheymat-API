@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The website can ask for the designed confirmation and password emails too.
+
 ## 3.1.0 (2026-12-25)
 
 Accounts release for the paid API. Installed apps keep working and need no update.

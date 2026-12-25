@@ -15,6 +15,8 @@ const KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken
 const KEYS_TTL_MS = 3_600_000;
 const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 const REQUEST_TYPES = { reset: "PASSWORD_RESET", verify: "VERIFY_EMAIL" };
+const SITE = "https://gheymatapp.com";
+const PREFLIGHT = { "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type", "access-control-max-age": "86400" };
 const UNKNOWN_ACCOUNT = ["EMAIL_NOT_FOUND", "USER_NOT_FOUND", "USER_DISABLED"];
 
 let cached = null;
@@ -221,22 +223,31 @@ export class Quota {
   }
 }
 
+async function answer(request, env, ctx) {
+  const route = ROUTES[new URL(request.url).pathname];
+  if (!route) return reply(404, { error: "not_found" });
+  if (request.method !== "POST") return reply(405, { error: "method_not_allowed" });
+  if (!env.RESEND_API_KEY || !env.FIREBASE_SA_EMAIL || !env.FIREBASE_SA_KEY) return reply(503, { error: "not_configured" });
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return reply(413, { error: "too_large" });
+  const input = await readJson(request);
+  if (!input) return reply(400, { error: "bad_json" });
+  try {
+    const ip = request.headers.get("cf-connecting-ip") ?? undefined;
+    if (!(await take(env, `visitor:${visitor(ip)}`, env.VISITOR_LIMIT))) return reply(429, { error: "rate_limited" });
+    return await route({ env, input, ctx, ip });
+  } catch (error) {
+    console.error("request_failed", error.message);
+    return reply(502, { error: "send_failed" });
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
-    const route = ROUTES[new URL(request.url).pathname];
-    if (!route) return reply(404, { error: "not_found" });
-    if (request.method !== "POST") return reply(405, { error: "method_not_allowed" });
-    if (!env.RESEND_API_KEY || !env.FIREBASE_SA_EMAIL || !env.FIREBASE_SA_KEY) return reply(503, { error: "not_configured" });
-    if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return reply(413, { error: "too_large" });
-    const input = await readJson(request);
-    if (!input) return reply(400, { error: "bad_json" });
-    try {
-      const ip = request.headers.get("cf-connecting-ip") ?? undefined;
-      if (!(await take(env, `visitor:${visitor(ip)}`, env.VISITOR_LIMIT))) return reply(429, { error: "rate_limited" });
-      return await route({ env, input, ctx, ip });
-    } catch (error) {
-      console.error("request_failed", error.message);
-      return reply(502, { error: "send_failed" });
-    }
+    const fromSite = request.headers.get("origin") === SITE;
+    const preflight = fromSite && request.method === "OPTIONS" && new URL(request.url).pathname in ROUTES;
+    const response = preflight ? new Response(null, { status: 204, headers: PREFLIGHT }) : await answer(request, env, ctx);
+    response.headers.set("vary", "Origin");
+    if (fromSite) response.headers.set("access-control-allow-origin", SITE);
+    return response;
   },
 };
