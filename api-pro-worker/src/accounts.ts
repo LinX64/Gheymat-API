@@ -14,7 +14,7 @@ export interface AccountRecord {
 export type AccountCall =
   | { op: "get" }
   | { op: "trial"; email: string; hash: string; meter: string; record: KeyRecord }
-  | { op: "attach"; hash: string }
+  | { op: "attach"; hash: string; checkout?: string }
   | { op: "follow"; retired: string[]; hash: string }
   | { op: "checkout"; session: string }
   | { op: "close"; hash: string | null; final: boolean };
@@ -25,7 +25,10 @@ export async function accountOperation(env: Env, storage: DurableObjectStorage, 
   const account = (await storage.get<AccountRecord>("account")) ?? EMPTY;
   if (call.op === "get") return { ok: true, account };
   if (call.op === "trial") return createTrial(env, storage, account, call);
-  if (call.op === "attach") return attach(env, storage, account, call.hash);
+  if (call.op === "attach") {
+    if (call.checkout && account.checkout !== call.checkout) return refuse(409, "no_key");
+    return attach(env, storage, account, call.hash);
+  }
   if (call.op === "follow") return follow(storage, account, call);
   if (call.op === "close") return close(env, storage, account, call);
   return startCheckout(env, storage, account, call.session);

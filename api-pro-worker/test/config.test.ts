@@ -53,6 +53,14 @@ describe("check-config", () => {
   });
 });
 
+describe("logs", () => {
+  it("keeps only the Worker's own lines, never request logs", () => {
+    const toml = readFileSync(join(__dirname, "..", "wrangler.toml"), "utf8");
+    expect(toml).toContain("[observability]\nenabled = true\n");
+    expect(toml).toContain("[observability.logs]\nenabled = true\ninvocation_logs = false\n");
+  });
+});
+
 describe("fill-config", () => {
   const kv = "0123456789abcdef0123456789abcdef";
   const keys = `{"1":"${"A/+".repeat(14)}A=","2":"${"b".repeat(43)}="}`;

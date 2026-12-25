@@ -146,7 +146,8 @@ async function handleWebhook(request: Request, env: Env, deps: Deps): Promise<Re
   }
   try {
     return json(200, { received: true, result: await handleEvent(env, event) });
-  } catch {
+  } catch (error) {
+    console.log(`webhook_failed ${error instanceof Error ? error.name : "unknown"}`);
     return fail(500, "internal_error");
   }
 }
@@ -282,9 +283,10 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   try {
     return await route(request, env, deps);
   } catch (error) {
-    console.log(`request_failed ${error instanceof Error ? error.name : "unknown"}`);
     const origin = allowedOrigin(request, env);
     const pathname = new URL(request.url).pathname;
+    const segments = pathname.split("/").filter(Boolean).slice(1);
+    if (!(isDataRoute(segments) && segments.length === 2)) console.log(`request_failed ${error instanceof Error ? error.name : "unknown"}`);
     const cors = origin ? (pathname.startsWith("/v1/checkout") ? corsHeaders(origin) : pathname.startsWith("/v1/account") ? accountCors(origin) : dataCorsHeaders(origin)) : {};
     return fail(503, "data_unavailable", cors);
   }

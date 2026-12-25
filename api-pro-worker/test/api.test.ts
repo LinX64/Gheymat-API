@@ -406,6 +406,16 @@ describe("unexpected errors", () => {
     expect([res.status, await res.json()]).toEqual([503, { error: "data_unavailable" }]);
     expect(res.headers.get("access-control-allow-origin")).toBe("https://gheymatapp.com");
   });
+  it("writes no log line for a data route, so the asked code is never stored", async () => {
+    const { env, deps, key } = await setup();
+    env.KEYS.get = () => Promise.reject(new Error("kv down"));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect((await handle(api("/v1/rates/usd", key), env, deps)).status).toBe(503);
+    expect(log).not.toHaveBeenCalled();
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(503);
+    expect(log).toHaveBeenCalledWith("request_failed Error");
+    log.mockRestore();
+  });
   it("keeps a 5xx on the webhook route when reading the body throws", async () => {
     const body = new ReadableStream({ pull: () => Promise.reject(new Error("stream")) });
     const request = new Request("https://data.test/v1/stripe/webhook", { method: "POST", body, duplex: "half" } as RequestInit);
