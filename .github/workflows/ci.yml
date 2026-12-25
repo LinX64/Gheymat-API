@@ -93,6 +93,10 @@ jobs:
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: node --test --experimental-test-coverage --test-coverage-include=giveaway/index.js --test-coverage-lines=80 giveaway/test/*.test.js
 
+      - name: Account mail tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test --experimental-test-coverage --test-coverage-include='account-mail/*.js' --test-coverage-lines=80 account-mail/test/*.test.js
+
       - name: Install
         id: install
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}

@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { afterEach, beforeEach, test } from "node:test";
+import worker, { Quota, resetTokenCache } from "../index.js";
+import { mail } from "../template.js";
+
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+const LINK = "https://gheymat-6508d.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc&lang=en";
+const realFetch = globalThis.fetch;
+const realError = console.error;
+const world = { calls: [], logs: [] };
+
+function quota() {
+  const objects = new Map();
+  return {
+    idFromName: (name) => name,
+    get: (name) => {
+      if (!objects.has(name)) {
+        const values = new Map();
+        objects.set(name, new Quota({ storage: {
+          get: async (key) => values.get(key),
+          put: async (key, value) => void values.set(key, value),
+          setAlarm: async () => {},
+          deleteAll: async () => values.clear(),
+        } }));
+      }
+      return { fetch: (url) => objects.get(name).fetch(new Request(url)) };
+    },
+    objects,
+  };
+}
+
+function env(extra) {
+  return { PROJECT_ID: "gheymat-6508d", ADDRESS_LIMIT: "5", VISITOR_LIMIT: "20", DAILY_LIMIT: "90", RESEND_API_KEY: "test", FIREBASE_SA_EMAIL: "sa@example.com", FIREBASE_SA_KEY: privateKey, QUOTA: quota(), ...extra };
+}
+
+function post(path, body, headers = {}) {
+  return new Request(`https://api.gheymatapp.com${path}`, { method: "POST", headers: { "cf-connecting-ip": "192.0.2.1", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+}
+
+const json = (status, body) => new Response(JSON.stringify(body), { status });
+const to = (part) => world.calls.filter((call) => call.url.includes(part));
+
+beforeEach(() => {
+  resetTokenCache();
+  world.calls = [];
+  world.logs = [];
+  world.resend = () => json(200, { id: "1" });
+  world.code = (body) => json(200, body.returnOobLink ? { oobLink: LINK } : { email: body.email });
+  world.lookup = () => json(200, { users: [{ email: "new@example.com", emailVerified: false }] });
+  console.error = (...parts) => world.logs.push(parts.join(" "));
+  globalThis.fetch = async (url, init) => {
+    const body = init.body.startsWith("{") ? JSON.parse(init.body) : init.body;
+    world.calls.push({ url, body, headers: init.headers });
+    if (url.includes("oauth2")) return json(200, { access_token: "token", expires_in: 3600 });
+    if (url.includes("resend")) return world.resend(body);
+    return url.endsWith(":lookup") ? world.lookup(body) : world.code(body);
+  };
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  console.error = realError;
+});
+
+test("reset sends our design with the link from Firebase", async () => {
+  const response = await worker.fetch(post("/v1/account/reset", { email: " Someone@Example.com " }), env());
+  assert.equal(response.status, 200);
+  const [sent] = to("resend");
+  assert.deepEqual(sent.body.to, ["someone@example.com"]);
+  assert.equal(sent.body.from, "Gheymat AI <noreply@gheymatapp.com>");
+  assert.ok(sent.body.text.includes(LINK));
+  assert.equal(to("sendOobCode").length, 1);
+});
+
+test("an unknown address gets the same answer and no mail", async () => {
+  world.code = () => json(400, { error: { message: "EMAIL_NOT_FOUND" } });
+  const response = await worker.fetch(post("/v1/account/reset", { email: "nobody@example.com" }), env());
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal(to("resend").length, 0);
+});
+
+test("Firebase sends its plain mail when ours fails, and the log has no address", async () => {
+  world.resend = () => json(500, {});
+  const response = await worker.fetch(post("/v1/account/reset", { email: "someone@example.com" }), env());
+  assert.equal(response.status, 200);
+  assert.equal(to("sendOobCode").at(-1).body.returnOobLink, undefined);
+  assert.ok(world.logs.length > 0);
+  assert.ok(!world.logs.join().includes("someone@"));
+});
+
+test("Firebase sends its plain mail once the daily limit is used", async () => {
+  const response = await worker.fetch(post("/v1/account/reset", { email: "someone@example.com" }), env({ DAILY_LIMIT: "0" }));
+  assert.equal(response.status, 200);
+  assert.equal(to("resend").length, 0);
+  assert.equal(to("sendOobCode").length, 1);
+});
+
+test("both senders failing is an error, so the app can use its own backup", async () => {
+  world.code = () => json(500, {});
+  assert.equal((await worker.fetch(post("/v1/account/reset", { email: "someone@example.com" }), env())).status, 502);
+});
+
+test("one address and one visitor are limited", async () => {
+  const address = env({ ADDRESS_LIMIT: "0" });
+  assert.equal((await worker.fetch(post("/v1/account/reset", { email: "someone@example.com" }), address)).status, 429);
+  const visitor = env({ VISITOR_LIMIT: "0" });
+  assert.equal((await worker.fetch(post("/v1/account/reset", { email: "someone@example.com" }), visitor)).status, 429);
+  assert.equal(world.calls.length, 0);
+});
+
+test("a quota opens again after its day", async () => {
+  const bindings = env();
+  const stub = bindings.QUOTA.get("a");
+  assert.equal((await stub.fetch("https://quota/?limit=1")).status, 200);
+  assert.equal((await stub.fetch("https://quota/?limit=1")).status, 429);
+  await bindings.QUOTA.objects.get("a").alarm();
+  assert.equal((await stub.fetch("https://quota/?limit=1")).status, 200);
+});
+
+test("verify writes to the address of the token, never to one from the request", async () => {
+  const response = await worker.fetch(post("/v1/account/verify", { idToken: "t", email: "other@example.com" }), env());
+  assert.equal(response.status, 200);
+  assert.deepEqual(to("resend")[0].body.to, ["new@example.com"]);
+  assert.equal(to("sendOobCode")[0].body.requestType, "VERIFY_EMAIL");
+});
+
+test("verify refuses a bad token and skips a confirmed address", async () => {
+  world.lookup = () => json(400, { error: { message: "INVALID_ID_TOKEN" } });
+  assert.equal((await worker.fetch(post("/v1/account/verify", { idToken: "bad" }), env())).status, 401);
+  world.lookup = () => json(200, { users: [{ email: "new@example.com", emailVerified: true }] });
+  assert.equal((await worker.fetch(post("/v1/account/verify", { idToken: "t" }), env())).status, 200);
+  assert.equal(to("resend").length, 0);
+});
+
+test("bad requests are refused before anything is sent", async () => {
+  const cases = [
+    [new Request("https://api.gheymatapp.com/v1/account/reset"), 405],
+    [post("/v1/account/other", {}), 404],
+    [post("/v1/account/reset", "no json"), 400],
+    [post("/v1/account/reset", "null"), 400],
+    [post("/v1/account/reset", { email: "a@b.com, c@d.com" }), 400],
+    [post("/v1/account/reset", { email: "x\r\nBcc: a@example.com" }), 400],
+    [post("/v1/account/verify", {}), 400],
+    [post("/v1/account/reset", "x".repeat(9000)), 400],
+  ];
+  for (const [request, status] of cases) assert.equal((await worker.fetch(request, env())).status, status);
+  assert.equal((await worker.fetch(post("/v1/account/reset", {}), env({ RESEND_API_KEY: "" }))).status, 503);
+  assert.equal(world.calls.length, 0);
+});
+
+test("the mail escapes the address and the link", () => {
+  const { html } = mail("reset", "a&b@example.com", 'https://x.test/?a=1&b="2"');
+  assert.ok(html.includes("a&#38;b@example.com"));
+  assert.ok(html.includes("?a=1&#38;b=&#34;2&#34;"));
+  assert.ok(mail("verify", "a@example.com", LINK).subject.startsWith("Confirm your email"));
+});
