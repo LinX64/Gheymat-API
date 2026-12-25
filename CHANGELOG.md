@@ -6,6 +6,7 @@
 - The unpublished suggestions document can carry 400 daily closes for each market and the rules behind the confidence level.
 - Links in those emails open the website's own page.
 - A paid API buyer who closed the page before getting the key can get it from the account.
+- The scheduler starts the private record of market ideas at 09:11 Tehran time, with one retry. It takes effect with the next scheduler deploy, and the record itself is still off.
 
 ## 3.1.0 (2026-12-25)
 
