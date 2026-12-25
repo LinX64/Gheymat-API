@@ -58,7 +58,7 @@ export class GoogleKeys {
       }, this.timeoutMs);
     });
     await Promise.race([this.pending, givenUp]);
-    clearTimeout(timer);
+    clearTimeout(timer ?? null);
   }
 
   private startRefresh(now: number): void {
