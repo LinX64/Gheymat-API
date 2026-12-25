@@ -286,6 +286,7 @@ describe("account routes", () => {
       deps,
     );
     await expectError(again, 409, "already_linked");
+    await expectError(await call(env, deps, "DELETE", "/account", token), 409, "subscription_active");
   });
 
   it("asks for a signed-in buyer when accounts are required and an email is unverified at checkout", async () => {
@@ -535,6 +536,8 @@ describe("account key changes", () => {
     const { key: second } = (await (await call(env, deps, "POST", "/account/key", token)).json()) as { key: string };
     await withSubscription({ ...ACTIVE_SUB_1, status: "canceled" }, async () => {
       await callSync(env.CLAIM, "sub_1");
+      const ended = JSON.parse(env.KEYS.data.get(`key:${await sha256Hex(second)}`) ?? "{}");
+      expect([ended.status, ended.ips, ended.uid]).toEqual(["revoked", [], undefined]);
       expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
     });
     for (const hash of [first, await sha256Hex(second)]) {

@@ -1,7 +1,7 @@
 import { callLock, callUnlock } from "./claim";
 import type { Env } from "./env";
 import { applyKeyOp, closedRecord, finishChange, getRecord, putRecord, refuse, type KeyOp, type KeyRecord, type KeyResult, type Outcome } from "./keys";
-import { closeCheckout } from "./stripe";
+import { standingOrder } from "./stripe";
 
 export interface AccountRecord {
   keyHash: string | null;
@@ -44,7 +44,7 @@ async function follow(
 }
 
 async function startCheckout(env: Env, storage: DurableObjectStorage, account: AccountRecord, session: string): Promise<Outcome<{ account: AccountRecord }>> {
-  if (account.checkout && !(await closeCheckout(env, account.checkout))) return refuse(409, "already_linked");
+  if (account.checkout && (await standingOrder(env, account.checkout)) !== null) return refuse(409, "already_linked");
   return save(storage, { ...account, checkout: session });
 }
 
@@ -55,13 +55,12 @@ async function close(
   { hash, final }: Extract<AccountCall, { op: "close" }>,
 ): Promise<Outcome<{ account: AccountRecord }>> {
   if (account.keyHash !== hash) return refuse(503, "data_unavailable");
-  if (account.checkout && !(await closeCheckout(env, account.checkout, true))) return refuse(409, "order_open");
+  const record = hash === null ? null : await getRecord(env, hash);
+  if (hash !== null && record === null) return refuse(503, "data_unavailable");
+  const order = account.checkout ? await standingOrder(env, account.checkout, true) : null;
+  if (order !== null) return refuse(409, order === record?.stripeSubscription ? "subscription_active" : "order_open");
   if (!final) return { ok: true, account };
-  if (hash !== null) {
-    const record = await getRecord(env, hash);
-    if (record === null) return refuse(503, "data_unavailable");
-    if (!record.stripeSubscription) await putRecord(env, hash, closedRecord(record));
-  }
+  if (hash !== null && record !== null && !record.stripeSubscription) await putRecord(env, hash, closedRecord(record));
   await storage.delete("account");
   return { ok: true, account: EMPTY };
 }

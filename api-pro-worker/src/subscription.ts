@@ -67,7 +67,8 @@ async function refresh(env: Env, storage: DurableObjectStorage, id: string, clai
     cancelAtPeriodEnd: isEnding(remote),
     ...(typeof periodEnd === "number" ? { periodEnd } : {}),
   };
-  return { hash, previous, record, held, mapped, renews: keyStatusFor(remote.status) !== "revoked" && !isEnding(remote) };
+  const ended = keyStatusFor(remote.status) === "revoked";
+  return { hash, previous, record: ended ? closedRecord(record) : record, held, mapped, renews: !ended && !isEnding(remote) };
 }
 
 async function store(env: Env, storage: DurableObjectStorage, prior: Refreshed, next: Written): Promise<string[]> {

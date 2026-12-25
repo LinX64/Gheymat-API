@@ -109,18 +109,19 @@ export function isEnding(subscription: StripeSubscription | null | undefined): b
   return subscription?.cancel_at_period_end === true || typeof subscription?.cancel_at === "number";
 }
 
-export async function closeCheckout(env: Env, id: string, leaving = false): Promise<boolean> {
+export async function standingOrder(env: Env, id: string, leaving = false): Promise<string | null> {
   let session: StripeSession;
   try {
     session = await retrieveSession(env, id);
   } catch (error) {
-    if (error instanceof StripeError && error.status === 404) return true;
+    if (error instanceof StripeError && error.status === 404) return null;
     throw error;
   }
   if (session.status === "open") await expireSession(env, id);
-  if (session.status !== "complete") return true;
+  if (session.status !== "complete") return null;
   const bought = typeof session.subscription === "object" ? session.subscription : null;
-  return ENDED.includes(bought?.status ?? "") || (leaving && isEnding(bought));
+  if (ENDED.includes(bought?.status ?? "") || (leaving && isEnding(bought))) return null;
+  return bought?.id ?? "unknown";
 }
 
 export interface StripeSubscription {
