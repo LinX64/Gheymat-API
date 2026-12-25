@@ -40,3 +40,10 @@ Written before any tether value of these days was paired with any coin or dollar
 **What a pass would show:** after closed days this fixed rule beat "no change" on five years of past closes. **What it would not show:** anything about ordinary days, where the forecast stays "no change", about direction in general, or that it holds live. The live record decides whether it lasts.
 
 **Outcome of the first run.** Stopped before any score. Check 1 did not hold for 2024: the clock is midnight, but the median distance is just above 0.5%. Checks 2 to 4 held.
+
+**Outcome of the second run.** One completed run (51704426947), no rerun, nothing changed after seeing it. All four checks held and the forecast was scored. **Not passed:** marks 2 and 4 held, marks 1, 3 and 5 did not.
+- On days when the coins did reopen, the forecast came closer than "no change", but not surely enough for the level fixed before the run.
+- When open days are read in the other two ways, almost nothing of the gain is left. In the morning nobody knows whether a day will be an open one, so this is the number that would count in use.
+- The gain comes from closures of one day. After longer closures there is none. No single week carries it.
+
+There is no third run. The numbers are in the sealed result.
