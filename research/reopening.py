@@ -199,8 +199,10 @@ def score(rows: pd.DataFrame, weight: float = WEIGHT, average: pd.Series | None 
     errors = pd.DataFrame({"plain": (rows.move - basis).abs(), "made": (rows.move - weight * rows.signal).abs()})
     days = errors.groupby(rows.day).mean()
     weeks = days.resample("W-FRI").sum().to_numpy().T
+    best = (weeks[0] - weeks[1]).argmax()
     draws = CircularBlockBootstrap(BLOCK, *weeks, seed=SEED).apply(gain, DRAWS)
     return {"days": len(days), "gain": float(gain(*weeks)), "plain": days.plain.mean(), "made": days.made.mean(),
+            "without its best week": float(gain(*np.delete(weeks, best, axis=1))),
             "strict": np.quantile(draws, [STRICT, 1 - STRICT]).tolist(),
             "usual": np.quantile(draws, [USUAL, 1 - USUAL]).tolist()}
 

@@ -125,6 +125,15 @@ def test_the_average_move_knows_only_earlier_reopenings():
     assert average.iloc[study.EARLIER] == pytest.approx(by_day.iloc[:study.EARLIER].mean())
 
 
+def test_the_gain_is_also_shown_without_the_week_that_helped_most():
+    rows = rows_of(made(0)[0])
+    helped = rows.day == rows.day.max()
+    rows.loc[helped, ["move", "signal"]] = [2.0, 4.0]
+    found = study.score(rows)
+    assert found["gain"] > 0 > found["without its best week"]
+    assert found["without its best week"] == pytest.approx(study.score(rows[~helped])["gain"])
+
+
 @pytest.mark.parametrize("clock, holds", [(18, True), (24, True), (29, True), (10, False), (33, False)])
 def test_the_clock_of_a_daily_value_is_found(clock, holds):
     inputs, world = made(clock=clock)
