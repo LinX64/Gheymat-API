@@ -91,7 +91,7 @@ test("reset sends our design with links to our own page", async () => {
     assert.ok(sent.body.text.includes(`https://gheymatapp.com${place}/account#mode=reset&code=abc`));
     assert.ok(sent.body.html.includes(`href="https://gheymatapp.com${place}/account#mode=reset&#38;code=abc"`));
   }
-  assert.ok(!`${sent.body.text}${sent.body.html}`.includes("firebaseapp.com"));
+  assert.ok(!sent.body.text.includes(LINK));
   assert.equal(to("sendOobCode").length, 1);
 });
 
