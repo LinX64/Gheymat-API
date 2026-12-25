@@ -1,7 +1,7 @@
 import { GoogleKeys } from "../src/firebase";
 import { handle } from "../src/index";
 import { sha256Hex } from "../src/keys";
-import { api, FORECAST, feedFetch, HISTORY, LATEST, makeDeps, makeEnv, NOW, provision, stubFetch } from "./helpers";
+import { api, FORECAST, failPutOnce, feedFetch, HISTORY, LATEST, makeDeps, makeEnv, NOW, provision, stubFetch } from "./helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -35,9 +35,10 @@ const feed = () =>
     "v1/ai/forecast/usd": { doc: FORECAST },
   });
 
+const ACTIVE_SUB_1 = { id: "sub_1", status: "active", current_period_end: 1_800_000_000, items: { data: [{ price: { id: "price_pro" } }] } };
 const stripeRoutes: Record<string, unknown> = {
   "/v1/customers/cus_1": { email: "a@example.com" },
-  "/v1/subscriptions/sub_1": { id: "sub_1", status: "active", current_period_end: 1_800_000_000, items: { data: [{ price: { id: "price_pro" } }] } },
+  "/v1/subscriptions/sub_1": ACTIVE_SUB_1,
   "/v1/subscriptions/sub_2": { id: "sub_2", status: "active", items: { data: [{ price: { id: "price_pro" } }] } },
   "/v1/billing_portal/sessions": { url: "https://billing.stripe.test/session" },
   "/v1/checkout/sessions": { id: "cs_test_abcdefgh", url: "https://checkout.stripe.test/c" },
@@ -227,7 +228,7 @@ describe("account routes", () => {
       plan: { tier: "pro", status: "active", renewsAt: expect.any(String) },
       canManageBilling: true,
     });
-    await expectError(await call(env, deps, "POST", "/account/link", token, { key }), 409, "already_linked");
+    expect(await (await call(env, deps, "POST", "/account/link", token, { key })).json()).toMatchObject({ key: { hint: key.slice(-4) } });
     await expectError(await call(env, deps, "POST", "/account/link", await as("uid-9", "a@example.com"), { key }), 409, "already_linked");
     const portal = await call(env, deps, "POST", "/account/billing", token);
     expect(await portal.json()).toEqual({ url: "https://billing.stripe.test/session" });
@@ -299,5 +300,104 @@ describe("account routes", () => {
       deps,
     );
     await expectError(unverified, 403, "email_not_verified");
+  });
+});
+
+function checkout(env: Env, deps: Deps, token: string) {
+  return handle(
+    new Request("https://data.test/v1/checkout", {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json", authorization: `Bearer ${token}`, "cf-connecting-ip": "203.0.113.4" },
+      body: JSON.stringify({ email: "other@example.com", tier: "pro", nonce: NONCE }),
+    }),
+    env,
+    deps,
+  );
+}
+
+async function withSubscription(sub: Record<string, unknown>, run: () => Promise<void>) {
+  stripeRoutes["/v1/subscriptions/sub_1"] = sub;
+  try {
+    await run();
+  } finally {
+    stripeRoutes["/v1/subscriptions/sub_1"] = ACTIVE_SUB_1;
+  }
+}
+
+describe("account key changes", () => {
+  it("keeps a cancelled subscription revoked when an IP change comes after the cancellation", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key, hash } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    await call(env, deps, "POST", "/account/link", token, { key });
+    await withSubscription({ id: "sub_1", status: "canceled", items: { data: [{ price: { id: "price_pro" } }] } }, async () => {
+      await expectError(await call(env, deps, "PUT", "/account/ips", token, { ips: ["198.51.100.0/24"] }), 409, "no_key");
+    });
+    expect(JSON.parse(env.KEYS.data.get(`key:${hash}`) ?? "{}")).toMatchObject({ status: "revoked" });
+    await expectError(await handle(api("/v1/rates", key), env, deps), 403, "disabled_key");
+  });
+
+  it("serialises two replacements so only the newest key keeps working", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    await trialKey(env, deps, token);
+    const [first, second] = await Promise.all([call(env, deps, "POST", "/account/key", token), call(env, deps, "POST", "/account/key", token)]);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    const keys = [((await first.json()) as { key: string }).key, ((await second.json()) as { key: string }).key];
+    const statuses = await Promise.all(keys.map(async (key) => (await handle(api("/v1/rates", key), env, deps)).status));
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+  });
+
+  it("keeps the old key working when the replacement cannot be written, and the retry succeeds", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    const old = await trialKey(env, deps, token);
+    failPutOnce(env.KEYS, "key:");
+    expect((await call(env, deps, "POST", "/account/key", token)).status).toBe(503);
+    expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(200);
+    expect((await call(env, deps, "POST", "/account/key", token)).status).toBe(200);
+    expect((await handle(api("/v1/rates", old), env, deps)).status).toBe(403);
+  });
+
+  it("frees the trial when its key cannot be written, so the retry works", async () => {
+    const { env, deps, as } = await accountSetup();
+    const token = await as();
+    failPutOnce(env.KEYS, "key:");
+    expect((await call(env, deps, "POST", "/account/trial", token)).status).toBe(503);
+    expect((await call(env, deps, "POST", "/account/trial", token)).status).toBe(201);
+  });
+
+  it("links a purchased key after the free trial and revokes the trial key", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    const trial = await trialKey(env, deps, token);
+    const linked = await call(env, deps, "POST", "/account/link", token, { key });
+    expect(linked.status).toBe(200);
+    expect(await linked.json()).toMatchObject({ plan: { tier: "pro" }, key: { hint: key.slice(-4) } });
+    await expectError(await handle(api("/v1/rates", trial), env, deps), 403, "disabled_key");
+  });
+
+  it("sends a past-due customer to billing instead of a second checkout", async () => {
+    const { env, deps, as } = await accountSetup();
+    const { key } = await provision(env, "pro");
+    const token = await as("uid-1", "a@example.com");
+    await call(env, deps, "POST", "/account/link", token, { key });
+    await withSubscription({ id: "sub_1", status: "past_due", items: { data: [{ price: { id: "price_pro" } }] } }, async () => {
+      expect((await call(env, deps, "PUT", "/account/ips", token, { ips: [] })).status).toBe(200);
+    });
+    await expectError(await checkout(env, deps, token), 409, "already_linked");
+  });
+
+  it("counts plus-addressed mail on any domain as one mailbox", async () => {
+    const { env, deps, as } = await accountSetup();
+    expect((await call(env, deps, "POST", "/account/trial", await as("uid-2", "me+1@outlook.com"))).status).toBe(201);
+    await expectError(await call(env, deps, "POST", "/account/trial", await as("uid-3", "me+2@outlook.com")), 409, "trial_used");
+  });
+
+  it("leaves the account routes out of the published spec while accounts are off", async () => {
+    const res = await handle(new Request("https://data.test/v1/openapi.json", { headers: { origin: ORIGIN } }), makeEnv(), makeDeps());
+    const doc = (await res.json()) as { paths: Record<string, unknown> };
+    expect(Object.keys(doc.paths).filter((path) => path.startsWith("/v1/account"))).toEqual([]);
   });
 });

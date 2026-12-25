@@ -235,3 +235,15 @@ export const api = (path: string, key?: string, init: RequestInit = {}) =>
     ...init,
     headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(init.headers as Record<string, string> | undefined) },
   });
+
+export function failPutOnce(kv: FakeKV, prefix: string) {
+  const put = kv.put.bind(kv);
+  let failed = false;
+  vi.spyOn(kv, "put").mockImplementation(async (key, value, options) => {
+    if (!failed && key.startsWith(prefix)) {
+      failed = true;
+      throw new Error("kv");
+    }
+    return put(key, value, options);
+  });
+}

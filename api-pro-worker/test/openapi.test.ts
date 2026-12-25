@@ -134,7 +134,7 @@ describe("openapi spec stays in sync with the Worker", () => {
     for (const response of Object.values<Schema>(spec.components.responses)) {
       for (const code of response.content["application/json"].schema.properties.error.enum) codes.add(code);
     }
-    expect([...codes].sort()).toEqual(["daily_limit", "data_unavailable", "disabled_key", "invalid_key", "missing_key", "too_many_requests", "unknown_code"]);
+    expect([...codes].sort()).toEqual(["daily_limit", "data_unavailable", "disabled_key", "invalid_key", "ip_not_allowed", "missing_key", "payload_too_large", "too_many_requests", "trial_exhausted", "unknown_code"]);
     for (const code of codes) expect([code, sources.includes(`"${code}"`)]).toEqual([code, true]);
   });
 
