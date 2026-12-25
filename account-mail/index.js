@@ -7,6 +7,7 @@ const FROM = "Gheymat AI <noreply@gheymatapp.com>";
 const REPLY_TO = "support@gheymatapp.com";
 const EMAIL = /^(?=.{6,120}$)[^\s@<>"',;:\\()[\]]{1,64}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,63}$/;
 const MAX_BODY = 8192;
+const JSON_TYPE = /^application\/json\s*(;|$)/i;
 const DAY_MS = 86_400_000;
 const REPLY_FLOOR_MS = 1500;
 const TIMEOUT_MS = 4000;
@@ -161,10 +162,17 @@ async function deliverReset(env, email, oobLink, userIp) {
   }
 }
 
+function mailbox(email) {
+  const [name, domain] = email.split("@");
+  const local = name.split("+")[0] || name;
+  if (domain !== "gmail.com" && domain !== "googlemail.com") return `${local}@${domain}`;
+  return `${local.replaceAll(".", "")}@gmail.com`;
+}
+
 async function reset({ env, input, ctx, ip }) {
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   if (!EMAIL.test(email)) return reply(400, { error: "email_invalid" });
-  if (!(await take(env, `address:${email}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
+  if (!(await take(env, `address:${mailbox(email)}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
   const [oobLink] = await Promise.all([link(env, "reset", email), new Promise((done) => setTimeout(done, REPLY_FLOOR_MS))]);
   if (oobLink) ctx.waitUntil(deliverReset(env, email, oobLink, ip));
   return reply(200, { ok: true });
@@ -175,7 +183,7 @@ async function verify({ env, input }) {
   if (!claims?.email) return reply(401, { error: "token_invalid" });
   if (claims.email_verified) return reply(200, { ok: true });
   const email = claims.email.toLowerCase();
-  if (!(await take(env, `address:${email}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
+  if (!(await take(env, `address:${mailbox(email)}`, env.ADDRESS_LIMIT))) return reply(429, { error: "rate_limited" });
   const oobLink = await link(env, "verify", email);
   if (oobLink) await designed(env, "verify", email, oobLink);
   return reply(200, { ok: true });
@@ -227,6 +235,7 @@ async function answer(request, env, ctx) {
   const route = ROUTES[new URL(request.url).pathname];
   if (!route) return reply(404, { error: "not_found" });
   if (request.method !== "POST") return reply(405, { error: "method_not_allowed" });
+  if (!JSON_TYPE.test(request.headers.get("content-type") ?? "")) return reply(415, { error: "unsupported_type" });
   if (!env.RESEND_API_KEY || !env.FIREBASE_SA_EMAIL || !env.FIREBASE_SA_KEY) return reply(503, { error: "not_configured" });
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return reply(413, { error: "too_large" });
   const input = await readJson(request);
