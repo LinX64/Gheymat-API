@@ -140,7 +140,7 @@ export type KeyOp =
   | { type: "ips"; uid: string; ips: string[] }
   | { type: "rotate"; uid: string; hash: string; hint: string; created: number }
   | { type: "link"; hash: string; uid: string; hint: string }
-  | { type: "close"; uid: string };
+  | { type: "close"; uid: string; check?: boolean };
 
 export function refuse(status: number, error: string): Refusal {
   return { ok: false, status, error };
@@ -152,7 +152,7 @@ export function closedRecord(record: KeyRecord): KeyRecord {
 
 export function applyKeyOp(op: KeyOp, hash: string, base: KeyRecord | null): KeyResult {
   if (base === null || (op.type !== "link" && base.uid !== op.uid)) return refuse(409, "no_key");
-  if (op.type === "close") return { ok: true, hash, record: closedRecord(base) };
+  if (op.type === "close") return { ok: true, hash, record: op.check ? base : closedRecord(base) };
   if (op.type !== "link" && base.status === "revoked") return refuse(409, "no_key");
   if (op.type === "ips") return { ok: true, hash, record: { ...base, ips: op.ips } };
   if (op.type === "rotate") {

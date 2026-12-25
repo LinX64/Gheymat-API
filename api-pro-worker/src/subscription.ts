@@ -104,6 +104,7 @@ export async function keyOperation(env: Env, storage: DurableObjectStorage, id: 
   if (prior === null) return { ok: false, status: 409, error: "no_key" };
   const refused = op.type === "close" && prior.renews && prior.record.uid === op.uid;
   const result = refused ? refuse(409, "subscription_active") : applyKeyOp(op, prior.hash, prior.record);
+  if (op.type === "close" && op.check) return result;
   const next = result.ok ? result : prior;
   const retired = await store(env, storage, prior, next);
   await finishChange(`subscription=${id}`, () => follow(env, id, prior, next, retired));

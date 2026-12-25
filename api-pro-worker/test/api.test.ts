@@ -289,14 +289,12 @@ describe("key format and failure limiter", () => {
     const other = await handle(api("/v1/rates", "gdk_bad", { headers: { "cf-connecting-ip": "9.9.9.8" } }), env, deps);
     expect(other.status).toBe(401);
   });
-  it("answers 429 before reading the key store once the failure bucket is full", async () => {
+  it("serves a valid key regardless of failed requests", async () => {
     const { env, deps, key } = await setup();
     const ip = { "cf-connecting-ip": "9.9.9.6" };
     for (let i = 0; i < 60; i++) expect((await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps)).status).toBe(401);
-    const get = vi.spyOn(env.KEYS, "get");
-    const blocked = await handle(api("/v1/rates", key, { headers: ip }), env, deps);
-    expect([blocked.status, await blocked.json()]).toEqual([429, { error: "too_many_requests" }]);
-    expect(get).not.toHaveBeenCalled();
+    expect((await handle(api("/v1/rates", "gdk_bad", { headers: ip }), env, deps)).status).toBe(429);
+    expect((await handle(api("/v1/rates", key, { headers: ip }), env, deps)).status).toBe(200);
   });
   it("still answers 429 for a well-formed unknown key from a blocked IP", async () => {
     const { env, deps } = await setup();

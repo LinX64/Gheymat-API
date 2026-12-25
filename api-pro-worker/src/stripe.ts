@@ -71,7 +71,7 @@ export async function createCheckoutSession(env: Env, input: CheckoutInput, pric
   form.set("line_items[0][quantity]", "1");
   form.set("customer_email", input.email);
   form.set("success_url", `${env.SITE_URL}/api/success?session_id={CHECKOUT_SESSION_ID}`);
-  form.set("cancel_url", `${env.SITE_URL}/api`);
+  form.set("cancel_url", `${env.SITE_URL}${input.uid ? "/account" : "/api"}`);
   form.set("metadata[tier]", input.tier);
   form.set("metadata[claim_hash]", input.claimHash);
   form.set("subscription_data[metadata][tier]", input.tier);
