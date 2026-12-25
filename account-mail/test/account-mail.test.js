@@ -3,6 +3,7 @@ import { createSign, generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
 import worker, { Quota, resetTokenCache, visitor } from "../index.js";
 import { mail } from "../template.js";
+import { confirmedUser, usersById } from "../users.js";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const signer = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -264,4 +265,24 @@ test("spellings of one mailbox share a quota and mail goes to the address given"
   assert.equal((await reset("someone@example.com")).status, 200);
   assert.equal((await reset("someone+news@example.com")).status, 200);
   assert.equal((await reset("someone+shop@example.com")).status, 429);
+});
+
+test("the admin entry reads people in batches and only trusts confirmed emails", async () => {
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("oauth2")) return Response.json({ access_token: "t", expires_in: 3600 });
+    const body = JSON.parse(init.body);
+    sent.push([String(url), body]);
+    if (body.localId) return Response.json({ users: body.localId.filter((id) => id !== "gone").map((localId) => ({ localId, email: `${localId}@example.com`, createdAt: "5000" })) });
+    return Response.json(body.email[0] === "none@example.com" ? {} : { users: [{ localId: "u1", emailVerified: body.email[0] === "ok@example.com" }] });
+  };
+  const ids = ["gone", ...Array.from({ length: 100 }, (_, i) => `u${i}`)];
+  const people = await usersById(env(), ids);
+  assert.equal(Object.keys(people).length, 100);
+  assert.deepEqual(people.u3, { email: "u3@example.com", joined: 5 });
+  assert.equal(sent.length, 2);
+  assert.match(sent[0][0], /accounts:lookup$/);
+  assert.equal(await confirmedUser(env(), "ok@example.com"), "u1");
+  assert.equal(await confirmedUser(env(), "unconfirmed@example.com"), null);
+  assert.equal(await confirmedUser(env(), "none@example.com"), null);
 });

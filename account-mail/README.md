@@ -20,3 +20,7 @@ Verify `gheymatapp.com` in Resend, set the three secrets, run `npx wrangler depl
 ## Test
 
 `node --test account-mail/test/*.test.js` from the repository root.
+
+## Admin entry
+
+`entry.js` adds `AdminUsers` for the admin Worker in `admin/`, reached only through a service binding: the email and joining date of an account id, and the account id of a confirmed email. It only reads.

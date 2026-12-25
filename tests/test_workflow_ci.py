@@ -8,7 +8,9 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
 MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest\.config\.mjs|"
-            r"(scheduler|giveaway)/index\.js|account-mail/(index|template)\.js")
+            r"(scheduler|giveaway)/index\.js|account-mail/(index|template|users)\.js|"
+            r"admin/(index|access|ledger|totp)\.js|admin/public/(view|icons)\.js")
+UNMEASURED = {"account-mail/entry.js", "admin/public/app.js", "admin/scripts/setup.mjs"}
 
 
 def test_pytest_step_prints_python_coverage_with_an_exact_pin():
@@ -51,7 +53,7 @@ def test_every_code_file_is_in_a_measured_place():
                             cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
     code = [name for name in listed if name and not re.search(r"(^|/)tests?/", name)]
     assert code
-    assert [name for name in code if not re.fullmatch(MEASURED, name)] == []
+    assert {name for name in code if not re.fullmatch(MEASURED, name)} == UNMEASURED
 
 
 @pytest.mark.parametrize("worker", ["scheduler", "giveaway"])

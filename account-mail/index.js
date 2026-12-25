@@ -68,7 +68,7 @@ async function accessToken(env, now) {
   return cached.token;
 }
 
-async function firebase(env, method, body) {
+export async function firebase(env, method, body) {
   const response = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${env.PROJECT_ID}/accounts:${method}`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${await accessToken(env, Date.now())}` },

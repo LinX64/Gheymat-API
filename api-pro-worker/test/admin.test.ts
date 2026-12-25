@@ -162,6 +162,7 @@ describe("other changes", () => {
     const { env, trial, rates, change, as, view } = await setup();
     const key = await trial("u1");
     await change("u1", { type: "free", plan: "pro", until: null });
+    expect((await view("u1")).blocked).toBe(false);
     await change("u1", { type: "block" });
     expect((await rates(key)).status).toBe(403);
     expect((await view("u1")).plan.status).toBe("blocked");
@@ -172,6 +173,7 @@ describe("other changes", () => {
     await change("u1", { type: "delete" });
     expect(await callAccess(env, "u1")).toEqual({ blocked: true });
     expect((await as("u1", "/v1/account/trial", "POST")).status).toBe(403);
+    expect(await view("u1")).toMatchObject({ plan: null, blocked: true });
     await change("u1", { type: "unblock" });
     expect(env.KEYS.data.has("access:u1")).toBe(false);
   });
