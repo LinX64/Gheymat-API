@@ -73,6 +73,15 @@ def test_a_stop_reached_from_the_other_side_of_the_zone_is_no_entry():
     assert ss.score(below, hours((97, 98, 95, 96), IN)) == {"state": "never_entered", "closed_at": START + H}
 
 
+@pytest.mark.parametrize("price", [99.0, 100.0, 101.0])
+@pytest.mark.parametrize("side", ["buy", "sell"])
+def test_a_price_that_starts_in_the_zone_and_falls_to_the_stop_is_a_loss(price, side):
+    rows = [(98, 98.5, 97, 98), (97, 98, 94, 95)]
+    made = idea(price=price) if side == "buy" else idea(**{**SELL, "price": 200 - price})
+    found = ss.score(made, hours(*(rows if side == "buy" else mirror(rows))))
+    assert (found["state"], found["reason"], found["closed_at"]) == ("closed", "stop", START + 2 * H) and found["r"] < -1
+
+
 def test_costs_come_off_a_win_and_add_to_a_loss():
     won = ss.score(idea(), hours(IN, (103, 112, 103, 110)))
     assert won["r"] == pytest.approx((10 - SIDE * (101 + 111)) / 6) and won["won"]

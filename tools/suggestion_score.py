@@ -67,7 +67,7 @@ def before_entry(idea: dict, candle, t: int) -> dict | None:
         if reached(idea, candle, idea["stop"], stop=True):
             return closed(idea, t, idea["stop"], t + HOUR, "stop")
         return {"state": "running", "entered": t}
-    beyond = idea["price"] > idea["entry_high"] if idea["side"] == "buy" else idea["price"] < idea["entry_low"]
+    beyond = idea["price"] >= idea["entry_low"] if idea["side"] == "buy" else idea["price"] <= idea["entry_high"]
     if beyond and reached(idea, candle, idea["stop"], stop=True):
         return closed(idea, t, idea["stop"], t + HOUR, "stop")
     if reached(idea, candle, idea["stop"], stop=True) or reached(idea, candle, idea["targets"][0], stop=False):
