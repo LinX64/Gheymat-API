@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import sys
@@ -160,9 +161,9 @@ def claimed_with(hub: dr.GitHub, ident: str) -> list[dict]:
     raise dr.NotReady("the day is not claimed")
 
 
-def checked_day(env, files: dict[str, bytes], is_open: bool) -> None:
+def checked_day(env, keys, files: dict[str, bytes], is_open: bool) -> None:
     CLAIM.parent.mkdir(parents=True, exist_ok=True)
-    CLAIM.write_text(json.dumps(sh.newest_of(files)), encoding="utf-8")
+    CLAIM.write_bytes(dr.sealed(sh.newest_of(files), keys))
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"open={str(is_open).lower()}\n")
@@ -175,11 +176,11 @@ def record(env, log, clock, hub: dr.GitHub, http, check: bool) -> int:
     now = clock()
     files, records = sh.loaded(hub, keys)
     claimed = sh.claims(hub) if check else claimed_with(hub, env.get("CLAIM_ID", ""))
-    sh.nothing_lost(hub, claimed, files)
+    sh.nothing_lost(hub, keys, claimed, files)
     today = sh.day_of(now)
     is_open = today not in files
     if check or not is_open:
-        checked_day(env, files, is_open)
+        checked_day(env, keys, files, is_open)
         log(f"suggestion record: {today} open {is_open}, earlier files {len(files)}")
         return 0
     if not env.get("ANTHROPIC_API_KEY"):
@@ -197,7 +198,7 @@ def main(argv=None, env=None, log=print) -> int:
     env = os.environ if env is None else env
     argv = sys.argv[1:] if argv is None else argv
     try:
-        return record(env, log, time.time, dr.GitHub(env), requests, "--check" in argv)
+        return record(env, log, lambda: math.ceil(time.time()), dr.GitHub(env), requests, "--check" in argv)
     except dr.NotReady as e:
         log(f"::error::suggestion record: not sealed, {e}")
     except Exception as e:

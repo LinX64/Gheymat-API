@@ -199,7 +199,7 @@ def ideas_doc(every: list[dict], now: float) -> dict:
               for i, r in current] if shown else []
     return {"generated_at": sh.stamp(latest["made"]), "setups": setups,
             "watching": [watching(latest["day"], m, found) for m, found in latest["markets"].items() if shown and found["outcome"] == "none"],
-            **results(track, gone), "open_count": len(track["ideas"]) - sum(r["state"] not in OPEN_STATES for r in track["results"]),
+            **(results(track, gone) if state["state"] == "passed" else {"results": [], "never_entered": []}), "open_count": len(track["ideas"]) - sum(r["state"] not in OPEN_STATES for r in track["results"]),
             "withdrawn_count": sum(i["id"] in gone for i in track["ideas"]), "recent_poor": track["summary"]["recent_poor"],
             "result_stats": all_stats(records, track, candles), "compared_with": compared(every, records, track, candles),
             "past_tests": [rounded({**p, "from": sh.stamp(p["from"]), "to": sh.stamp(p["to"])}) for p in latest["past"]],

@@ -12,7 +12,7 @@ import gheymat_news
 from suggestion_market import NAMES, frames, newest
 from suggestion_score import HOUR, RULES, costs_of, fill_price, rules_id, whole_hour
 
-MODEL, EFFORT = "claude-opus-5-6", "high"
+MODEL, EFFORT = "claude-opus-5-6", "medium"
 MILLION = 1_000_000
 PRICES = {"input_tokens": 4 / MILLION, "cache_creation_input_tokens": 5 / MILLION,
           "cache_read_input_tokens": 0.2 / MILLION, "output_tokens": 20 / MILLION}

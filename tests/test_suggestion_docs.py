@@ -82,6 +82,9 @@ def test_nothing_is_suggested_before_the_gate_has_passed(two_days, monkeypatch):
     assert doc["setups"] == [] and doc["record"]["gate"]["state"] == "recording" and doc["open_count"] == 1
     for state in ({**STATE, "state": "failed"}, {**STATE, "paused": True}):
         assert shown(two_days, monkeypatch, state)["setups"] == []
+    assert doc["results"] == doc["never_entered"] == [] and doc["result_stats"][0]["closed"] == 2
+    assert shown(two_days, monkeypatch, {**STATE, "state": "failed"})["results"] == []
+    assert len(shown(two_days, monkeypatch, {**STATE, "paused": True})["results"]) == 2
 
 
 def test_an_open_idea_has_the_shape_of_the_app(two_days, monkeypatch):
@@ -113,7 +116,7 @@ def test_an_old_or_withdrawn_idea_is_not_shown_but_counted(two_days, monkeypatch
 
 
 def test_results_hold_wins_and_losses_with_count_and_period(two_days, monkeypatch):
-    doc = shown(two_days, monkeypatch)
+    doc = shown(two_days, monkeypatch, STATE)
     by_market = {r["market_id"]: r for r in doc["results"]}
     assert by_market["sol"]["won"] is True and by_market["eth"]["won"] is False and by_market["eth"]["change_percent"] < 0
     assert all(r["live"] and {"id", "closed_at", "proof"} <= set(r) for r in doc["results"])
@@ -130,7 +133,7 @@ def test_an_idea_that_was_never_entered_stays_in_the_list(two_days, monkeypatch)
     idea = first["markets"]["btc"]["idea"]
     second = {**two_days[1], "settled": {}}
     idea |= {"entry_low": 1.0, "entry_high": 1.1, "stop": 0.5, "until": idea["made"] // HOUR * HOUR + 3 * HOUR}
-    doc = shown([first, second], monkeypatch)
+    doc = shown([first, second], monkeypatch, STATE)
     assert [r["market_id"] for r in doc["never_entered"]] == ["btc"] and doc["result_stats"][0]["never_entered"] == 1
 
 
@@ -210,9 +213,9 @@ def test_the_marked_candle_keeps_its_time_in_the_newest_frame(two_days):
 
 
 def test_a_settled_result_does_not_follow_later_costs(two_days, monkeypatch):
-    before = shown(two_days, monkeypatch)["results"]
+    before = shown(two_days, monkeypatch, STATE)["results"]
     monkeypatch.setitem(RULES["costs_by_market"], "eth", {"side": 0.05, "sell_per_day": 0.0})
-    assert shown(two_days, monkeypatch)["results"] == before and len(before) == 2
+    assert shown(two_days, monkeypatch, STATE)["results"] == before and len(before) == 2
 
 
 def test_each_document_has_its_own_switch_and_is_off_by_default(two_days):

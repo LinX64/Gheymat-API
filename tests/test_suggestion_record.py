@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import io
+import json
+import re
 import zipfile
 
 import pytest
@@ -10,6 +12,7 @@ from suggestion_samples import NOW, Model, found_at, reply_for, ticking
 import day_record as dr
 import headline_log
 import suggestion_ask as sa
+import suggestion_docs as sd
 import suggestion_facts as sf
 import suggestion_history as sh
 import suggestion_market as sm
@@ -18,6 +21,7 @@ from suggestion_score import DAY, HOUR, end_of, whole_hour
 
 ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key", "GITHUB_REPOSITORY": "a/b", "GH_TOKEN": "t"}
 KEYS = headline_log.state_keys({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, sh.INFO)
+NO_DAYS = dr.sealed({"day": None, "sha256": None}, KEYS)
 OWN = {"head_repository_id": 1, "repository_id": 1, "head_branch": "master"}
 
 
@@ -156,7 +160,7 @@ def test_the_monthly_cap_counts_lost_runs_at_the_worst_price(lost, asked):
     start = NOW - NOW % DAY - 14 * DAY
     assert sh.day_of(start)[8:] == "01"
     for i in range(lost):
-        hub.add(sh.CLAIM, start + i * DAY, {sh.CLAIM_FILE: b'{"day": null, "sha256": null}'})
+        hub.add(sh.CLAIM, start + i * DAY, {sh.CLAIM_FILE: NO_DAYS})
     hub.add(sh.CLAIM, start - DAY)
     run_day(hub, model)
     assert len(model.asked) == asked
@@ -303,7 +307,7 @@ def test_news_is_read_from_the_log():
 def test_missing_keys_stop_before_anything_is_asked(env, text):
     with pytest.raises(dr.NotReady, match=text):
         hub = Hub()
-        hub.add(sh.CLAIM, NOW, {sh.CLAIM_FILE: b'{"day": null, "sha256": null}'})
+        hub.add(sh.CLAIM, NOW, {sh.CLAIM_FILE: NO_DAYS})
         sr.record({**env, "CLAIM_ID": hub.items[sh.CLAIM][0]["id"]}, print, lambda: NOW, hub, Model({}), False)
 
 
@@ -345,7 +349,7 @@ def test_own_copies_are_found_behind_many_others():
 
 def test_a_lost_run_that_the_list_shows_late_still_waits_for_its_own_claim():
     hub = Hub()
-    hub.add(sh.CLAIM, NOW, {sh.CLAIM_FILE: b'{"day": null, "sha256": null}'})
+    hub.add(sh.CLAIM, NOW, {sh.CLAIM_FILE: NO_DAYS})
     with pytest.raises(dr.NotReady, match="claimed"):
         sr.record({**ENV, "CLAIM_ID": "newer"}, print, lambda: NOW, hub, Model({}), False)
 
@@ -446,3 +450,28 @@ def test_going_back_to_an_engine_starts_again():
     records = [{"engine": e} for e in "ABBA"]
     assert sh.current(records, "A") == records[3:] and sh.current(records, "B") == [] and sh.current(records[:3], "B") == records[1:3]
     assert sh.current([], "A") == []
+
+
+def test_the_claim_is_sealed_too():
+    hub = Hub()
+    run_day(hub, Model({}))
+    run_day(hub, Model({}), NOW + DAY)
+    raw, day = sr.CLAIM.read_bytes(), sh.day_of(NOW)
+    said = dr.opened(raw, KEYS, sh.CLAIM_FIELDS)
+    assert said == {"day": day, "sha256": hashlib.sha256((sh.OUT / f"{day}.bin").read_bytes()).hexdigest()}
+    assert day.encode() not in raw and said["sha256"].encode() not in raw
+
+
+def test_the_job_writes_whole_seconds(monkeypatch):
+    hub, model, lines = Hub(), Model({"btc": buy("btc")}), []
+    monkeypatch.setattr(dr, "GitHub", lambda env: hub)
+    monkeypatch.setattr(sr, "requests", model)
+    monkeypatch.setattr(sr.time, "time", lambda: NOW + 0.123456)
+    assert sr.main(["--check"], ENV, lines.append) == 0
+    hub.add(sh.CLAIM, NOW, {sh.CLAIM_FILE: sr.CLAIM.read_bytes()})
+    assert sr.main([], {**ENV, "CLAIM_ID": hub.items[sh.CLAIM][0]["id"]}, lines.append) == 0
+    hub.add(sh.ARTIFACT, NOW, {p.stem: p.read_bytes() for p in sh.OUT.glob("*.bin")})
+    body = bodies(hub)[0]
+    assert body["made"] == NOW + 1 and body["markets"]["btc"]["idea"]["made"] == NOW + 1
+    docs = json.dumps(sd.documents({"SUGGESTIONS_SHOW": "on", "SUGGESTION_FACTS_SHOW": "on"}, [body], NOW + 9))
+    assert re.findall(r"T\d\d:\d\d:\d\d\+00:00", docs) and not re.search(r"T\d\d:\d\d:\d\d\.", docs)

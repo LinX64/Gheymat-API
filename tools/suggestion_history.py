@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from operator import itemgetter
@@ -19,7 +18,8 @@ ARTIFACT, CLAIM = "suggestion-record", "suggestion-claim"
 REQUIRED = frozenset({"day", "made", "as_of", "engine", "previous", "markets", "candles", "baselines", "settled", "gate", "withdrawn", "cost"})
 KEEP_COPIES, PAGES = 3, 10
 BRANCH = "master"
-CLAIM_FILE = "claim.json"
+CLAIM_FILE = "claim.bin"
+CLAIM_FIELDS = frozenset({"day", "sha256"})
 OUT = Path(".suggestion-out")
 FIRST_HOURS = 48
 ASKED = ("idea", "none", "dropped", "no answer")
@@ -90,12 +90,12 @@ def newest_of(files: dict[str, bytes]) -> dict:
     return {"day": day, "sha256": hashlib.sha256(files[day]).hexdigest() if day else None}
 
 
-def nothing_lost(hub: dr.GitHub, claimed: list[dict], files: dict[str, bytes]) -> None:
+def nothing_lost(hub: dr.GitHub, keys, claimed: list[dict], files: dict[str, bytes]) -> None:
     last = next((c for c in reversed(claimed) if not c["expired"]), None)
     if last is None:
         return
     try:
-        seen = json.loads(dr.downloaded(hub, last["url"])[CLAIM_FILE])
+        seen = dr.opened(dr.downloaded(hub, last["url"])[CLAIM_FILE], keys, CLAIM_FIELDS)
         day, wanted = seen["day"], seen["sha256"]
     except Exception as e:
         raise dr.NotReady(f"the last claim cannot be read ({type(e).__name__})") from e
