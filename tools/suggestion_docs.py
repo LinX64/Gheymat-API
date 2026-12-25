@@ -249,13 +249,17 @@ def documents(env, records: list[dict], now: float) -> dict[str, dict]:
     return {name: build[name](records, now) for name, switch in SWITCHES.items() if env.get(switch) == "on" and ready[name]}
 
 
+def state_keys(env) -> tuple[bytes, ...]:
+    return headline_log.state_keys({headline_log.STATE_ENV: env.get(headline_log.STATE_ENV)}, sh.INFO)
+
+
 def held(state_dir, keys) -> dict:
     path = Path(state_dir) / STORED
     return dr.opened(path.read_bytes(), keys, FIELDS) if keys and path.is_file() else {"day": None, "wanted": [], "documents": {}}
 
 
 def publish(out: Path, state_dir, write, sealer) -> None:
-    made = held(state_dir, headline_log.state_keys(os.environ, sh.INFO))["documents"] if state_dir else {}
+    made = held(state_dir, state_keys(os.environ))["documents"] if state_dir else {}
     for name in SWITCHES:
         if name in made:
             write(name, made[name])
@@ -264,19 +268,26 @@ def publish(out: Path, state_dir, write, sealer) -> None:
                 (out / path).unlink(missing_ok=True)
 
 
+def made_today(keys, now: float, wanted: list[str]) -> bool:
+    try:
+        before = held(dr.STATE, keys)
+    except Exception:
+        return False
+    return (before["day"], before["wanted"]) == (sh.day_of(now), wanted)
+
+
 def main(env=None, log=print, now=None, hub=None) -> int:
     env, now = os.environ if env is None else env, now or time.time()
-    keys, path = headline_log.state_keys(env, sh.INFO), dr.STATE / STORED
+    keys, path = state_keys(env), dr.STATE / STORED
     wanted = sorted(name for name, switch in SWITCHES.items() if env.get(switch) == "on")
     if not keys or not wanted:
         path.unlink(missing_ok=True)
         log("suggestion documents: off")
         return 0
+    if made_today(keys, now, wanted):
+        log("suggestion documents: already made today")
+        return 0
     try:
-        before = held(dr.STATE, keys)
-        if (before["day"], before["wanted"]) == (sh.day_of(now), wanted):
-            log("suggestion documents: already made today")
-            return 0
         _, records = sh.loaded(hub or dr.GitHub(env), keys)
         body = {"day": max((r["day"] for r in records), default=None), "wanted": wanted, "documents": documents(env, records, now)}
         write_atomic(path, dr.sealed(body, keys))

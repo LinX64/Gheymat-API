@@ -239,6 +239,7 @@ def stored(two_days, tmp_path, monkeypatch):
     monkeypatch.setenv("GHEYMAT_STATE_KEY", ENV["GHEYMAT_STATE_KEY"])
     monkeypatch.delenv("GHEYMAT_PAYLOAD_KEY", raising=False)
     monkeypatch.setattr(feed_publish, "PLAIN_ALSO", False)
+    monkeypatch.setattr(feed_publish, "_DIST_ROOT", None)
     monkeypatch.setattr(feed_publish, "SEALER", gheymat_seal.Sealer(b"p" * 32, Ed25519PrivateKey.generate()))
     dr.STATE.mkdir()
     files, before = {}, None
@@ -294,6 +295,12 @@ def test_a_broken_copy_never_stops_the_prices(stored, capsys):
     assert capsys.readouterr().out.startswith("invest: skipped: ")
     gheymat_snapshot.invest_step(Path("dist"), None)
     assert not Path("dist").exists()
+    assert run_docs(stored, ON)[1] == ["suggestion documents: 2 made"]
+
+
+def test_the_stored_copy_is_never_sealed_with_the_key_the_apps_hold(stored):
+    env = {"GHEYMAT_STATE_KEY": "", "GHEYMAT_PAYLOAD_KEY": base64.b64encode(b"p" * 32).decode()}
+    assert run_docs(stored, {**ON, **env}) == (0, ["suggestion documents: off"], {})
 
 
 def test_the_documents_belong_to_the_first_version_only():
