@@ -13,6 +13,8 @@ const MAX_ACCOUNT_BODY = 4096;
 const CHANGE_LIMIT = 30;
 const CHANGE_WINDOW_MS = 10 * 60 * 1000;
 const RECENT_SIGN_IN_S = 240;
+const ORDER_LOOKUP_LIMIT = 30;
+const ORDER_LOOKUP_TIMEOUT_MS = 2000;
 const PLAN_STATUS: Record<KeyStatus, string> = { active: "active", disabled: "past_due", revoked: "canceled" };
 
 export function accountCors(origin: string): Record<string, string> {
@@ -74,7 +76,9 @@ export async function hasPaidKey(env: Env, uid: string): Promise<boolean> {
 
 async function canRecover(env: Env, uid: string, account: AccountRecord, record: KeyRecord | null): Promise<boolean> {
   if (!account.checkout || isPaid(record)) return false;
-  const order = await paidOrder(env, account.checkout, uid);
+  const hit = await callLimiter(env.LIMITER, `paid-order:${uid}`, "hit", ORDER_LOOKUP_LIMIT, CHANGE_WINDOW_MS);
+  if (!hit.ok) return false;
+  const order = await paidOrder(env, account.checkout, uid, ORDER_LOOKUP_TIMEOUT_MS);
   if (order === null) return false;
   const hash = await env.KEYS.get(`sub:${order.subscription}`);
   const issued = hash === null ? null : await getRecord(env, hash);

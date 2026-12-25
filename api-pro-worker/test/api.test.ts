@@ -412,6 +412,8 @@ describe("unexpected errors", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     expect((await handle(api("/v1/rates/usd", key), env, deps)).status).toBe(503);
     expect(log).not.toHaveBeenCalled();
+    expect((await handle(api("/v1/rates", key), env, deps)).status).toBe(503);
+    expect(log).toHaveBeenCalledWith("request_failed Error");
     log.mockRestore();
   });
   it("keeps a 5xx on the webhook route when reading the body throws", async () => {

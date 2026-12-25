@@ -285,7 +285,8 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   } catch (error) {
     const origin = allowedOrigin(request, env);
     const pathname = new URL(request.url).pathname;
-    if (!isDataRoute(pathname.split("/").filter(Boolean).slice(1))) console.log(`request_failed ${error instanceof Error ? error.name : "unknown"}`);
+    const segments = pathname.split("/").filter(Boolean).slice(1);
+    if (!(isDataRoute(segments) && segments.length === 2)) console.log(`request_failed ${error instanceof Error ? error.name : "unknown"}`);
     const cors = origin ? (pathname.startsWith("/v1/checkout") ? corsHeaders(origin) : pathname.startsWith("/v1/account") ? accountCors(origin) : dataCorsHeaders(origin)) : {};
     return fail(503, "data_unavailable", cors);
   }

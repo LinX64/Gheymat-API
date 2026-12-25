@@ -1,5 +1,5 @@
 import { accountOperation } from "../src/accounts";
-import { LOCK_TTL_MS, callSync, callTrialKeyOp } from "../src/claim";
+import { LOCK_TTL_MS, callRecover, callSync, callTrialKeyOp } from "../src/claim";
 import { CLEAR_AFTER_MS } from "../src/daily";
 import { GoogleKeys } from "../src/firebase";
 import { handle } from "../src/index";
@@ -823,6 +823,43 @@ describe("paid order without a key", () => {
     expect(await paidOrderOf(env, deps, token)).toBe(false);
     await expectError(await call(env, deps, "POST", "/account/key", token), 503, "data_unavailable");
     expect(await dataStatus(env, deps, trial)).toBe(200);
+  });
+
+  it("gives up on a hanging Stripe after about two seconds", async () => {
+    const { env, deps, token } = await abandonedCheckout();
+    const hang = (url: string, init?: RequestInit) =>
+      url.includes("/v1/checkout/sessions/")
+        ? new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))
+        : null;
+    stubFetch([feed(), hang, stripe]);
+    const from = Date.now();
+    expect(await paidOrderOf(env, deps, token)).toBe(false);
+    expect(Date.now() - from).toBeLessThan(4000);
+  });
+
+  it("stops asking Stripe after too many account loads", async () => {
+    const { env, deps, token, calls } = await abandonedCheckout();
+    for (let i = 0; i < 30; i++) expect(await paidOrderOf(env, deps, token)).toBe(true);
+    const asked = calls.filter((c) => c.url.includes("/v1/checkout/sessions/")).length;
+    expect(await paidOrderOf(env, deps, token)).toBe(false);
+    expect(calls.filter((c) => c.url.includes("/v1/checkout/sessions/"))).toHaveLength(asked);
+  });
+
+  it("does not bring back a deleted account", async () => {
+    const { env, deps, token } = await abandonedCheckout(false);
+    const route = "/v1/subscriptions/sub_2";
+    const renewing = stripeRoutes[route];
+    const ending = { id: "sub_2", status: "active", cancel_at_period_end: true };
+    stripeRoutes[route] = ending;
+    stripeRoutes[SESSION] = await paidSession({ subscription: ending });
+    try {
+      expect((await call(env, deps, "DELETE", "/account", token)).status).toBe(200);
+      expect(await callRecover(env.CLAIM, "cs_test_abcdefgh", "uid-1")).toEqual({ ok: false, status: 409, error: "no_key" });
+      expect(await (await call(env, deps, "GET", "/account", token)).json()).toMatchObject({ plan: null, key: null });
+      expect(activeRecords(env)).toHaveLength(0);
+    } finally {
+      stripeRoutes[route] = renewing;
+    }
   });
 
   it("returns billing to the account page and shows no renewal date for a paused key", async () => {

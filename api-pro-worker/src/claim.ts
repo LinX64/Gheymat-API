@@ -64,10 +64,10 @@ async function openKey(nonce: string, sealed: string): Promise<string> {
   return new TextDecoder().decode(plain);
 }
 
-export async function paidOrder(env: Env, sessionId: string, uid: string): Promise<PaidOrder | null> {
+export async function paidOrder(env: Env, sessionId: string, uid: string, timeoutMs?: number): Promise<PaidOrder | null> {
   let session: Awaited<ReturnType<typeof retrieveSession>>;
   try {
-    session = await retrieveSession(env, sessionId);
+    session = await retrieveSession(env, sessionId, timeoutMs);
   } catch (error) {
     if (error instanceof StripeError && error.status === 404) return null;
     throw error;
@@ -244,8 +244,11 @@ export class ClaimSession {
       });
       if (!rotated.ok) return rotated;
     }
-    const attached = await callAccountOp(this.env.CLAIM, uid, { op: "attach", hash });
-    if (!attached.ok) return attached;
+    const attached = await callAccountOp(this.env.CLAIM, uid, { op: "attach", hash, checkout: sessionId });
+    if (!attached.ok) {
+      await callKeyOp(this.env.CLAIM, order.subscription, { type: "close", uid });
+      return attached;
+    }
     return { ok: true, key };
   }
 

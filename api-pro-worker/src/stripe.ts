@@ -46,10 +46,10 @@ export function verifyWebhook(rawBody: string, header: string | null, secret: st
   return Math.abs(nowMs / 1000 - Number(timestamp)) <= WEBHOOK_TOLERANCE_SECONDS;
 }
 
-async function call(env: Env, path: string, init: RequestInit = {}): Promise<unknown> {
+async function call(env: Env, path: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<unknown> {
   const response = await fetch(`${API_BASE}/v1${path}`, {
     ...init,
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(init.headers as Record<string, string> | undefined) },
   });
   if (!response.ok) throw new StripeError(response.status);
@@ -97,8 +97,8 @@ export interface StripeSession {
   subscription?: StripeSubscription | string | null;
 }
 
-export async function retrieveSession(env: Env, id: string): Promise<StripeSession> {
-  return (await call(env, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=subscription`)) as StripeSession;
+export async function retrieveSession(env: Env, id: string, timeoutMs?: number): Promise<StripeSession> {
+  return (await call(env, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=subscription`, {}, timeoutMs)) as StripeSession;
 }
 
 export async function expireSession(env: Env, id: string): Promise<void> {
