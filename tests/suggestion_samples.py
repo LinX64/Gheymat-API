@@ -5,6 +5,8 @@ import json
 import math
 import random
 import zipfile
+from datetime import UTC, datetime
+from email.utils import format_datetime
 
 import pytest
 
@@ -19,7 +21,13 @@ from suggestion_score import DAY, HOUR, whole_hour
 
 NOW = 1_800_000_900
 LATER = NOW + DAY + 200
-ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key"}
+SOURCES = [{"name": "Outlet One", "url": "https://one.example/rss", "lang": "en"},
+           {"name": "Outlet Two", "url": "https://two.example/rss", "lang": "en"},
+           {"name": "State Outlet", "url": "https://state.example/rss", "lang": "en", "state_media": True}]
+ENV = {"GHEYMAT_STATE_KEY": base64.b64encode(b"s" * 32).decode(), "ANTHROPIC_API_KEY": "key",
+       "SUGGESTION_NEWS_SOURCES": json.dumps(SOURCES)}
+FEEDS = {"one.example": [(1, "Regulator approves new custody rules for banks"), (3, "Court ruling expected on exchange filing")],
+         "two.example": [(2, "Large fund adds digital assets to its mandate"), (4, "Network upgrade goes live without trouble")]}
 
 
 def series(count, step, end, price=100.0, moves=0.01, seed=4):
@@ -44,27 +52,22 @@ def both(en, fa="روند هنوز روشن نیست"):
     return {"en": en, "fa": fa}
 
 
-def reason(against=False, **changes):
-    return {"kind": "trend", "against": against, "level": None, "short": both("Trend"), "title": both("The trend is clear"),
-            "detail": both("The averages agree with each other"), **changes}
+def reason(against=False, ids=("1h.ema20",), **changes):
+    return {"inputs": list(ids), "against": against, "text": both("Price is above its 20-day average"), **changes}
 
 
-def reply_for(facts, side="buy", **changes):
-    price, size, sign = facts["price"], facts["atr_day"], 1 if side == "buy" else -1
-    edges = sorted((price - sign * 0.1 * size, price - sign * 0.3 * size))
-    near = {"direction": side, "confidence": "medium", "entry_low": edges[0], "entry_high": edges[1],
-            "targets": [price + sign * 3 * size, price + sign * 4 * size], "invalidation": price - sign * 1.3 * size,
-            "valid_hours": 72, "reasons": [reason(), reason(against=True)], "change": both("A close below the zone"),
-            "watch": both("Watch the next daily close"), "buy_above": None, "sell_below": None}
-    rounded = {k: round(v, facts["decimals"]) if isinstance(v, float) else v for k, v in near.items()}
-    rounded["targets"] = [round(t, facts["decimals"]) for t in near["targets"]]
-    return copy.deepcopy(rounded | changes)
+def view(direction="up", strength="clear", ids=("1h.ema20",), **changes):
+    reasons = [] if direction == "nothing" else [reason(ids=ids), reason(against=True, ids=ids[:1])]
+    return copy.deepcopy({"direction": direction, "strength": strength, "line": both("The view for five days"),
+                          "reasons": reasons, "change": both("A close below the zone"), **changes})
 
 
-def none_reply(**changes):
-    empty = dict.fromkeys(("entry_low", "entry_high", "invalidation", "valid_hours", "buy_above", "sell_below"))
-    return {"direction": "none", "confidence": "low", **empty, "targets": [], "reasons": [reason(against=True)],
-            "change": both("A clear break of the range"), "watch": both("Watch the next daily close"), **changes}
+def news_view(direction="up", strength="clear", ids=("h1", "h2"), **changes):
+    return view(direction, strength, ids, **changes)
+
+
+def agree(*codes, direction="up"):
+    return {"chart": {code: view(direction) for code in codes}, "news": {code: news_view(direction) for code in codes}}
 
 
 def message(reply, **changes):
@@ -82,21 +85,44 @@ class Answer:
         return self.body
 
 
+class Feed:
+    status_code = 200
+
+    def __init__(self, items, host, now):
+        rows = "".join(f"<item><title>{title}</title><link>https://{host}/{age}-{n}</link>"
+                       f"<pubDate>{format_datetime(datetime.fromtimestamp(now - age * HOUR, UTC))}</pubDate></item>"
+                       for n, (age, title) in enumerate(items))
+        self.body = f"<rss><channel>{rows}</channel></rss>".encode()
+
+    def iter_content(self, chunk_size):
+        yield self.body
+
+
 def prepared(market="btc", now=NOW, **kwargs):
     found = found_at(now, **kwargs)
     facts = suggestion_facts.build(found)
-    return found, facts, suggestion_ask.input_for(market, found, facts, [], now)
+    return found, facts, suggestion_ask.chart_input(market, found, facts, now)
 
 
 class Model:
-    def __init__(self, replies):
-        self.replies, self.asked = replies, []
+    def __init__(self, chart=None, news=None, feeds=None):
+        self.chart, self.news = chart or {}, {} if news is None else news
+        self.feeds, self.now, self.asked, self.bodies = FEEDS if feeds is None else feeds, NOW, [], {}
+
+    def get(self, url, **kwargs):
+        host = url.split("/")[2]
+        return Feed(self.feeds.get(host, []), host, self.now)
 
     def post(self, url, **kwargs):
-        name = json.loads(kwargs["json"]["messages"][0]["content"])["market"]
-        market = next(code for code, shown in NAMES.items() if shown == name)
-        self.asked.append(market)
-        reply = self.replies.get(market, none_reply())
+        sent = json.loads(kwargs["json"]["messages"][0]["content"])
+        name = next((code for code, shown in NAMES.items() if shown == sent.get("coin")), "news")
+        self.asked.append(name)
+        self.bodies[name] = sent
+        if name == "news":
+            reply = self.news if isinstance(self.news, Exception) else {
+                code: self.news.get(code, view("nothing", "weak")) for code in sent["coins"]}
+        else:
+            reply = self.chart.get(name, view("nothing", "weak"))
         if isinstance(reply, Exception):
             raise reply
         return Answer(message(reply))
@@ -148,14 +174,13 @@ def two_day_records():
     patch = pytest.MonkeyPatch()
     patch.setattr(sf, "CHECK_DAYS", 20)
     facts = {m: sf.build(found_at(seed=ord(m[0]))) for m in sm.SOURCES}
-    btc, eth, sol = (reply_for(facts[m]) for m in ("btc", "eth", "sol"))
-    btc["reasons"][0]["level"] = facts["btc"]["levels"]["support"][0]["price"]
-    ends = {"btc": btc["entry_low"], "eth": eth["invalidation"] * 0.99, "sol": sol["targets"][0] * 1.01}
+    ideas = {m: sh.levels(m, "buy", facts[m]["price"], facts[m]["atr_day"], NOW) for m in ("btc", "eth", "sol")}
+    ends = {"btc": ideas["btc"]["entry_low"], "eth": ideas["eth"]["stop"] * 0.99, "sol": ideas["sol"]["targets"][0] * 1.01}
 
     def source(session, code, moment):
         found = found_at(NOW, seed=ord(code[0]))
         if moment > NOW:
-            entry = {"btc": btc, "eth": eth, "sol": sol}.get(code, {}).get("entry_high", facts[code]["price"])
+            entry = ideas[code]["entry_high"] if code in ideas else facts[code]["price"]
             end = ends.get(code, facts[code]["price"])
             found["hours"] |= made_hours(NOW, [facts[code]["price"], *[entry] * 4, *[end] * 19])
             found["days"] = found_at(moment, seed=ord(code[0]))["days"]
@@ -167,10 +192,9 @@ def two_day_records():
              "en": "Short text", "fa": "متن کوتاه"}]
     patch.setattr(sr, "news_rows", lambda env: news)
     records = []
-    price = facts["xrp"]["price"]
-    watch = none_reply(buy_above=price + facts["xrp"]["atr_day"], reasons=[reason(against=True)])
-    for i, replies in enumerate(({"btc": btc, "eth": eth, "sol": sol, "xrp": watch}, {"xrp": watch})):
-        body = sr.build(ENV, Model(replies), records, [], iter([NOW + i * DAY, NOW + i * DAY + 90]).__next__, NOW + i * DAY)
+    for i, model in enumerate((Model(**agree("btc", "eth", "sol")), Model())):
+        model.now = NOW + i * DAY
+        body = sr.build(ENV, model, records, [], iter([NOW + i * DAY, NOW + i * DAY + 90]).__next__, NOW + i * DAY)
         records.append(json.loads(json.dumps(body)))
     patch.undo()
     return records

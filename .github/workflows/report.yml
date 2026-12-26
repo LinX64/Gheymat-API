@@ -374,6 +374,7 @@ jobs:
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           SUGGESTIONS_WITHDRAWN: ${{ secrets.SUGGESTIONS_WITHDRAWN }}
+          SUGGESTION_NEWS_SOURCES: ${{ secrets.SUGGESTION_NEWS_SOURCES }}
         run: python tools/suggestion_record.py
 
       - name: Keep the sealed days

@@ -1,11 +1,13 @@
 import base64
 import hashlib
 import json
-from datetime import datetime
 from pathlib import Path
+from threading import Event
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
+import requests
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from suggestion_samples import ENV, LATER, NOW, Hub, two_day_records
 
@@ -20,18 +22,62 @@ import suggestion_ask as sa
 import suggestion_docs as sd
 import suggestion_history as sh
 import suggestion_market as sm
+import suggestion_record as sr
 import verify_sealed
-from suggestion_score import DAY, HOUR, RULES
+from suggestion_score import DAY, HOUR, first_hour, whole_hour
 
 KEYS = headline_log.state_keys({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, sh.INFO)
 PUBLISH = (Path(__file__).resolve().parents[1] / ".github/workflows/gheymat-latest.yml").read_text()
 ON = {"SUGGESTIONS_SHOW": "on", "SUGGESTION_FACTS_SHOW": "on"}
+MODE = {"SUGGESTIONS_MODE": "unproven:w1:2027-01-10"}
+SHOWN = {**ON, **MODE}
+KEYS_6_2 = ["mode", "first_day", "checked_at", "verdicts", "ideas", "results", "sealed", "tracks", "random_days", "agreement",
+            "engines_tried"]
+IDEA_KEYS = ["id", "market_id", "direction", "state", "entry_low", "entry_high", "invalidation", "targets", "published_at",
+             "valid_until", "seen", "proof"]
+NO_PRICES = [k for k in IDEA_KEYS if k not in ("entry_low", "entry_high", "targets")]
 STATE = {"state": "passed", "looks": [], "paused": False, "next_look": None}
 
 
 @pytest.fixture(scope="module")
 def two_days():
     return two_day_records()
+
+
+class Prices:
+    def __init__(self, rows=None, failing=False):
+        self.rows, self.failing, self.asked = rows or {}, failing, []
+
+    def get(self, url, params, timeout):
+        self.asked.append((params["pair"], params["interval"], timeout))
+        if self.failing:
+            raise requests.ConnectionError
+        rows = [[t, *map(str, c[:4]), "0", str(c[4]), 1] for t, c in self.rows.items()]
+        return SimpleNamespace(json=lambda: {"error": [], "result": {params["pair"]: rows, "last": 0}})
+
+
+def analysts(records, env=MODE, now=LATER):
+    return sd.ideas_doc(records, now, env)["analysts"]
+
+
+def open_idea(records):
+    return records[0]["markets"]["btc"]["idea"]
+
+
+def hours_after(idea, now, spikes=()):
+    level = idea["entry_high"]
+    flat = (level, level * 1.0001, level * 0.9999, level, 1.0)
+    out = {t: flat for t in range(first_hour(idea["made"]), whole_hour(now), HOUR)}
+    for number, price in spikes:
+        t = first_hour(idea["made"]) + number * HOUR
+        out[t] = (level, max(level, price), min(level, price), level, 1.0)
+    return out
+
+
+def with_outcome(records, market, **changes):
+    first = json.loads(json.dumps(records[0]))
+    first["markets"][market] |= changes
+    return [first]
 
 
 def outline(node):
@@ -57,81 +103,6 @@ def texts(node):
             yield from texts(value)
 
 
-def test_nothing_is_suggested_before_the_gate_has_passed(two_days, monkeypatch):
-    doc = shown(two_days, monkeypatch)
-    assert doc["setups"] == [] and doc["record"]["gate"]["state"] == "recording" and doc["open_count"] == 1
-    for state in ({**STATE, "state": "failed"}, {**STATE, "paused": True}):
-        assert shown(two_days, monkeypatch, state)["setups"] == []
-    assert doc["results"] == doc["never_entered"] == [] and doc["result_stats"][0]["closed"] == 2
-    assert shown(two_days, monkeypatch, {**STATE, "state": "failed"})["results"] == []
-    assert len(shown(two_days, monkeypatch, {**STATE, "paused": True})["results"]) == 2
-
-
-def test_an_open_idea_has_the_shape_of_the_app(two_days, monkeypatch):
-    doc = shown(two_days, monkeypatch, STATE)
-    setup, = doc["setups"]
-    needed = {"id", "market_id", "direction", "confidence", "entry_low", "entry_high", "invalidation", "targets", "level_decimals",
-              "published_at", "valid_until", "engine_version", "reasons"}
-    assert needed <= set(setup) and setup["market_id"] == "btc" and setup["direction"] == "buy" and setup["state"] == "running"
-    assert setup["confidence"] == "low" and setup["engine_version"] == sa.ENGINE
-    for r in setup["reasons"]:
-        assert {"id", "kind", "candle", "against", "short", "title", "detail"} <= set(r)
-    assert "level" in setup["reasons"][0] and "level" not in setup["reasons"][1] and setup["reason_against"]["against"] is True
-    assert datetime.fromisoformat(setup["published_at"]).utcoffset() is not None
-    assert setup["sources"]["count"] == 2 and setup["sources"]["price_age_minutes"] == 16
-    known = {"market": "btc", "side": setup["direction"], "price": setup["price_when_made"], "stop": setup["invalidation"],
-             "made": setup["proof"]["made_unix"], "until": int(datetime.fromisoformat(setup["valid_until"]).timestamp()),
-             **{k: setup[k] for k in ("entry_low", "entry_high", "targets")},
-             **{k: setup["proof"][k] for k in ("model", "prompt", "rules", "input_hash", "salt")}}
-    assert sa.digest(known) == setup["proof"]["hash"]
-
-
-def test_an_old_or_withdrawn_idea_is_not_shown_but_counted(two_days, monkeypatch):
-    late = shown(two_days, monkeypatch, STATE, two_days[-1]["made"] + 27 * HOUR)
-    assert late["setups"] == [] and late["watching"] == []
-    ident = two_days[0]["markets"]["btc"]["idea"]["id"]
-    gone = shown([two_days[0], {**two_days[1], "withdrawn": [ident]}], monkeypatch, STATE)
-    assert gone["setups"] == [] and gone["withdrawn_count"] == 1 and gone["open_count"] == 1
-    assert gone["result_stats"][0]["made"] == 3
-
-
-def test_results_hold_wins_and_losses_with_count_and_period(two_days, monkeypatch):
-    doc = shown(two_days, monkeypatch, STATE)
-    by_market = {r["market_id"]: r for r in doc["results"]}
-    assert by_market["sol"]["won"] is True and by_market["eth"]["won"] is False and by_market["eth"]["change_percent"] < 0
-    assert all(r["live"] and {"id", "closed_at", "proof"} <= set(r) for r in doc["results"])
-    everything, *rows = doc["result_stats"]
-    assert everything["closed"] == 2 and everything["running"] == 1 and "market_id" not in everything
-    assert everything["from"] < everything["to"] and {r["market_id"] for r in rows} == set(sm.NAMES)
-    assert {"return_percent", "worst_fall_percent", "holding_return_percent", "holding_worst_fall_percent"} <= set(rows[0])
-    assert all(p["live"] is False for p in doc["past_tests"]) and len(doc["past_tests"]) == 8
-    assert doc["compared_with"]["doing_nothing"]["total"] == 0 and doc["compared_with"]["random_entries"]["closed"] == 2
-
-
-def test_an_idea_that_was_never_entered_stays_in_the_list(two_days, monkeypatch):
-    first = json.loads(json.dumps(two_days[0]))
-    idea = first["markets"]["btc"]["idea"]
-    second = {**two_days[1], "settled": {}}
-    idea |= {"entry_low": 1.0, "entry_high": 1.1, "stop": 0.5, "until": idea["made"] // HOUR * HOUR + 3 * HOUR}
-    doc = shown([first, second], monkeypatch, STATE)
-    assert [r["market_id"] for r in doc["never_entered"]] == ["btc"] and doc["result_stats"][0]["never_entered"] == 1
-
-
-def test_watching_and_markets(two_days, monkeypatch):
-    assert shown(two_days, monkeypatch)["watching"] == []
-    doc = shown(two_days, monkeypatch, STATE)
-    row = next(w for w in doc["watching"] if w["market_id"] == "xrp")
-    assert row["buy_above"] > 0 and "sell_below" not in row and row["title"] == sd.QUIET and row["need"]["fa"]
-    assert [m["id"] for m in doc["markets"]] == sorted(sm.NAMES)
-    for market in doc["markets"]:
-        assert [f["frame"] for f in market["frames"]] == ["1h", "4h", "1d"]
-        for frame in market["frames"]:
-            assert len({len(frame[k]) for k in ("t", *"ohlcv")}) == 1 and frame["t"] == sorted(frame["t"])
-        daily, shown_days = market["daily"], market["frames"][2]
-        assert len(daily["t"]) == len(daily["c"]) == 400 and daily["t"] == sorted(daily["t"])
-        assert daily["t"][-60:] == shown_days["t"] and daily["c"][-60:] == shown_days["c"]
-
-
 def test_a_record_made_before_the_daily_closes_still_gives_a_document(two_days, monkeypatch):
     older = json.loads(json.dumps(two_days))
     for record in older:
@@ -139,11 +110,6 @@ def test_a_record_made_before_the_daily_closes_still_gives_a_document(two_days, 
             market.pop("daily", None)
     doc = shown(older, monkeypatch, STATE)
     assert doc["markets"] and all("daily" not in market and market["frames"] for market in doc["markets"])
-
-
-def test_the_record_carries_the_rules_of_confidence(two_days, monkeypatch):
-    rules = shown(two_days, monkeypatch)["record"]["rules"]["confidence"]
-    assert rules == {"medium": {"closed": 100, "above": 0.0}, "high": {"closed": 200, "above": 0.15}}
 
 
 def test_the_sealed_sample_opens_and_has_the_shape_of_the_document(two_days, monkeypatch):
@@ -155,26 +121,63 @@ def test_the_sealed_sample_opens_and_has_the_shape_of_the_document(two_days, mon
         assert outline(docs[0]) == outline(docs[1])
 
 
+@pytest.mark.parametrize("state", [None, STATE, {**STATE, "paused": True}])
+def test_the_old_lists_stay_empty(two_days, monkeypatch, state):
+    doc = shown(two_days, monkeypatch, state)
+    assert doc["setups"] == doc["watching"] == doc["results"] == doc["never_entered"] == []
+    assert doc["open_count"] == 1 and "confidence" not in doc["record"]["rules"]
+
+
+def test_counts_and_comparisons_still_hold_the_results(two_days, monkeypatch):
+    doc = shown(two_days, monkeypatch)
+    everything, *rows = doc["result_stats"]
+    assert everything["closed"] == 2 and everything["running"] == 1 and "market_id" not in everything
+    assert everything["from"] <= everything["to"] and {r["market_id"] for r in rows} == set(sm.NAMES)
+    assert {"return_percent", "worst_fall_percent", "holding_return_percent", "holding_worst_fall_percent"} <= set(rows[0])
+    assert all(p["live"] is False for p in doc["past_tests"]) and len(doc["past_tests"]) == 8
+    assert doc["compared_with"]["doing_nothing"]["total"] == 0 and doc["compared_with"]["random_entries"]["closed"] == 2
+
+
+def test_a_withdrawn_idea_is_counted(two_days, monkeypatch):
+    ident = two_days[0]["markets"]["btc"]["idea"]["id"]
+    gone = shown([two_days[0], {**two_days[1], "withdrawn": [ident]}], monkeypatch)
+    assert gone["withdrawn_count"] == 1 and gone["result_stats"][0]["made"] == 3
+
+
+def test_the_markets_keep_their_charts(two_days, monkeypatch):
+    doc = shown(two_days, monkeypatch)
+    assert [m["id"] for m in doc["markets"]] == sorted(sm.NAMES)
+    for market in doc["markets"]:
+        assert [f["frame"] for f in market["frames"]] == ["1h", "4h", "1d"]
+        for frame in market["frames"]:
+            assert len({len(frame[k]) for k in ("t", *"ohlcv")}) == 1 and frame["t"] == sorted(frame["t"])
+        daily, shown_days = market["daily"], market["frames"][2]
+        assert len(daily["t"]) == len(daily["c"]) == 400 and daily["t"] == sorted(daily["t"])
+        assert daily["t"][-60:] == shown_days["t"] and daily["c"][-60:] == shown_days["c"]
+
+
+def test_the_biggest_move_of_an_old_day_still_has_its_news(two_days):
+    old = json.loads(json.dumps(two_days[0]))
+    for found in old["markets"].values():
+        found["news"] = found.pop("move_news")
+    assert sd.facts_doc([old], NOW + 200) == sd.facts_doc(two_days[:1], NOW + 200)
+
+
+def test_a_record_without_an_asked_day_still_shows_the_markets(two_days):
+    off = [{**body, "markets": {m: {**f, "outcome": "off"} for m, f in body["markets"].items()}, "baselines": []} for body in two_days]
+    for records in (off, [{**two_days[0], "engine": "old"}]):
+        doc = sd.documents(ON, records, LATER)[sd.IDEAS]
+        assert [m["id"] for m in doc["markets"]] == sorted(sm.NAMES) and doc["open_count"] == 0
+        assert doc["setups"] == [] and doc["how_it_works"] == sd.HOW_FREE
+    doc = sd.documents(ON, off, LATER)[sd.IDEAS]
+    assert doc["record"]["days"] == 2 and doc["record"]["first_day"] == sd.iso_day(off[0]["made"])
+    assert all({"holding_return_percent", "holding_worst_fall_percent"} <= set(row) for row in doc["result_stats"][1:])
+
+
 def test_every_text_has_both_languages(two_days, monkeypatch):
     found = [*texts(shown(two_days, monkeypatch, STATE)), *texts(sd.facts_doc(two_days, LATER))]
-    assert len(found) > 10 and all(t["en"] and t["fa"] for t in found)
+    assert len(found) > 5 and all(t["en"] and t["fa"] for t in found)
     assert not any(sa.promises(f"{t['en']} {t['fa']}") for t in found)
-
-
-@pytest.mark.parametrize("said, closed, mean, expected", [
-    ("high", 210, 0.5, "high"), ("high", 120, 0.5, "medium"), ("high", 90, 0.5, "low"), ("high", 210, -0.5, "low"),
-    ("medium", 120, 0.5, "medium"), ("low", 210, 0.5, "low"), ("medium", 0, 0.5, "low")])
-def test_confidence_comes_from_results(said, closed, mean, expected):
-    ideas = [{"id": f"{i:03}", "market": "btc", "said": said, "made": NOW + i * DAY / 2} for i in range(closed)]
-    results = [{"state": "closed", "r": mean + (i % 2 - 0.5) / 5, "closed_at": i} for i in range(closed)]
-    track = {"ideas": ideas, "results": results}
-    assert sd.measured(said, track, STATE, NOW) == expected
-    assert sd.measured(said, track, {**STATE, "state": "recording"}, NOW) == "low"
-
-
-def test_the_marked_candle_is_the_newest_one_at_the_level():
-    found = {"input": {"candles": {"1d": [[1, 5, 1, 1, 1], [6, 8, 6, 7, 1], [1, 5, 1, 1, 1], [9, 9, 9, 9, 1]]}}}
-    assert [sd.marked_candle(found, level) for level in (4, 7, 100, None)] == [2, 1, 3, 3]
 
 
 def test_the_part_without_direction(two_days):
@@ -206,30 +209,11 @@ def test_a_return_to_an_earlier_engine_is_a_new_record(two_days, monkeypatch):
     assert doc["earlier_records"][0]["closed"] == 2
 
 
-def test_an_idea_without_prices_today_is_not_shown(two_days, monkeypatch):
-    markets = {**two_days[1]["markets"], "btc": {"outcome": "source problem", "why": "late", "cost": 0.0}}
-    doc = shown([two_days[0], {**two_days[1], "markets": markets}], monkeypatch, STATE)
-    assert doc["setups"] == [] and doc["open_count"] == 1
-
-
-def test_the_marked_candle_keeps_its_time_in_the_newest_frame(two_days):
-    made, latest = (r["markets"]["btc"] for r in two_days)
-    index = sd.shown_candle(made, None, latest)
-    assert latest["times"]["1d"][index] == made["times"]["1d"][-1] and index == 58
-
-
-def test_a_settled_result_does_not_follow_later_costs(two_days, monkeypatch):
-    before = shown(two_days, monkeypatch, STATE)["results"]
-    monkeypatch.setitem(RULES["costs_by_market"], "eth", {"side": 0.05, "sell_per_day": 0.0})
-    assert shown(two_days, monkeypatch, STATE)["results"] == before and len(before) == 2
-
-
 def test_each_document_has_its_own_switch_and_is_off_by_default(two_days):
     assert sd.documents({}, two_days, LATER) == {}
     assert set(sd.documents({"SUGGESTION_FACTS_SHOW": "on"}, two_days, LATER)) == {sd.FACTS}
     assert set(sd.documents(ON, two_days, LATER)) == {sd.IDEAS, sd.FACTS}
     assert sd.documents(ON, [], LATER) == {}
-    assert set(sd.documents(ON, [{**two_days[0], "engine": "old"}], LATER)) == {sd.FACTS}
 
 
 @pytest.fixture
@@ -251,9 +235,9 @@ def stored(two_days, tmp_path, monkeypatch):
     return hub
 
 
-def run_docs(hub, switches, now=LATER):
+def run_docs(hub, switches, now=LATER, http=None):
     lines, sd.time = [], SimpleNamespace(time=lambda: now)
-    code = sd.main({**ENV, **switches}, lines.append, now, hub)
+    code = sd.main({**ENV, **switches}, lines.append, now, hub, http or Prices())
     gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
     shown = {name: gheymat_seal.load_published(Path("dist"), name, feed_publish.SEALER) for name in sd.SWITCHES}
     return code, lines, {name: doc for name, doc in shown.items() if doc}
@@ -292,6 +276,23 @@ def test_an_old_copy_leaves_the_feed_when_no_new_one_can_be_made(stored):
     midnight = (LATER // DAY + 2) * DAY
     assert run_docs(stored, ON, midnight + 5 * HOUR)[::2] == (1, shown)
     assert run_docs(stored, ON, midnight + 7 * HOUR)[::2] == (1, {})
+
+
+def test_an_old_copy_loses_its_verdicts_and_ideas_and_keeps_its_markets(stored):
+    assert published(run_docs(stored, SHOWN)[2])["ideas"]
+    stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
+    young = run_docs(stored, SHOWN, LATER + DAY)[2]
+    assert published(young)["verdicts"] and published(young)["ideas"]
+    code, _, shown = run_docs(stored, SHOWN, NOW + DAY + 90 + sd.FRESH_HOURS * HOUR + 60)
+    assert code == 1 and published(shown)["verdicts"] == published(shown)["ideas"] == []
+    assert shown[sd.IDEAS]["markets"] and published(shown)["results"]
+
+
+def test_an_idea_past_its_time_leaves_a_stored_copy(two_days):
+    doc = sd.ideas_doc(two_days, LATER, MODE)
+    doc["analysts"]["ideas"][0]["valid_until"] = sh.stamp(LATER - 1)
+    sd.expire(doc, LATER)
+    assert doc["analysts"]["ideas"] == [] and doc["analysts"]["verdicts"]
 
 
 def test_a_switched_off_document_leaves_even_when_the_record_is_broken(stored):
@@ -344,3 +345,343 @@ def test_the_step_runs_after_the_prices_and_cannot_fail_the_run():
 
 def test_a_text_that_looks_like_a_promise_is_found():
     assert sa.promises("A sure win") and not sa.promises("A calm day")
+
+
+def test_the_analysts_key_has_the_agreed_shape(two_days):
+    found = analysts(two_days[:1], now=NOW + 200)
+    assert list(found) == KEYS_6_2
+    assert (found["mode"], found["first_day"], found["checked_at"], found["engines_tried"]) == ("unproven", sd.iso_day(NOW + 90), None, 1)
+    btc, xrp = (next(v for v in found["verdicts"] if v["market_id"] == m) for m in ("btc", "xrp"))
+    assert list(btc) == ["market_id", "judged_at", "state", "chart", "news"]
+    assert (btc["state"], btc["judged_at"], xrp["state"]) == ("idea", sh.stamp(NOW + 90), "quiet")
+    assert list(btc["chart"]) == list(btc["news"]) == ["direction", "line", "reasons", "change"]
+    assert list(btc["chart"]["reasons"][0]) == ["against", "text"]
+    sources = btc["news"]["reasons"][0]["sources"]
+    assert [list(s) for s in sources] == [["name", "url", "at", "state_media"]] * 2
+    assert {s["name"] for s in sources} == {"Outlet One", "Outlet Two"} and sources[0]["url"].startswith("https://")
+    assert xrp["chart"] == {"direction": "nothing", "line": None, "reasons": [], "change": None}
+    assert "strength" not in json.dumps(found)
+
+
+def test_an_open_buy_idea_has_its_prices_and_proof(two_days):
+    sealed = open_idea(two_days)
+    found = next(i for i in analysts(two_days)["ideas"] if i["market_id"] == "btc")
+    assert list(found) == IDEA_KEYS and found["proof"] == {"hash": sealed["hash"], "salt": sealed["salt"]}
+    assert (found["direction"], found["state"], found["invalidation"], found["targets"], found["seen"]) == (
+        "buy", "running", sealed["stop"], sealed["targets"], None)
+    assert (found["published_at"], found["valid_until"]) == (sh.stamp(sealed["made"]), sh.stamp(sealed["until"]))
+
+
+def test_an_open_sell_idea_carries_no_entry_and_no_target(two_days):
+    sealed = open_idea(two_days)
+    sell = {**sealed, **sh.levels("btc", "sell", sealed["price"], sealed["price"] * 0.03, sealed["made"])}
+    records = with_outcome(two_days, "btc", idea=sell)
+    found = next(i for i in analysts(records, now=NOW + 200)["ideas"] if i["market_id"] == "btc")
+    assert list(found) == NO_PRICES and found["direction"] == "sell" and found["invalidation"] == sell["stop"]
+    assert found["proof"] == {"hash": sealed["hash"]}
+
+
+def test_closed_ideas_of_every_engine_are_listed_with_their_engine(two_days):
+    old = [{**two_days[0], "engine": "old"}, two_days[1]]
+    for records, engine in ((two_days, sa.ENGINE), (old, "old")):
+        results = analysts(records)["results"]
+        assert [list(r) for r in results] == [["id", "market_id", "engine_version", "model", "closed_at", "closed_by",
+                                               "result_in_risk", "change_percent", "won", "withdrawn", "proof"]] * 2
+        assert {(r["market_id"], r["closed_by"], r["won"]) for r in results} == {("eth", "stop", False), ("sol", "target", True)}
+        assert {r["engine_version"] for r in results} == {engine} and {r["model"] for r in results} == {sa.MODEL}
+        assert analysts(records)["first_day"] == sd.iso_day(records[0]["made"])
+        assert [r["closed_at"] for r in results] == sorted(r["closed_at"] for r in results)
+
+
+@pytest.mark.parametrize("mode", [None, "", "on", "gate", "unproven:w2:2027-01-10", "unproven:w1", "unproven:w1:",
+                                  "unproven:w1:2027-13-01", "unproven:w1:2027-01-10 ",
+                                  "unproven:w1:2099-01-01", "unproven:w1:2027-01-18"])
+def test_without_approval_nothing_is_shown_but_the_rest_is_sent(two_days, mode):
+    env = {} if mode is None else {"SUGGESTIONS_MODE": mode}
+    for state in (None, STATE):
+        records = [*two_days[:-1], {**two_days[-1], "gate": state or two_days[-1]["gate"]}]
+        doc = sd.ideas_doc(records, LATER, env)
+        found = doc["analysts"]
+        assert found["mode"] != "unproven" and found["verdicts"] == found["ideas"] == found["results"] == []
+        assert len(found["sealed"]) == 3 and len(found["tracks"]) == 3 and len(doc["markets"]) == 4
+
+
+def test_the_approval_counts_from_its_own_day(two_days):
+    today = {"SUGGESTIONS_MODE": f"unproven:w1:{sd.iso_day(LATER)}"}
+    assert analysts(two_days, today)["ideas"] and not sd.approved(today, LATER - DAY)
+
+
+def test_the_sealed_list_holds_the_time_and_lock_of_every_idea(two_days):
+    ideas = sh.ideas_of(two_days)
+    for env in (MODE, {}):
+        assert analysts(two_days, env)["sealed"] == [{"at": sh.stamp(i["made"]), "hash": i["hash"]} for i in ideas]
+
+
+def test_a_closed_idea_publishes_what_its_hash_was_made_from(two_days):
+    hashes = {idea["hash"] for idea in sh.ideas_of(two_days)}
+    for row in json.loads(json.dumps(analysts(two_days)))["results"]:
+        proof = row["proof"]
+        assert proof["hash"] in hashes and proof["hash"] == sa.digest({k: v for k, v in proof.items() if k != "hash"})
+
+
+def test_one_loss_does_not_hide_unproven_ideas(two_days):
+    records = [*two_days[:-1], {**two_days[-1], "gate": {**two_days[-1]["gate"], "paused": True}}]
+    assert analysts(records)["ideas"] and analysts(records)["verdicts"]
+
+
+def test_an_old_record_shows_no_idea_and_no_verdict(two_days):
+    found = analysts(two_days, now=LATER + 2 * DAY)
+    assert found["verdicts"] == found["ideas"] == [] and len(found["results"]) == 2
+
+
+@pytest.mark.parametrize("where", ["variable", "record"])
+def test_a_withdrawn_idea_keeps_no_price(two_days, where):
+    ids = [open_idea(two_days)["id"], two_days[0]["markets"]["eth"]["idea"]["id"]]
+    records = two_days if where == "variable" else [two_days[0], {**two_days[1], "withdrawn": ids}]
+    env = {**MODE, "SUGGESTIONS_WITHDRAWN": ", ".join(ids)} if where == "variable" else MODE
+    found = analysts(records, env)
+    idea = next(i for i in found["ideas"] if i["market_id"] == "btc")
+    assert list(idea) == NO_PRICES and idea["state"] == "withdrawn" and list(idea["proof"]) == ["hash"]
+    assert {r["market_id"]: r["withdrawn"] for r in found["results"]} == {"eth": True, "sol": False}
+    assert {r["market_id"]: list(r["proof"]) for r in found["results"]} == {"eth": ["hash"], "sol": ["hash", *sr.PROOF]}
+    verdict = analysts(records[:1] if where == "variable" else [{**records[0], "withdrawn": ids}], env, NOW + 200)["verdicts"]
+    assert next(v for v in verdict if v["market_id"] == "btc")["state"] == "quiet"
+
+
+@pytest.mark.parametrize("direction, state", [("up", "idea"), ("down", "quiet")])
+def test_an_open_idea_is_not_shown_beside_two_views_against_it(two_days, direction, state):
+    market = two_days[0]["markets"]["btc"]
+    again = {**market, "outcome": "still_open", "chart": {**market["chart"], "direction": direction},
+             "news": {**market["news"], "direction": direction}}
+    del again["idea"]
+    records = [two_days[0], {**two_days[1], "markets": {**two_days[1]["markets"], "btc": again}}]
+    found = analysts(records)
+    assert next(v for v in found["verdicts"] if v["market_id"] == "btc")["state"] == state
+    assert any(i["market_id"] == "btc" for i in found["ideas"])
+
+
+@pytest.mark.parametrize("outcome, state", [("still_open", "idea"), ("disagree", "disagree"), ("no_room", "quiet"),
+                                            ("failed", "failed"), ("no_data", "failed"), ("source problem", "failed"),
+                                            ("cap", "failed"), ("off", "failed"), ("no time", "failed")])
+def test_each_outcome_is_one_of_four_states(two_days, outcome, state):
+    records = with_outcome(two_days, "xrp", outcome=outcome)
+    found = next(v for v in analysts(records, now=NOW + 200)["verdicts"] if v["market_id"] == "xrp")
+    assert found["state"] == state
+
+
+def test_an_unasked_or_failed_view_is_left_out(two_days):
+    records = with_outcome(two_days, "xrp", outcome="failed", chart={"failed": "shape"})
+    del records[0]["markets"]["btc"]["chart"], records[0]["markets"]["btc"]["news"]
+    records[0]["markets"]["btc"]["outcome"] = "cap"
+    found = {v["market_id"]: v for v in analysts(records, now=NOW + 200)["verdicts"]}
+    assert found["xrp"]["chart"] is None and found["xrp"]["news"]
+    assert found["btc"]["chart"] is found["btc"]["news"] is None
+
+
+def test_the_tracks_count_every_view_and_only_valid_days(two_days):
+    rows = {row["id"]: row for row in analysts(two_days)["tracks"]}
+    assert list(rows) == ["chart", "news", "both"]
+    assert list(rows["both"]) == ["id", "entries", "closed", "mean", "total", "won", "target", "stop", "expired", "unknown", "up",
+                                  "from", "to"]
+    assert [(r["entries"], r["closed"], r["won"], r["target"], r["stop"], r["up"]) for r in rows.values()] == [(3, 2, 1, 1, 1, 3)] * 3
+    broken = with_outcome(two_days, "btc", news={"failed": "shape"})
+    assert [row["entries"] for row in analysts(broken, now=NOW + 200)["tracks"]] == [2, 2, 2]
+    apart = with_outcome(two_days, "btc", news={**two_days[0]["markets"]["btc"]["news"], "direction": "down"})
+    assert [(row["entries"], row["up"]) for row in analysts(apart, now=NOW + 200)["tracks"]] == [(3, 3), (3, 2), (2, 2)]
+
+
+def test_random_days_stand_beside_the_closed_ideas(two_days):
+    doc = sd.ideas_doc(two_days, LATER, MODE)
+    found = doc["analysts"]["random_days"]
+    assert found == {"closed": 0, "mean": None, "won_percent": None}
+    assert doc["compared_with"]["random_entries"]["closed"] == 2
+
+
+def test_only_ideas_with_a_random_day_are_compared(two_days, monkeypatch):
+    days = iter([(0.2, 0.5), sd.NO_RANDOM_DAY])
+    monkeypatch.setattr(sd, "random_result", lambda *_: next(days))
+    assert analysts(two_days)["random_days"] == {"closed": 1, "mean": 0.2, "won_percent": 50.0}
+
+
+def test_the_agreement_figures(two_days):
+    found = analysts(two_days[:1], now=NOW + 200)["agreement"]
+    assert list(found) == ["days", "same", "expected_by_chance", "both_wrong", "follows_last_day", "follows_last_5_days", "failed"]
+    assert (found["days"], found["same"], found["expected_by_chance"], found["both_wrong"]) == (4, 3, 2.25, 0)
+    assert found["failed"] == {"chart": 0, "news": 0}
+    market = two_days[0]["markets"]["btc"]
+    frames = market["input"]["candles"]
+    day, five = (frames["1h"][-1][3] > frames["1h"][-25][3], frames["1d"][-1][3] > frames["1d"][-6][3])
+    only = with_outcome(two_days, "btc")
+    only[0]["markets"] = {"btc": market}
+    one = analysts(only, now=NOW + 200)["agreement"]
+    assert one["follows_last_day"] == {"chart": float(day), "news": float(day)}
+    assert one["follows_last_5_days"] == {"chart": float(five), "news": float(five)}
+    later = [only[0], {**two_days[1], "as_of": whole_hour(NOW) + 6 * DAY, "markets": {},
+                       "candles": {"btc": {str(whole_hour(NOW + 90) + 119 * HOUR): [1.0, 1.0, 1.0, 1.0, 1.0]}}}]
+    assert analysts(later)["agreement"]["both_wrong"] == 1
+    empty = analysts([{**two_days[0], "markets": {}}], now=NOW + 200)["agreement"]
+    assert empty["days"] == 0 and empty["follows_last_day"] == {"chart": None, "news": None}
+
+
+def test_a_stopped_method_is_said(two_days):
+    records = with_outcome(two_days, "btc", outcome="off", why="checkpoint")
+    doc = sd.ideas_doc([two_days[0], *records], LATER, MODE)
+    assert doc["how_it_works"][0] == sd.STOPPED and doc["how_it_works"][1:] == sd.HOW
+    assert not sa.promises(" ".join(f"{t['en']} {t['fa']}" for t in [sd.STOPPED, *sd.HOW]))
+
+
+def test_the_markets_stay_with_an_empty_analysts_record(two_days):
+    off = [{**body, "markets": {m: {**f, "outcome": "off"} for m, f in body["markets"].items()}, "baselines": []} for body in two_days]
+    doc = sd.ideas_doc(off, LATER, MODE)
+    found = doc["analysts"]
+    assert found["first_day"] is None and found["verdicts"] == found["ideas"] == found["results"] == found["sealed"] == []
+    assert found["engines_tried"] == 0 and [m["id"] for m in doc["markets"]] == sorted(sm.NAMES)
+
+
+def published(shown):
+    return shown[sd.IDEAS]["analysts"]
+
+
+def btc_of(shown):
+    return next(i for i in published(shown)["ideas"] if i["market_id"] == "btc")
+
+
+def test_a_stop_hit_is_marked_at_the_next_hourly_check_and_stays(stored, two_days):
+    idea, record = open_idea(two_days), sh.loaded(stored, KEYS)[1]
+    calm = Prices(hours_after(idea, LATER))
+    shown = run_docs(stored, SHOWN, http=calm)[2]
+    assert btc_of(shown)["seen"] is None and published(shown)["checked_at"] == sh.stamp(whole_hour(LATER))
+    assert calm.asked == [("XBTUSD", 60, 3)]
+    again = Prices()
+    run_docs(stored, SHOWN, LATER + 60, again)
+    assert again.asked == []
+    hit = Prices(hours_after(idea, LATER + HOUR, [(5, idea["stop"] * 0.99)]))
+    shown = run_docs(Hub(), SHOWN, LATER + HOUR, hit)[2]
+    mark = {"what": "stop", "at": sh.stamp(first_hour(idea["made"]) + 6 * HOUR)}
+    assert btc_of(shown)["seen"] == mark and btc_of(shown)["state"] == "running"
+    shown = run_docs(Hub(), SHOWN, LATER + 2 * HOUR, Prices(failing=True))[2]
+    assert btc_of(shown)["seen"] == mark and published(shown)["checked_at"] == sh.stamp(whole_hour(LATER + HOUR))
+    midnight = (LATER // DAY + 1) * DAY
+    code, lines, shown = run_docs(stored, SHOWN, midnight + 60, Prices(failing=True))
+    assert lines == ["suggestion documents: 2 made"] and btc_of(shown)["seen"] == mark
+    assert sh.loaded(stored, KEYS)[1] == record
+
+
+@pytest.mark.parametrize("level, what", [(("targets", 1.01), "target"), (("stop", 0.99), "stop")])
+def test_a_level_reached_before_the_entry_is_marked(stored, two_days, level, what):
+    idea = open_idea(two_days)
+    name, factor = level
+    price = (idea[name][0] if name == "targets" else idea[name]) * factor
+    away = idea["entry_high"] * 1.02
+    rows = {t: (away, away * 1.0001, away * 0.9999, away, 1.0) for t in hours_after(idea, LATER)}
+    rows[first_hour(idea["made"])] = (away, max(away, price), min(away, price), away, 1.0)
+    shown = run_docs(stored, SHOWN, http=Prices(rows))[2]
+    assert btc_of(shown)["seen"]["what"] == what
+
+
+def test_a_check_without_the_newest_hour_keeps_the_old_time(stored, two_days):
+    rows = hours_after(open_idea(two_days), LATER - HOUR)
+    shown = run_docs(stored, SHOWN, http=Prices(rows))[2]
+    assert published(shown)["checked_at"] is None and btc_of(shown)["seen"] is None
+
+
+def test_a_withdrawal_shows_at_the_next_run_without_the_record(stored, two_days):
+    ident = open_idea(two_days)["id"]
+    assert btc_of(run_docs(stored, SHOWN)[2])["state"] == "running"
+    shown = run_docs(Hub(), {**SHOWN, "SUGGESTIONS_WITHDRAWN": ident}, LATER + 60)[2]
+    assert btc_of(shown)["state"] == "withdrawn" and "targets" not in btc_of(shown)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_an_approval_taken_back_hides_the_ideas_at_once(stored, broken):
+    assert published(run_docs(stored, SHOWN)[2])["ideas"]
+    if broken:
+        stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
+    code, _, shown = run_docs(stored, ON, LATER + 60)
+    found = published(shown)
+    assert code == int(broken) and found["mode"] != "unproven" and found["ideas"] == found["verdicts"] == found["results"] == []
+    assert shown[sd.IDEAS]["markets"]
+
+
+def test_an_approval_given_shows_the_ideas_the_same_day(stored):
+    assert published(run_docs(stored, ON)[2])["ideas"] == []
+    _, lines, shown = run_docs(stored, SHOWN, LATER + 60)
+    assert lines == ["suggestion documents: 2 made"] and published(shown)["ideas"]
+
+
+def test_a_copy_from_before_this_version_still_publishes(stored, two_days):
+    old = {"day": two_days[-1]["day"], "wanted": sorted(ON), "documents": {sd.IDEAS: {"markets": [1]}}}
+    (dr.STATE / sd.STORED).write_bytes(dr.sealed(old, KEYS))
+    gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
+    assert gheymat_seal.load_published(Path("dist"), sd.IDEAS, feed_publish.SEALER) == {"markets": [1]}
+    assert run_docs(stored, SHOWN, LATER + 60)[1] == ["suggestion documents: 2 made"]
+
+
+def test_a_failing_check_only_warns(stored, monkeypatch):
+    monkeypatch.setattr(sd, "check", lambda *_: 1 / 0)
+    assert run_docs(stored, SHOWN)[:2] == (0, ["suggestion documents: 2 made",
+                                              "::warning::suggestion documents: open ideas not checked"])
+
+
+@pytest.mark.parametrize("change", ["mode", "withdrawn", "hit"])
+def test_a_rebuild_that_is_killed_still_leaves_the_change_stored(stored, two_days, monkeypatch, change):
+    idea = open_idea(two_days)
+    run_docs(stored, SHOWN)
+    switches = {"mode": ON, "withdrawn": {**SHOWN, "SUGGESTIONS_WITHDRAWN": idea["id"]}, "hit": SHOWN}[change]
+    prices = Prices(hours_after(idea, LATER + DAY, [(5, idea["stop"] * 0.99)]))
+
+    def killed(*_):
+        raise SystemExit
+
+    monkeypatch.setattr(sh, "loaded", killed)
+    with pytest.raises(SystemExit):
+        run_docs(stored, switches, LATER + DAY, prices)
+    found = sd.held(dr.STATE, KEYS)["documents"][sd.IDEAS]["analysts"]
+    if change == "mode":
+        assert found["ideas"] == found["verdicts"] == found["results"] == []
+    else:
+        btc = next(i for i in found["ideas"] if i["market_id"] == "btc")
+        assert btc["state"] == "withdrawn" if change == "withdrawn" else btc["seen"]["what"] == "stop"
+
+
+def test_a_withdrawal_is_stored_before_any_price_is_asked(stored, two_days):
+    ident = open_idea(two_days)["id"]
+    run_docs(stored, SHOWN)
+    seen = []
+
+    class Looking(Prices):
+        def get(self, url, params, timeout):
+            seen.append(sd.held(dr.STATE, KEYS)["documents"][sd.IDEAS]["analysts"]["ideas"])
+            return super().get(url, params, timeout)
+
+    run_docs(Hub(), {**SHOWN, "SUGGESTIONS_WITHDRAWN": ident}, LATER + HOUR, Looking())
+    assert [i["state"] for i in seen[0] if i["id"] == ident] == ["withdrawn"]
+
+
+def test_a_price_source_that_hangs_cannot_hold_the_step(stored, monkeypatch):
+    release = Event()
+    monkeypatch.setattr(sd, "CHECK_LIMIT", 0.05)
+
+    class Hanging(Prices):
+        def get(self, url, params, timeout):
+            release.wait(5)
+            raise requests.ConnectionError
+
+    started = monotonic()
+    code, _, shown = run_docs(stored, SHOWN, http=Hanging())
+    release.set()
+    assert code == 0 and monotonic() - started < 4 and published(shown)["checked_at"] is None
+
+
+def test_prices_are_asked_once_an_hour_also_while_the_record_is_a_day_old(stored, two_days):
+    first, again = Prices(hours_after(open_idea(two_days), LATER + DAY)), Prices()
+    assert run_docs(stored, SHOWN, LATER + DAY, first)[1] == ["suggestion documents: 2 made"]
+    _, lines, shown = run_docs(stored, SHOWN, LATER + DAY + 60, again)
+    assert lines == ["suggestion documents: 2 made"] and first.asked and again.asked == []
+    assert published(shown)["checked_at"] == sh.stamp(whole_hour(LATER + DAY))
+
+
+def test_the_step_gets_the_mode_and_the_withdrawals():
+    step = PUBLISH.split("- name: Invest documents\n")[1].split("- name: ")[0]
+    assert "SUGGESTIONS_MODE: ${{ vars.SUGGESTIONS_MODE }}\n" in step
+    assert "SUGGESTIONS_WITHDRAWN: ${{ secrets.SUGGESTIONS_WITHDRAWN }}\n" in step

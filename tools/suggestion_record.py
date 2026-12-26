@@ -19,11 +19,16 @@ import suggestion_ask as sa
 import suggestion_facts as sf
 import suggestion_history as sh
 import suggestion_market as sm
-from suggestion_score import whole_hour
+import suggestion_news as sn
+from suggestion_model import CAP_USD
+from suggestion_score import useless, whole_hour
 from times import parsed
 
-CAP_USD = 20.0
-WORST_DAY = len(sm.SOURCES) * sa.WORST_USD
+WORST_DAY = len(sm.SOURCES) * sa.CHART_WORST + sa.NEWS_WORST
+NEWS = "news"
+SIDES = {"up": "buy", "down": "sell"}
+NOT_ASKED = {"direction": "nothing", "strength": "weak", "line": None, "reasons": [], "change": None, "counts": False,
+             "why": "few headlines"}
 SETTLE = 5
 SECONDS, LONGEST_ANSWER, SHORTEST_ANSWER = 170, 150, 60
 CLAIM = Path(".suggestion-claim") / sh.CLAIM_FILE
@@ -44,14 +49,14 @@ def news_rows(env) -> list[dict]:
 
 def looked_at(code: str, found: dict, news: list[dict], now: float) -> dict:
     facts = sf.build(found)
-    body = sa.request_body(sa.input_for(code, found, facts, news, now))
+    body = sa.chart_request(sa.chart_input(code, found, facts, now))
     data, near, move = json.loads(body["messages"][0]["content"]), [(r["seen"], r["id"]) for r in news], facts["biggest_move"]
     around, second = set(sf.seen_near(near, move["from"], move["to"])), found["second"][max(found["hours"])][3]
     kept = {"facts": facts, "input": data, "input_hash": sa.digest(data),
             "times": {name: list(sm.newest(rows, sa.SHOWN[name])) for name, rows in sm.frames(found).items()},
             "daily": [[t, round(c[3], facts["decimals"])] for t, c in sm.newest(found["days"], sm.LIMITS["whole_days"]).items()],
             "second_gap_percent": round(100 * (facts["price"] / second - 1), 4),
-            "news": [{k: r[k] for k in ("id", "seen", "en", "fa")} for r in news if r["id"] in around],
+            "move_news": [{k: r[k] for k in ("id", "seen", "en", "fa")} for r in news if r["id"] in around],
             "checks": sf.checks(found, near)}
     return {"body": body, "kept": kept,
             "simple": {name: sh.simple_idea(name, code, found["days"], facts["price"], now) for name in sh.BASELINES},
@@ -83,20 +88,92 @@ def sealed_idea(idea: dict, input_hash: str) -> dict:
     return {**full, "id": proof[:16], "hash": proof}
 
 
-def judged(code: str, ready: dict, answer: dict | None, skipped: str, made: float) -> dict:
+def news_day(env, http, now: float) -> tuple[dict, dict | None]:
+    try:
+        found = sn.gather(env, lambda: http, now)
+        body = sa.news_request(sa.news_input(found["headlines"], found["calendar"]))
+    except Exception as e:
+        return {"why": type(e).__name__, "no_data": True, "cost": 0.0}, None
+    sent = json.loads(body["messages"][0]["content"])
+    ids = {line[0] for line in sent["headlines"]}
+    rows = [h for h in found["headlines"] if h["id"] in ids]
+    kept = {"input": sent, "outlets": {h["id"]: h["outlet"] for h in rows}, "links": {h["id"]: h["url"] for h in rows},
+            "times": {h["id"]: h["at"] for h in rows}, "state_media": [h["id"] for h in rows if h["state_media"]],
+            **{k: found[k] for k in ("no_data", "dropped_price_titles", "sources_answered")}, "cost": 0.0}
+    enough = len(rows) >= sn.AGREEMENT["min_headlines"]
+    return kept, body if enough else None
+
+
+def answered(answer: dict, ids: set[str], allowed: set[str], outlets: dict | None = None, code: str | None = None) -> dict:
+    if answer["reply"] is None:
+        return {"failed": answer["stop"]}
+    try:
+        found = sa.checked(answer["reply"].get(code) if code else answer["reply"], ids, allowed)
+        return found if "failed" in found else sa.counted(found, outlets)
+    except Exception as e:
+        return {"failed": type(e).__name__}
+
+
+def chart_view(kept: dict, answer: dict) -> dict:
+    data = kept["input"]
+    return {**answered(answer, set(data["facts"]), sa.chart_numbers(data)), "usage": answer["usage"], "reply": answer["reply"],
+            "stop": answer["stop"], "answered_by": answer["model"]}
+
+
+def news_view(code: str, news: dict, answer: dict | None) -> dict:
+    if answer is None:
+        return NOT_ASKED
+    data = news["input"]
+    ids = {line[0] for line in (*data["headlines"], *data["calendar"])}
+    outlets = {ident: name for ident, name in news["outlets"].items() if ident not in news["state_media"]}
+    return answered(answer, ids, sa.news_numbers(data), outlets, code)
+
+
+def decide(code: str, views: tuple[dict, dict], facts: dict, made: float, is_open: bool) -> dict:
+    chart, news = views
+    failed = [view["failed"] for view in views if "failed" in view]
+    if failed:
+        return {"outcome": "failed", "why": failed[0]}
+    if not (chart["counts"] and news["counts"]):
+        return {"outcome": "quiet", "why": news.get("why")}
+    if chart["direction"] != news["direction"]:
+        return {"outcome": "disagree", "why": None}
+    idea = sh.levels(code, SIDES[chart["direction"]], facts["price"], facts["atr_day"], made)
+    if idea is None:
+        return {"outcome": "no_room", "why": None}
+    return {"outcome": "still_open", "why": None} if is_open else {"outcome": "idea", "why": None, "idea": idea}
+
+
+def judged(code: str, ready: dict, news: dict, replies: dict, made: float, is_open: bool) -> dict:
+    out = ready["kept"]
+    views = chart_view(out, replies[code]), news_view(code, news, replies.get(NEWS))
+    verdict = decide(code, views, out["facts"], made, is_open)
+    if "idea" in verdict:
+        verdict["idea"] = sealed_idea(verdict["idea"], sa.digest([out["input"], news["input"]]))
+    return {**out, **verdict, "chart": views[0], "news": views[1], "cost": replies[code]["cost"]}
+
+
+def market_day(code: str, ready: dict, news: dict, replies: dict, skipped: tuple, made: float, is_open: bool) -> dict:
     if "kept" not in ready:
         return {"outcome": "source problem", "why": ready["why"], "cost": 0.0}
-    out = ready["kept"]
-    if answer is None:
-        return {**out, "outcome": skipped, "cost": 0.0}
-    try:
-        verdict = sa.checked(code, answer, out["input"], out["facts"], made)
-        if "idea" in verdict:
-            verdict["idea"] = sealed_idea(verdict["idea"], out["input_hash"])
-    except Exception as e:
-        verdict = {"outcome": "dropped", "why": type(e).__name__}
-    return {**out, **verdict, "cost": answer["cost"], "usage": answer["usage"], "reply": answer["reply"], "stop": answer["stop"],
-            "answered_by": answer["model"]}
+    if code not in replies:
+        return {**ready["kept"], "outcome": skipped[0], "why": skipped[1], "cost": 0.0}
+    return judged(code, ready, news, replies, made, is_open)
+
+
+def skipped_for(key, stopped: bool, no_data: bool, room: bool) -> tuple[str, str | None] | None:
+    if not key or stopped:
+        return "off", "checkpoint" if stopped else None
+    if no_data:
+        return "no_data", None
+    return None if room else ("cap", None)
+
+
+def asked_at_once(http, key: str, calls: dict, wait: float) -> dict:
+    def one(name: str) -> dict:
+        return sa.ask(http, key, calls[name], wait, sa.NEWS_WORST if name == NEWS else sa.CHART_WORST)
+
+    return at_once(one, list(calls))
 
 
 def simple_ideas(ready: dict[str, dict], tracks: dict[str, dict]) -> list[dict]:
@@ -123,33 +200,40 @@ def scored(records: list[dict], own: list[dict], candles: dict, as_of: int) -> t
 
 def build(env, http, records: list[dict], claimed: list[str], clock, now: float) -> dict:
     today, as_of, own = sh.day_of(now), whole_hour(now), sh.current(records, sa.ENGINE)
-    news = news_rows(env)
-    ready = at_once(lambda code: prepared(http, code, news, now), list(sm.SOURCES))
+    rows = news_rows(env)
+    with ThreadPoolExecutor(1) as side:
+        headlines = side.submit(news_day, env, http, now)
+        ready = at_once(lambda code: prepared(http, code, rows, now), list(sm.SOURCES))
+        news, news_body = headlines.result()
     known = sh.known_candles(records)
     last = records[-1]["as_of"] if records else as_of
     fresh = {code: sh.new_candles(one["hours"], known.get(code, {}), last) for code, one in ready.items()}
-    candles = {code: {**rows, **known.get(code, {})} for code, rows in fresh.items()}
+    candles = {code: {**found, **known.get(code, {})} for code, found in fresh.items()}
     settled, track, simple = scored(records, own, candles, as_of)
     body = {"day": today, "as_of": as_of, "engine": sa.ENGINE, "model": sa.MODEL, "prompt": sa.PROMPT_ID, "rules": sa.rules_id(),
-            "candles": {code: rows for code, rows in fresh.items() if rows}, "settled": settled,
+            "candles": {code: found for code, found in fresh.items() if found}, "settled": settled,
             "gate": sh.gate_of(own, track, candles, now), "baselines": simple_ideas(ready, simple),
             "withdrawn": withdrawn(env, records), "lost": sh.lost_days(records, claimed, today), "past": [test for one in ready.values() for test in one.get("past", [])]}
-    busy = sh.busy(track)
-    wanted = {code: one["body"] for code, one in ready.items() if "body" in one and code not in busy}
+    calls = {code: one["body"] for code, one in ready.items() if "body" in one}
+    if calls and news_body:
+        calls[NEWS] = news_body
     key = env.get("ANTHROPIC_API_KEY")
     wait = min(LONGEST_ANSWER, SECONDS - (clock() - now))
-    room = sh.spent(records, claimed, today, WORST_DAY) + len(wanted) * sa.WORST_USD <= CAP_USD
-    skipped = "off" if not key else "cap" if not room else "no time"
-    replies = at_once(lambda code: sa.ask(http, key, wanted[code], wait),
-                      list(wanted) if key and room and wait >= SHORTEST_ANSWER else [])
-    made = clock()
-    markets = {code: judged(code, one, replies.get(code), "open" if code in busy else skipped, made) for code, one in ready.items()}
-    return {**body, "made": made, "markets": markets, "cost": sum(found["cost"] for found in markets.values())}
+    room = sh.spent(records, claimed, today, WORST_DAY) + WORST_DAY <= CAP_USD
+    stopped = bool(own) and useless(track["ideas"], track["results"], own[0]["made"])
+    skipped = skipped_for(key, stopped, news["no_data"], room)
+    replies = asked_at_once(http, key, {} if skipped or wait < SHORTEST_ANSWER else calls, wait)
+    made, busy = clock(), sh.busy(track)
+    markets = {code: market_day(code, one, news, replies, skipped or ("no time", None), made, code in busy) for code, one in ready.items()}
+    if NEWS in replies:
+        news = {**news, **{k: replies[NEWS][k] for k in ("reply", "usage", "stop", "cost")}}
+    cost = sum(found["cost"] for found in markets.values()) + news["cost"]
+    return {**body, "made": made, "news": news, "markets": markets, "cost": cost}
 
 
 def counts(body: dict) -> str:
     outcomes = [found["outcome"] for found in body["markets"].values()]
-    return (f"markets {len(outcomes)}, without prices {outcomes.count('source problem')}, no answer {outcomes.count('no answer')}")
+    return (f"markets {len(outcomes)}, without prices {outcomes.count('source problem')}, no answer {outcomes.count('failed')}")
 
 
 def claimed_with(hub: dr.GitHub, ident: str) -> list[dict]:
