@@ -80,7 +80,7 @@ def test_every_section_is_published(tmp_path):
     run(tmp_path, docs, Session())
     doc, found = docs[im.DOCUMENT], rows(docs)
     assert list(found) == ["gold", "silver", "brent", "eurusd", "gbpusd", "usdjpy", "gbpjpy"]
-    assert found["gold"] == {"id": "gold", "group": "metals", "kind": "futures", "price": 3636.99,
+    assert found["gold"] == {"id": "gold", "group": "metals", "kind": "spot", "price": 3636.99,
                              "price_at": "2026-12-23T17:00:00Z", "decimals": 2, "change_percent": 0.83,
                              "daily": {"t": ["2026-12-21T00:00:00Z", "2026-12-22T00:00:00Z"], "c": [3600.0, 3610.0]},
                              "credit": "metals"}

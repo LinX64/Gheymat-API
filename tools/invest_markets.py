@@ -133,7 +133,7 @@ def gold_market(state: dict, load, moment: datetime) -> list[dict]:
         closes = {p["date"]: p["price"] for p in history if GOLD_RANGE[0] <= p.get("price", 0) <= GOLD_RANGE[1]}
         previous, points = closed(closes, quote["asOf"])
         previous = previous and previous * quote["price"] / ours
-    return [market("gold", "metals", "futures", quote["price"], quote["asOf"], "metals", previous, points)]
+    return [market("gold", "metals", "spot", quote["price"], quote["asOf"], "metals", previous, points)]
 
 
 def metal_rows(load) -> list[dict]:
@@ -157,7 +157,7 @@ def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
         closes = state.get("closes", {}).get(row["code"], {})
         if recent(row["asOf"], moment, METAL_MAX_AGE):
             previous, points = closed(closes, row["asOf"])
-            found.append(market(row["code"], "metals", "futures", row["price"], row["asOf"], "metals", previous, points))
+            found.append(market(row["code"], "metals", "spot", row["price"], row["asOf"], "metals", previous, points))
     return found
 
 
@@ -170,7 +170,7 @@ def energy_markets(series: dict, load, moment: datetime) -> list[dict]:
         if not points or points[-1][0] != row["asOf"][:10]:
             points = []
         previous = points[-2][1] if len(points) >= 2 else None
-        found.append(market(row["code"], "energy", "futures", row["price"], row["asOf"], "energy", previous, points))
+        found.append(market(row["code"], "energy", "spot", row["price"], row["asOf"], "energy", previous, points))
     return found
 
 
