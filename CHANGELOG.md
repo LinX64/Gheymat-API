@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.3.0 (2026-12-26)
+
+More real market data for the Invest tab. Installed apps keep working and need no update.
+
+- A new feed document has metals, energy, currency pairs, currency strength, the crypto fear and greed index, and the dates of central bank meetings and US reports. Each value names its source.
+- Metal prices seen while the market is closed keep the date of the last session. Daily closes for silver, platinum, palladium and copper are recorded from this release on, so their change and chart start a few days later.
+- Energy prices keep 400 days of history.
+- `INVEST_MARKETS_SHOW` turns the document on and off. When it is off, the document is removed.
+
 ## 3.2.4 (2026-12-26)
 
 Optional two-step sign-in for the website dashboard. Installed apps keep working and need no update.
