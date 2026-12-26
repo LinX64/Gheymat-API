@@ -312,6 +312,11 @@ def test_an_empty_record_publishes_nothing(stored):
     assert run_docs(Hub(), ON) == (0, ["suggestion documents: 0 made"], {})
 
 
+def test_the_copy_is_made_without_a_restored_state_folder(stored):
+    dr.STATE.rmdir()
+    assert run_docs(stored, ON)[1] == ["suggestion documents: 2 made"]
+
+
 def test_a_broken_copy_never_stops_the_prices_and_is_replaced(stored, monkeypatch, capsys):
     (dr.STATE / sd.STORED).write_bytes(b"broken")
     gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
@@ -334,11 +339,11 @@ def test_the_documents_belong_to_the_first_version_only():
     assert not names & set(verify_sealed.relative_logicals(["ai"], {"usd"}))
 
 
-def test_the_step_runs_after_the_prices_and_cannot_fail_the_run():
+def test_the_step_runs_before_the_prices_and_cannot_fail_the_run():
     step = PUBLISH.split("- name: Invest documents\n")[1].split("- name: ")[0]
     assert "continue-on-error: true\n" in step and "run: timeout 12 python tools/suggestion_docs.py\n" in step
     assert "ANTHROPIC" not in step and "SIGNING" not in step and all(f"{name}: ${{{{ vars.{name} }}}}\n" in step for name in sd.SWITCHES.values())
-    order = [PUBLISH.index(f"- name: {name}\n") for name in ("Publish prices", "Invest documents", "Save feed state")]
+    order = [PUBLISH.index(f"- name: {name}\n") for name in ("Restore feed state", "Invest documents", "Publish prices", "Save feed state")]
     assert order == sorted(order)
 
 

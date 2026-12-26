@@ -296,6 +296,7 @@ def main(env=None, log=print, now=None, hub=None) -> int:
     try:
         _, records = sh.loaded(hub or dr.GitHub(env), keys)
         body = {"day": max((r["day"] for r in records), default=None), "wanted": wanted, "documents": documents(env, records, now)}
+        path.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(path, dr.sealed(body, keys))
     except Exception as e:
         log(f"::warning::suggestion documents: not made ({type(e).__name__})")
