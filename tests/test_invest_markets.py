@@ -229,12 +229,41 @@ def test_a_weekday_holiday_adds_no_flat_close(tmp_path):
     silver, closes = silver_run(tmp_path, 21, 41.0, at(21))
     assert silver["price_at"] == "2026-12-18T10:00:00Z" and silver["change_percent"] == 2.5
     silver, closes = silver_run(tmp_path, 22, 42.0, at(22))
-    assert list(closes) == ["2026-12-17", "2026-12-18", "2026-12-22"] and silver["change_percent"] == 2.44
+    assert list(closes) == ["2026-12-17", "2026-12-18", "2026-12-22"] and "change_percent" not in silver
 
 
 def test_a_price_first_seen_on_a_saturday_belongs_to_friday(tmp_path):
     silver, closes = silver_run(tmp_path, 19, 41.0, at(19))
     assert silver["price_at"] == "2026-12-18T22:00:00Z" and list(closes) == ["2026-12-18"]
+
+
+def test_the_last_friday_price_first_seen_on_saturday_replaces_the_friday_close(tmp_path):
+    silver_run(tmp_path, 17, 40.0, at(17))
+    silver_run(tmp_path, 18, 41.0, at(18))
+    silver, closes = silver_run(tmp_path, 19, 41.5, at(19))
+    assert silver["price_at"] == "2026-12-18T22:00:00Z" and silver["change_percent"] == 3.75
+    assert closes == {"2026-12-17": 40.0, "2026-12-18": 41.5}
+
+
+def test_christmas_and_its_weekend_belong_to_the_last_session(tmp_path):
+    silver_run(tmp_path, 24, 43.0, at(24))
+    silver_run(tmp_path, 25, 43.5, at(25))
+    silver, closes = silver_run(tmp_path, 26, 43.5, at(26))
+    assert silver["price_at"] == "2026-12-24T22:00:00Z" and closes == {"2026-12-24": 43.5}
+    silver, _ = silver_run(tmp_path, 28, 44.0, at(28))
+    assert silver["change_percent"] == 1.15
+
+
+@pytest.mark.parametrize(("stamp", "expected"), [
+    ("2026-12-18T21:59:00Z", "2026-12-18T21:59:00Z"),
+    ("2026-12-18T23:30:00Z", "2026-12-18T22:00:00Z"),
+    ("2026-12-20T22:59:00Z", "2026-12-18T22:00:00Z"),
+    ("2026-12-20T23:30:00Z", "2026-12-20T23:30:00Z"),
+    ("2027-06-12T04:30:00Z", "2027-06-11T21:00:00Z"),
+    ("2027-01-01T04:30:00Z", "2026-12-31T22:00:00Z"),
+])
+def test_prices_seen_while_closed_get_the_last_session_end(stamp, expected):
+    assert im.traded_at(stamp) == expected
 
 
 def test_times_follow_summer_time():

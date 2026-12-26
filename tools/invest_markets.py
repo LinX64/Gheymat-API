@@ -25,7 +25,9 @@ METAL_MAX_AGE = timedelta(days=4)
 ENERGY_MAX_AGE = timedelta(days=14)
 FOREX_MAX_AGE = timedelta(days=7)
 MOOD_MAX_AGE = timedelta(hours=48)
-CLOSE_GAP_DAYS = 4
+NEW_YORK = ZoneInfo("America/New_York")
+CLOSED_DAYS = {(1, 1), (12, 25)}
+CLOSING_HOUR, REOPENING_HOUR = 17, 18
 CLOCK_SKEW = timedelta(hours=1)
 GOLD_FETCH_AGE = timedelta(hours=2)
 GOLD_RANGE = (500, 20000)
@@ -89,21 +91,31 @@ def recent(stamp: str, moment: datetime, limit: timedelta) -> bool:
     return -CLOCK_SKEW <= moment - parsed(stamp) <= limit
 
 
-def weekend(day: str) -> bool:
-    return date.fromisoformat(day).weekday() >= 5
+def shut(day: date) -> bool:
+    return day.weekday() >= 5 or (day.month, day.day) in CLOSED_DAYS
+
+
+def open_day(day: date) -> date:
+    while shut(day):
+        day -= timedelta(days=1)
+    return day
 
 
 def session_day(stamp: str) -> date:
-    day = date.fromisoformat(stamp[:10])
-    return day - timedelta(days=max(0, day.weekday() - 4))
+    return open_day(date.fromisoformat(stamp[:10]))
 
 
-def weekday_before(day: date) -> date:
-    return day - timedelta(days=3 if day.weekday() == 0 else 1)
+def session_before(day: date) -> date:
+    return open_day(day - timedelta(days=1))
 
 
-def session_end(stamp: str) -> str:
-    return iso(datetime.fromisoformat(f"{session_day(stamp)}T17:00").replace(tzinfo=ZoneInfo("America/New_York")))
+def traded_at(stamp: str) -> str:
+    local = parsed(stamp).astimezone(NEW_YORK)
+    day = local.date() + timedelta(days=local.hour >= REOPENING_HOUR)
+    if not shut(day):
+        return stamp
+    last = open_day(day)
+    return iso(datetime(last.year, last.month, last.day, CLOSING_HOUR, tzinfo=NEW_YORK))
 
 
 def first_seen(state: dict, code: str, price: float, stamp: str) -> str:
@@ -111,7 +123,7 @@ def first_seen(state: dict, code: str, price: float, stamp: str) -> str:
     last = seen.get(code)
     if last and last[0] == price:
         return last[1]
-    at = session_end(stamp) if not last and weekend(stamp[:10]) else stamp
+    at = traded_at(stamp)
     seen[code] = [price, at]
     return at
 
@@ -148,8 +160,9 @@ def market(ident: str, group: str, kind: str, price: float, price_at: str, credi
 
 def closed(closes: dict, price_at: str) -> tuple[float | None, list]:
     day = session_day(price_at)
-    points = sorted((d, v) for d, v in closes.items() if d < day.isoformat() and not weekend(d))[-KEPT_DAYS:]
-    if points and (day - date.fromisoformat(points[-1][0])).days <= CLOSE_GAP_DAYS:
+    points = sorted((d, v) for d, v in closes.items() if date.fromisoformat(d) < day and not shut(date.fromisoformat(d)))
+    points = points[-KEPT_DAYS:]
+    if points and points[-1][0] == session_before(day).isoformat():
         return points[-1][1], points
     return None, points
 
@@ -163,10 +176,9 @@ def gold_market(state: dict, load, moment: datetime) -> list[dict]:
     if ours and abs(ours / quote["price"] - 1) <= GOLD_AGREEMENT:
         history = (load("v1/history/ounce") or {}).get("points", [])
         closes = {p["date"]: p["price"] for p in history if GOLD_RANGE[0] <= p.get("price", 0) <= GOLD_RANGE[1]}
-        _, points = closed(closes, quote["asOf"])
+        last, points = closed(closes, quote["asOf"])
         fetched = "fetched" in quote and recent(quote["fetched"], moment, GOLD_FETCH_AGE)
-        if fetched and points and points[-1][0] == weekday_before(session_day(quote["asOf"])).isoformat():
-            previous = points[-1][1] * quote["price"] / ours
+        previous = last * quote["price"] / ours if last and fetched else None
     return [market("gold", "metals", "spot", quote["price"], quote["asOf"], "metals", previous, points)]
 
 
