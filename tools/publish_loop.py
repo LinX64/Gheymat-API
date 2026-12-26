@@ -15,6 +15,7 @@ import cadence
 import deploy_times
 import fcm_hint
 import live_notify
+import run_report
 import split_checks
 from times import STAMP
 from values import is_number
@@ -180,6 +181,10 @@ class Env:
         temp.write_text(text)
         os.replace(temp, target)
 
+    def append_text(self, path, text):
+        with Path(path).open("a", encoding="utf-8") as handle:
+            handle.write(text)
+
 
 def make_poll(failures):
     state = {}
@@ -277,6 +282,9 @@ class Loop:
     push_timed_out = False
     save_warned = False
     site_seconds = 0
+    live_after = 0
+    counts = (None, None)
+    summary_started = False
 
     def __init__(self, env, environ, poll, python="python", mirror=False, sync_factory=None):
         self.env = env
@@ -331,6 +339,26 @@ class Loop:
 
     def say_err(self, line):
         self.env.emit_err(self.mask(line))
+
+    @contextlib.contextmanager
+    def group(self, title):
+        self.say(f"::group::{title}")
+        try:
+            yield
+        finally:
+            self.say("::endgroup::")
+
+    def report(self, now, code, reached, pages):
+        rates, changed = self.counts
+        self.say(run_report.headline(self.iteration, code, reached, self.live_after, rates, changed, pages))
+        path = self.environ.get("GITHUB_STEP_SUMMARY", "")
+        if not path:
+            return
+        row = run_report.summary_row(
+            self.iteration, self.clock(now), code, reached, self.live_after, rates, changed, pages)
+        with contextlib.suppress(OSError):
+            self.env.append_text(path, row if self.summary_started else run_report.SUMMARY_HEAD + row)
+            self.summary_started = True
 
     def choice(self, name, options, default):
         value = self.environ.get(name, "")
@@ -595,12 +623,14 @@ class Loop:
 
     def build(self):
         self.split = None
+        self.counts = (None, None)
         if not self.have_dist:
             return 91
         self.env.clear_top("dist", KEPT_IN_DIST)
         self.env.touch("dist/.nojekyll")
         code = self.run_visible(self.snapshot_argv("--split-check"), *BUILD_SECRETS)
         self.split = split_checks.found(self.output)
+        self.counts = run_report.counts(self.output)
         if code == 0:
             code = self.verify_dist()
         return code
@@ -835,6 +865,7 @@ class Loop:
                 self.slow_pending = False
             if self.store_mode == "on":
                 self.store_failures = 0 if store_ok else self.store_failures + 1
+        self.live_after = self.env.now() - now
         if pages_run or self.store_active():
             self.env.rmtree("site")
         outcome = self.publish_github(now)
@@ -895,6 +926,15 @@ class Loop:
             self.red = True
             self.alert(ALERT_BUILD, "Restore, build or the GitHub publish has failed 5 times in a row.")
 
+    def prepare(self, now):
+        if self.want_fetch:
+            self.restore()
+        self.clean = False
+        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
+        if slow_first and self.have_dist:
+            self.run_slow_lane(now)
+        return slow_first, self.build()
+
     def run_iteration(self, now, mark):
         self.iteration += 1
         self.force = False
@@ -903,13 +943,8 @@ class Loop:
         outcome = ""
         failures_before = self.failures
         nothing_before = self.nothing
-        if self.want_fetch:
-            self.restore()
-        self.clean = False
-        slow_first = self.fresh_restore or (self.force_slow and not cadence.in_day_window(now))
-        if slow_first and self.have_dist:
-            self.run_slow_lane(now)
-        code = self.build()
+        with self.group(f"Publish {self.iteration}: build details"):
+            slow_first, code = self.prepare(now)
         if code == 0:
             self.clean = True
             cf_ok, store_ok, outcome = self.publish_channels(now, self.env.now() - now)
@@ -917,6 +952,7 @@ class Loop:
             self.note_build_failure(code)
         gh_ok = outcome == "ok"
         published = store_ok or cf_ok or gh_ok
+        self.report(now, code, cf_ok or store_ok, outcome)
         app_published = self.app_updated(cf_ok, store_ok, gh_ok)
         self.fast_ok = app_published
         if app_published:
@@ -931,9 +967,10 @@ class Loop:
         self.plan_retry(app_published, published, failures_before, nothing_before)
         self.last_publish = now
         if code == 0 and not self.force:
-            if not slow_first and self.run_slow_lane(now):
-                self.force = True
-            self.refresh_news()
+            with self.group(f"Publish {self.iteration}: history and news"):
+                if not slow_first and self.run_slow_lane(now):
+                    self.force = True
+                self.refresh_news()
         self.raise_alarms()
         if self.nothing >= 5:
             self.say("::error::Nothing could be published 5 times in a row")
