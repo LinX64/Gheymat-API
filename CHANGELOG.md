@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.3.1 (2026-12-27)
+
+More reliable Invest and news documents, and more car specs. Installed apps keep working and need no update.
+
+- A new daily Invest document goes out with the next price build. It no longer waits for the half-hourly documents.
+- The news overview keeps its valid points when one point is rejected, and the log says why a summary was rejected.
+- Daily closes for silver, platinum, palladium and copper are restored from the published document when the saved state is lost.
+- Specs for 80 more cars.
+
 ## 3.3.0 (2026-12-26)
 
 More real market data for the Invest tab. Installed apps keep working and need no update.
