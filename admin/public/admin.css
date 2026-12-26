@@ -50,7 +50,8 @@ button.acRow:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .in .api.acct #acDash>.mgBare{text-align:start}
 #dlg .mgWho{font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .mgGive{margin-bottom:12px}
-.mgOut{min-height:44px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--sec);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.api.acct .acFoot>.mgOut{margin-inline:0 -16px}
+.mgOut{flex:none;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--sec);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
 .mgOut:hover{color:var(--ink)}
 .mgOut:focus-visible,.mgSign .mgIn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .mgWarn{margin:0 0 16px;text-align:center;font-size:15px;color:var(--sec)}
@@ -59,3 +60,4 @@ button.acRow:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .mgSign label{font-size:14px;color:var(--sec)}
 .mgSign .mgIn{width:100%;min-height:56px;padding:0 18px;border:0;border-radius:20px;background:var(--inner);color:var(--ink);font:inherit;font-size:24px}
 .mgSign .btn{width:100%}
+.mgSign .acFoot{justify-content:center!important}
