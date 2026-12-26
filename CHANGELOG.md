@@ -1,10 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The Telegram channel uses the same name as the app, Gheymat AI, and the name is set together with the description.
+
 ## 3.2.3 (2026-12-26)
 
 Clearer publish runs and small admin panel fixes. Installed apps keep working and need no update.
 
-- The Telegram channel uses the same name as the app, Gheymat AI, and the name is set together with the description.
 - A publish run shows one clear line for each publish, folds the details, and has a table on the run page. Runs in the list say what they do.
 - The daily report keeps 4 backup timers instead of 28. The scheduler starts it.
 - Pull request checks finish sooner: the mail tests no longer wait in real time.
