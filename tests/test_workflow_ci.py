@@ -8,7 +8,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
 MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest\.config\.mjs|"
-            r"(scheduler|giveaway)/index\.js|account-mail/(index|template|users)\.js|"
+            r"(scheduler|giveaway|status)/index\.js|account-mail/(index|template|users)\.js|"
             r"admin/(index|access|ledger|totp)\.js|admin/public/(view|icons)\.js")
 UNMEASURED = {"account-mail/entry.js", "admin/public/app.js", "admin/public/signin.js", "admin/scripts/qr.mjs", "admin/scripts/setup.mjs"}
 
@@ -56,7 +56,7 @@ def test_every_code_file_is_in_a_measured_place():
     assert {name for name in code if not re.fullmatch(MEASURED, name)} == UNMEASURED
 
 
-@pytest.mark.parametrize("worker", ["scheduler", "giveaway"])
+@pytest.mark.parametrize("worker", ["scheduler", "giveaway", "status"])
 def test_a_node_worker_requires_line_coverage_of_its_source_file(worker):
     assert (f"run: node --test --experimental-test-coverage --test-coverage-include={worker}/index.js "
             f"--test-coverage-lines=80 {worker}/test/*.test.js\n") in TEXT

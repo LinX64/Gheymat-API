@@ -1,0 +1,72 @@
+{
+  "services": [
+    {
+      "id": "prices",
+      "name": {"en": "App prices", "fa": "قیمت‌های اپ", "de": "App-Preise", "tr": "Uygulama fiyatları"},
+      "endpoints": [
+        {"id": "price-feed", "name": {"en": "Price feed", "fa": "فید قیمت‌ها", "de": "Preis-Feed", "tr": "Fiyat akışı"}, "method": "GET", "path": "/versions.json", "url": "https://api.gheymatapp.com/versions.json", "status": 200, "type": "json", "feed": true}
+      ]
+    },
+    {
+      "id": "data-api",
+      "name": {"en": "Data API", "fa": "API داده", "de": "Daten-API", "tr": "Veri API'si"},
+      "endpoints": [
+        {"id": "rates", "name": {"en": "Rates", "fa": "نرخ‌ها", "de": "Kurse", "tr": "Kurlar"}, "method": "GET", "path": "/v1/rates", "url": "https://data.gheymatapp.com/v1/rates", "status": 401, "type": "json", "keyed": true},
+        {"id": "rate", "name": {"en": "Single rate", "fa": "یک نرخ", "de": "Einzelner Kurs", "tr": "Tek kur"}, "method": "GET", "path": "/v1/rates/{code}", "url": "https://data.gheymatapp.com/v1/rates/usd", "status": 401, "type": "json", "keyed": true},
+        {"id": "history", "name": {"en": "History", "fa": "تاریخچه", "de": "Verlauf", "tr": "Geçmiş"}, "method": "GET", "path": "/v1/history/{code}", "url": "https://data.gheymatapp.com/v1/history/usd", "status": 401, "type": "json", "keyed": true},
+        {"id": "forecast", "name": {"en": "Forecast", "fa": "پیش‌بینی", "de": "Prognose", "tr": "Tahmin"}, "method": "GET", "path": "/v1/forecast/{code}", "url": "https://data.gheymatapp.com/v1/forecast/usd", "status": 401, "type": "json", "keyed": true},
+        {"id": "spec", "name": {"en": "API description", "fa": "توضیحات API", "de": "API-Beschreibung", "tr": "API açıklaması"}, "method": "GET", "path": "/v1/openapi.json", "url": "https://data.gheymatapp.com/v1/openapi.json", "status": 200, "type": "json"}
+      ]
+    },
+    {
+      "id": "ask-help",
+      "name": {"en": "Ask and Help", "fa": "پرسش و راهنما", "de": "Fragen und Hilfe", "tr": "Soru ve yardım"},
+      "endpoints": [
+        {"id": "ask", "name": {"en": "Ask", "fa": "پرسش", "de": "Fragen", "tr": "Soru"}, "method": "POST", "path": "/v1/ask", "url": "https://api.gheymatapp.com/v1/ask", "status": 405, "type": "json"},
+        {"id": "help", "name": {"en": "Help", "fa": "راهنما", "de": "Hilfe", "tr": "Yardım"}, "method": "POST", "path": "/v1/help", "url": "https://api.gheymatapp.com/v1/help", "status": 405, "type": "json"}
+      ]
+    },
+    {
+      "id": "accounts",
+      "name": {"en": "Accounts and email", "fa": "حساب‌ها و ایمیل", "de": "Konten und E-Mail", "tr": "Hesaplar ve e-posta"},
+      "endpoints": [
+        {"id": "account", "name": {"en": "Account", "fa": "حساب کاربری", "de": "Konto", "tr": "Hesap"}, "method": "GET", "path": "/v1/account", "url": "https://data.gheymatapp.com/v1/account", "status": 403, "type": "json"},
+        {"id": "account-verify", "name": {"en": "Email confirmation", "fa": "تأیید ایمیل", "de": "E-Mail-Bestätigung", "tr": "E-posta doğrulama"}, "method": "POST", "path": "/v1/account/verify", "url": "https://api.gheymatapp.com/v1/account/verify", "status": 405, "type": "json"},
+        {"id": "account-reset", "name": {"en": "Password reset", "fa": "بازنشانی رمز عبور", "de": "Passwort zurücksetzen", "tr": "Şifre sıfırlama"}, "method": "POST", "path": "/v1/account/reset", "url": "https://api.gheymatapp.com/v1/account/reset", "status": 405, "type": "json"}
+      ]
+    },
+    {
+      "id": "checkout",
+      "name": {"en": "Checkout", "fa": "پرداخت", "de": "Bezahlung", "tr": "Ödeme"},
+      "endpoints": [
+        {"id": "checkout-start", "name": {"en": "Start checkout", "fa": "شروع پرداخت", "de": "Bezahlung starten", "tr": "Ödemeyi başlatma"}, "method": "POST", "path": "/v1/checkout", "url": "https://data.gheymatapp.com/v1/checkout", "status": 403, "type": "json"}
+      ]
+    },
+    {
+      "id": "website",
+      "name": {"en": "Website", "fa": "وب‌سایت", "de": "Website", "tr": "Web sitesi"},
+      "endpoints": [
+        {"id": "home", "name": {"en": "Home page", "fa": "صفحهٔ اصلی", "de": "Startseite", "tr": "Ana sayfa"}, "method": "GET", "path": "/", "url": "https://gheymatapp.com/", "status": 200, "type": "html"},
+        {"id": "contact", "name": {"en": "Contact form", "fa": "فرم تماس", "de": "Kontaktformular", "tr": "İletişim formu"}, "method": "POST", "path": "/api/contact", "url": "https://gheymatapp.com/api/contact", "status": 405, "type": "json"},
+        {"id": "live-rates", "name": {"en": "Live website prices", "fa": "قیمت‌های زندهٔ وب‌سایت", "de": "Live-Preise der Website", "tr": "Web sitesinin canlı fiyatları"}, "method": "GET", "path": "/live/rates.json", "url": "https://gheymatapp.com/live/rates.json", "status": 200, "type": "json"}
+      ]
+    }
+  ],
+  "internal": [
+    {"route": "data.gheymatapp.com/v1/checkout/claim", "reason": "Last step of a checkout; checked through /v1/checkout."},
+    {"route": "data.gheymatapp.com/v1/stripe/webhook", "reason": "Called only by the payment provider."},
+    {"route": "data.gheymatapp.com/v1/account/trial", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/key", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/link", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/ips", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/billing", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/2fa/start", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/2fa/key", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/2fa/confirm", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/2fa/check", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/2fa/recover", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "data.gheymatapp.com/v1/account/2fa/off", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "admin.gheymatapp.com", "reason": "Internal tool, not used by customers."},
+    {"route": "gheymatapp.com/live/status.json", "reason": "The status document itself."}
+  ]
+}
