@@ -268,12 +268,13 @@ def held(state_dir, keys) -> dict:
         return {"day": None, "wanted": [], "documents": {}}
 
 
-def publish(out: Path, state_dir, write, sealer) -> None:
+def publish(out: Path, state_dir, write, sealer, load=None) -> None:
     copy = held(state_dir or "", state_keys(os.environ))
     made = copy["documents"] if copy["day"] and copy["day"] >= sh.day_of(time.time() - DAY - 6 * HOUR) else {}
     for name in SWITCHES:
         if name in made:
-            write(name, made[name])
+            if load is None or load(name) != made[name]:
+                write(name, made[name])
         else:
             for path in (name, *([sealer.opaque_path(name)] if sealer else [])):
                 (out / path).unlink(missing_ok=True)
@@ -294,8 +295,15 @@ def main(env=None, log=print, now=None, hub=None) -> int:
     if not set(before["wanted"]) <= set(wanted):
         path.unlink()
     try:
-        _, records = sh.loaded(hub or dr.GitHub(env), keys)
-        body = {"day": max((r["day"] for r in records), default=None), "wanted": wanted, "documents": documents(env, records, now)}
+        hub = hub or dr.GitHub(env)
+        newest_item = [i["id"] for i in sh.own_items(hub, sh.ARTIFACT)[-1:]]
+        if (before.get("newest"), before["wanted"]) == (newest_item, wanted) and now - before.get("at", 0) < HOUR:
+            log("suggestion documents: nothing new")
+            return 0
+        _, records = sh.loaded(hub, keys)
+        body = {"day": max((r["day"] for r in records), default=None), "wanted": wanted, "documents": documents(env, records, now),
+                "newest": newest_item, "at": now}
+        path.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(path, dr.sealed(body, keys))
     except Exception as e:
         log(f"::warning::suggestion documents: not made ({type(e).__name__})")
