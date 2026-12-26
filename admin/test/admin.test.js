@@ -569,15 +569,89 @@ test("customers get their email, and the list survives when emails are down", as
   assert.equal((await (await w.send("/api/customers")).json()).namesMissing, true);
 });
 
+test("a name stays with the email, is searchable and goes with the customer", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  const change = (action, extra = {}) => w.send("/api/change", { body: { id: "u1", action, ...extra }, cookie });
+  const first = async () => (await (await w.send("/api/customers")).json()).customers[0];
+  assert.equal((await w.send("/api/change", { body: { id: "u1", action: { type: "name", name: "Sara" } } })).status, 403);
+  assert.equal((await first()).name, null);
+  assert.equal((await change({ type: "name", name: `  Sara ${"x".repeat(80)}` })).status, 200);
+  assert.equal((await first()).name.length, 60);
+  assert.equal(list([{ ...(await first()), limit: 5, usage: null }], "All", "sara").includes("u1@example.com"), true);
+  assert.deepEqual(w.calls, []);
+  assert.doesNotMatch(JSON.stringify(await w.entries()), /Sara/);
+  assert.equal((await change({ type: "name", name: " " })).status, 200);
+  assert.equal((await first()).name, null);
+  await change({ type: "name", name: "Sara" });
+  await change({ type: "delete" }, { confirm: "u1@example.com" });
+  assert.equal((await first()).name, null);
+});
+
+test("a failed email lookup never saves or shows a name on the wrong customer", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  await w.store.put("name:other@example.com", { name: "Other", seen: clock });
+  w.env.API.list = async () => ({ customers: [{ id: "u1", uid: "u1", email: "other@example.com", ips: [] }], truncated: false });
+  w.env.USERS.byId = async () => {
+    throw new Error("down");
+  };
+  assert.equal((await (await w.send("/api/customers")).json()).customers[0].name, null);
+  const answer = await w.send("/api/change", { body: { id: "u1", email: "other@example.com", action: { type: "name", name: "Sara" } }, cookie });
+  assert.equal(answer.status, 502);
+  assert.equal((await w.store.get("name:other@example.com")).name, "Other");
+  assert.equal(await w.store.get("name:u1"), undefined);
+});
+
+test("deleting a customer removes a name kept under a mixed case id", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  await w.store.put("name:abc", { name: "Sara", seen: clock });
+  await w.store.put("name:abc@example.com", { name: "Sara", seen: clock });
+  assert.equal((await w.send("/api/change", { body: { id: "AbC", action: { type: "delete" }, confirm: "abc@example.com" }, cookie })).status, 200);
+  assert.deepEqual([...(await w.store.list({ prefix: "name:" })).keys()], []);
+});
+
+test("a name given with free access waits for the person", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  w.env.API.list = async () => ({ customers: [{ id: "grant_x", uid: null, email: "new@example.com", ips: [] }], truncated: false });
+  await w.send("/api/give", { body: { email: "New@example.com", name: "Omid", plan: "pro", until: null }, cookie });
+  const names = async () => (await (await w.send("/api/customers")).json()).customers.map((one) => one.name);
+  assert.deepEqual(await names(), ["Omid"]);
+  w.env.API.list = async () => ({ customers: [{ id: "u9", uid: "u9", email: null, ips: [] }], truncated: false });
+  w.env.USERS.byId = async () => ({ u9: { email: "new@example.com", joined: 7 } });
+  assert.deepEqual(await names(), ["Omid"]);
+});
+
+test("names of people who are gone end after 30 days, but not from an incomplete list", async () => {
+  const w = world();
+  const stored = async () => [...(await w.store.list({ prefix: "name:" })).keys()];
+  const reload = async () => {
+    w.seed(w.seeded);
+    await w.send("/api/customers");
+  };
+  await w.store.put("name:gone@example.com", { name: "Old", seen: clock });
+  await w.store.put("name:u1@example.com", { name: "Sara", seen: clock });
+  clock += 31 * 86_400_000;
+  const { list: whole } = w.env.API;
+  w.env.API.list = async () => ({ ...(await whole()), truncated: true });
+  await reload();
+  assert.equal((await stored()).length, 2);
+  w.env.API.list = whole;
+  await reload();
+  assert.deepEqual(await stored(), ["name:u1@example.com"]);
+});
+
 test("the pages show customer text as text", () => {
   const evil = '<img src=x onerror="alert(1)">';
-  const c = { id: "u1", uid: "u1", email: evil, plan: "pro", status: "active", hint: "<b>", created: clock / 1000, joined: 5, periodEnd: 9, freeUntil: null, free: false, customLimit: false, limit: 100, lifetime: false, ips: [evil], stripeCustomer: '"><b>', usage: { today: 90, total: 90, since: "2027-01-15", days: [{ day: "2027-01-15", count: 90 }] } };
+  const c = { id: "u1", uid: "u1", email: evil, name: evil, plan: "pro", status: "active", hint: "<b>", created: clock / 1000, joined: 5, periodEnd: 9, freeUntil: null, free: false, customLimit: false, limit: 100, lifetime: false, ips: [evil], stripeCustomer: '"><b>', usage: { today: 90, total: 90, since: "2027-01-15", days: [{ day: "2027-01-15", count: 90 }] } };
   const entry = { id: "u1", email: evil, why: evil, at: clock, state: "done", action: { type: evil } };
-  const menu = Object.fromEntries(["free", "endFree", "limit", "ips", "replaceKey", "block", "unblock", "delete"].map((type) => [type, { icon: "key", name: type, hint: () => "" }]));
+  const menu = Object.fromEntries(["name", "free", "endFree", "limit", "ips", "replaceKey", "block", "unblock", "delete"].map((type) => [type, { icon: "key", name: type, hint: (one) => (type === "name" ? one.name : "") }]));
   const pages = [overview({ customers: [c], now: clock }), customers(), list([c], "All", ""), list([c], "Near limit", "<b>"), customer(c, [entry], menu), history([entry])];
   for (const html of pages) assert.doesNotMatch(html, /<img|<b>[^\d]|<b><|style=|onerror="/);
   assert.match(list([c], "Late", ""), /No customer found/);
-  assert.deepEqual(actions({ ...c, status: "waiting" }), ["endFree"]);
-  for (const status of ["ended", "nokey"]) assert.deepEqual(actions({ ...c, uid: null, status }), []);
-  assert.deepEqual(actions({ ...c, uid: null, status: "blocked", free: true }), ["free", "endFree", "limit", "unblock"]);
+  assert.deepEqual(actions({ ...c, status: "waiting" }), ["name", "endFree"]);
+  for (const status of ["ended", "nokey"]) assert.deepEqual(actions({ ...c, uid: null, status }), ["name"]);
+  assert.deepEqual(actions({ ...c, uid: null, status: "blocked", free: true }), ["name", "free", "endFree", "limit", "unblock"]);
 });
