@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Telegram channel uses the same name as the app, Gheymat AI, and the name is set together with the description.
+
 ## 3.2.3 (2026-12-26)
 
 Clearer publish runs and small admin panel fixes. Installed apps keep working and need no update.
