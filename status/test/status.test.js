@@ -322,6 +322,16 @@ test("a scheduled run is saved and served without the key", async () => {
   assert.deepEqual([head.status, await head.text()], [200, ""]);
 });
 
+test("a cached answer keeps the one minute limit when the edge cache rewrites it", async () => {
+  const env = makeEnv();
+  await ask(env);
+  const [[key, stored]] = cache;
+  cache.set(key, new Response(await stored.text(), { headers: { "content-type": "application/json", "cache-control": "public, max-age=14400" } }));
+  const response = await ask(env);
+  assert.deepEqual([response.status, response.headers.get("cache-control"), response.headers.get("content-type")], [200, "public, max-age=60", "application/json"]);
+  assert.equal((await response.json()).state, "unknown");
+});
+
 test("the public route is read only", async () => {
   for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) {
     const response = await ask(makeEnv(), method);
