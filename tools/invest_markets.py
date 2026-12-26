@@ -116,6 +116,11 @@ def first_seen(state: dict, code: str, price: float, stamp: str) -> str:
     return at
 
 
+def stamped_gold(state: dict, quote: dict, now: float) -> dict:
+    return {**quote, "asOf": first_seen(state, "gold", quote["price"], quote["asOf"]),
+            "fetched": iso(datetime.fromtimestamp(now, UTC))}
+
+
 def refresh(session, state: dict, save, now: float, log) -> None:
     tried = state.setdefault("tried", {})
     fetchers = {"gold": fetch_gold, "forex": fetch_forex, "fear_greed": fetch_fear_greed}
@@ -124,14 +129,10 @@ def refresh(session, state: dict, save, now: float, log) -> None:
     tried.update(dict.fromkeys(jobs, now))
     save()
     for name, (value, error) in mk.run_all(jobs, time.monotonic() + FETCH_SECONDS).items():
-        if error is None and name == "gold":
-            if parsed(value["asOf"]) - datetime.fromtimestamp(now, UTC) > CLOCK_SKEW:
-                error = ValueError()
-            else:
-                value = {**value, "asOf": first_seen(state, name, value["price"], value["asOf"]),
-                         "fetched": iso(datetime.fromtimestamp(now, UTC))}
-        if error is None:
-            state[name] = value
+        if error is None and name == "gold" and parsed(value["asOf"]) - datetime.fromtimestamp(now, UTC) > CLOCK_SKEW:
+            log(f"invest markets: {name} unavailable (future quote)")
+        elif error is None:
+            state[name] = stamped_gold(state, value, now) if name == "gold" else value
         else:
             log(f"invest markets: {name} unavailable ({type(error).__name__})")
 
