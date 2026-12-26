@@ -157,10 +157,9 @@ export class ClaimSession {
   }
 
   async alarm(): Promise<void> {
-    await this.state.storage.delete("pending");
-    await this.state.storage.delete("registered");
-    await this.state.storage.delete("locked");
-    await this.state.storage.delete("twoStepNew");
+    await this.queue(async () => {
+      for (const name of ["pending", "registered", "locked", "twoStepNew"]) await this.state.storage.delete(name);
+    });
   }
 
   private queue<T>(task: () => Promise<T>): Promise<T> {
