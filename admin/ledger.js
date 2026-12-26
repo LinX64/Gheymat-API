@@ -108,7 +108,7 @@ export class Ledger {
     const entry = await this.storage.get(key);
     await this.storage.put(key, { ...entry, state: error ? "failed" : "done", ...(error ? { error } : {}) });
     if (forget && !error) {
-      await this.storage.delete([`name:${forget.id}`, `name:${forget.email.toLowerCase()}`]);
+      await this.storage.delete([`name:${forget.id.toLowerCase()}`, `name:${forget.email.toLowerCase()}`]);
       for (const [other, old] of await this.storage.list({ prefix: "log:" })) {
         if (old.id === forget.id || old.email?.toLowerCase() === forget.email.toLowerCase()) await this.storage.put(other, { ...old, email: null, why: "" });
       }

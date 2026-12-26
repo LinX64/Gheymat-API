@@ -114,7 +114,7 @@ async function customers({ env, request, who, now }) {
   const keys = named.map((one) => nameKey(one.id, one.email));
   const { names } = await ledger(env, "names", { keys, complete: !truncated && people !== null, now });
   named.forEach((one, i) => {
-    one.name = names[keys[i]] ?? null;
+    one.name = people === null && one.uid ? null : (names[keys[i]] ?? null);
   });
   return reply(200, { customers: named, truncated, namesMissing: people === null, unlockedUntil: until, now });
 }
@@ -150,7 +150,7 @@ async function change({ env, input, now }) {
   const waiting = id.startsWith("grant_");
   const typed = typeof input.email === "string" ? input.email.slice(0, 254) : "";
   const people = waiting || id.startsWith("sub_") ? {} : await env.USERS.byId([id]).catch(() => null);
-  if (people === null && action.type === "delete") return reply(502, { error: "no_email" });
+  if (people === null && ["name", "delete"].includes(action.type)) return reply(502, { error: "no_email" });
   const person = people?.[id];
   const email = person?.email ?? typed;
   if (action.type === "delete" && String(input.confirm ?? "").trim().toLowerCase() !== email.toLowerCase()) return reply(400, { error: "wrong_email" });
@@ -172,7 +172,7 @@ async function give({ env, input, now }) {
   const action = { type: "free", plan, until };
   const work = async () => {
     const result = await (uid ? env.API.change(uid, action) : env.API.giveByEmail(email, plan, until));
-    if (result.ok && nameOf(input)) await ledger(env, "rename", { who: nameKey("", email), name: nameOf(input), now });
+    if (result.ok && nameOf(input)) await ledger(env, "rename", { who: nameKey("", email), name: nameOf(input), now }).catch(() => null);
     return result;
   };
   return recorded(env, now, { id: uid ?? "", email, action, why: note(input) }, work);

@@ -588,6 +588,30 @@ test("a name stays with the email, is searchable and goes with the customer", as
   assert.equal((await first()).name, null);
 });
 
+test("a failed email lookup never saves or shows a name on the wrong customer", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  await w.store.put("name:other@example.com", { name: "Other", seen: clock });
+  w.env.API.list = async () => ({ customers: [{ id: "u1", uid: "u1", email: "other@example.com", ips: [] }], truncated: false });
+  w.env.USERS.byId = async () => {
+    throw new Error("down");
+  };
+  assert.equal((await (await w.send("/api/customers")).json()).customers[0].name, null);
+  const answer = await w.send("/api/change", { body: { id: "u1", email: "other@example.com", action: { type: "name", name: "Sara" } }, cookie });
+  assert.equal(answer.status, 502);
+  assert.equal((await w.store.get("name:other@example.com")).name, "Other");
+  assert.equal(await w.store.get("name:u1"), undefined);
+});
+
+test("deleting a customer removes a name kept under a mixed case id", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  await w.store.put("name:abc", { name: "Sara", seen: clock });
+  await w.store.put("name:abc@example.com", { name: "Sara", seen: clock });
+  assert.equal((await w.send("/api/change", { body: { id: "AbC", action: { type: "delete" }, confirm: "abc@example.com" }, cookie })).status, 200);
+  assert.deepEqual([...(await w.store.list({ prefix: "name:" })).keys()], []);
+});
+
 test("a name given with free access waits for the person", async () => {
   const w = world();
   const cookie = await w.cookie();
@@ -623,7 +647,7 @@ test("the pages show customer text as text", () => {
   const evil = '<img src=x onerror="alert(1)">';
   const c = { id: "u1", uid: "u1", email: evil, name: evil, plan: "pro", status: "active", hint: "<b>", created: clock / 1000, joined: 5, periodEnd: 9, freeUntil: null, free: false, customLimit: false, limit: 100, lifetime: false, ips: [evil], stripeCustomer: '"><b>', usage: { today: 90, total: 90, since: "2027-01-15", days: [{ day: "2027-01-15", count: 90 }] } };
   const entry = { id: "u1", email: evil, why: evil, at: clock, state: "done", action: { type: evil } };
-  const menu = Object.fromEntries(["name", "free", "endFree", "limit", "ips", "replaceKey", "block", "unblock", "delete"].map((type) => [type, { icon: "key", name: type, hint: () => "" }]));
+  const menu = Object.fromEntries(["name", "free", "endFree", "limit", "ips", "replaceKey", "block", "unblock", "delete"].map((type) => [type, { icon: "key", name: type, hint: (one) => (type === "name" ? one.name : "") }]));
   const pages = [overview({ customers: [c], now: clock }), customers(), list([c], "All", ""), list([c], "Near limit", "<b>"), customer(c, [entry], menu), history([entry])];
   for (const html of pages) assert.doesNotMatch(html, /<img|<b>[^\d]|<b><|style=|onerror="/);
   assert.match(list([c], "Late", ""), /No customer found/);

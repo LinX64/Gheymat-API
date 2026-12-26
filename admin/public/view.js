@@ -152,7 +152,7 @@ function chart(c) {
 }
 
 export function customer(c, entries, menu) {
-  const buttons = actions(c).map((type) => `<button type="button" class="acRow ${type === "delete" ? "mgRed" : ""}" data-act="${type}"><span class="acIco">${icon(menu[type].icon)}</span><div><h3>${menu[type].name}</h3><p>${menu[type].hint(c)}</p></div></button>`);
+  const buttons = actions(c).map((type) => `<button type="button" class="acRow ${type === "delete" ? "mgRed" : ""}" data-act="${type}"><span class="acIco">${icon(menu[type].icon)}</span><div><h3>${menu[type].name}</h3><p>${esc(menu[type].hint(c))}</p></div></button>`);
   const addresses = c.ips.map((ip) => `<div class="acRow"><span class="acIco">${icon("globe")}</span><span class="acIp">${esc(ip)}</span></div>`).join("");
   const payments = /^cus_\w+$/.test(c.stripeCustomer ?? "") ? `<a href="https://dashboard.stripe.com/customers/${c.stripeCustomer}" target="_blank" rel="noopener noreferrer">Open in Stripe</a>` : "None";
   const hero = c.limit
