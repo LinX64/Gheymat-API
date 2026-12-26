@@ -4,7 +4,7 @@ TEXT = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/gheymat
 
 
 def test_a_quiet_run_gets_no_channel_token():
-    for name in ("TELEGRAM_BOT_TOKEN", "INSTAGRAM_TOKEN"):
+    for name in ("TELEGRAM_BOT_TOKEN", "INSTAGRAM_TOKEN", "LIVE_NOTIFY_SECRET"):
         assert TEXT.count(f"secrets.{name}") == 1
         assert f"{name}: ${{{{ !inputs.quiet && secrets.{name} || '' }}}}" in TEXT
 

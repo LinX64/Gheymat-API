@@ -11,7 +11,8 @@ const jwk = { ...signer.publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS
 const LINK = "https://gheymat-6508d.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc&lang=en";
 const realFetch = globalThis.fetch;
 const realError = console.error;
-const world = { calls: [], logs: [] };
+const realTimeout = globalThis.setTimeout;
+const world = { calls: [], logs: [], waits: [] };
 
 function quota() {
   const objects = new Map();
@@ -62,6 +63,11 @@ beforeEach(() => {
   resetTokenCache();
   world.calls = [];
   world.logs = [];
+  world.waits = [];
+  globalThis.setTimeout = (done, wait) => {
+    world.waits.push(wait);
+    return realTimeout(done, 0);
+  };
   world.resend = () => json(200, { id: "1" });
   world.code = (body) => json(200, body.returnOobLink ? { oobLink: LINK } : { email: body.email });
   console.error = (...parts) => world.logs.push(parts.join(" "));
@@ -78,6 +84,7 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = realFetch;
   console.error = realError;
+  globalThis.setTimeout = realTimeout;
 });
 
 test("reset sends our design with links to our own page", async () => {
@@ -94,6 +101,7 @@ test("reset sends our design with links to our own page", async () => {
   }
   assert.ok(!sent.body.text.includes(LINK));
   assert.equal(to("sendOobCode").length, 1);
+  assert.deepEqual(world.waits, [1500]);
 });
 
 test("an unknown address gets the same answer and no mail", async () => {
@@ -102,6 +110,7 @@ test("an unknown address gets the same answer and no mail", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true });
   assert.equal(to("resend").length, 0);
+  assert.deepEqual(world.waits, [1500]);
 });
 
 test("Firebase sends its plain mail when ours fails, and the log has no address", async () => {
