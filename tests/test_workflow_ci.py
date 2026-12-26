@@ -106,7 +106,7 @@ def test_only_the_package_downloads_are_cached_for_the_deploy_tool():
 
 def test_the_loop_ends_before_its_step_is_killed():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    step = publish[publish.index("- name: Run loop"):]
+    step = publish[publish.index("- name: Publish prices"):]
     minutes = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
     hard = int(re.search(r'PUBLISH_HARD_SECONDS: "(\d+)"', step).group(1))
     assert hard < minutes * 60
