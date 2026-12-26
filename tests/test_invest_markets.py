@@ -201,6 +201,48 @@ def silver_run(tmp_path, day, price, now):
     return rows(docs).get("silver"), closes
 
 
+def test_lost_state_gets_the_metal_history_back_from_the_published_document(tmp_path):
+    published = {}
+    for day, price in ((21, 40.0), (22, 41.0), (23, 42.1)):
+        docs = feed(f"2026-12-{day}")
+        docs[mk.MARKETS]["groups"][1]["rows"][0]["price"] = price
+        docs.update(published)
+        published.update(run(tmp_path, docs, Session(), at(day)))
+    (tmp_path / im.STATE_FILE).unlink()
+    docs = feed("2026-12-24")
+    docs[mk.MARKETS]["groups"][1]["rows"][0]["price"] = 43.0
+    docs.update(published)
+    run(tmp_path, docs, Session(), at(24))
+    silver = rows(docs)["silver"]
+    assert silver["daily"]["c"] == [40.0, 41.0, 42.1] and silver["change_percent"] == 2.14
+    assert list(json.loads((tmp_path / im.STATE_FILE).read_text(encoding="utf-8"))["closes"]) == ["silver"]
+
+
+def test_a_published_row_without_a_series_still_gives_its_last_price_back(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session())
+    (tmp_path / im.STATE_FILE).unlink()
+    later = feed("2026-12-24")
+    later[mk.MARKETS]["groups"][1]["rows"][0]["price"] = 43.0
+    later[im.DOCUMENT] = docs[im.DOCUMENT]
+    run(tmp_path, later, Session(), at(24))
+    assert rows(later)["silver"]["change_percent"] == 2.14
+
+
+def test_kept_closes_are_not_replaced_by_the_published_ones():
+    state = {"closes": {"silver": {"2026-12-22": 39.0}}}
+    row = {"id": "silver", "price": 42.1, "price_at": "2026-12-23T10:00:00Z"}
+    im.restore_closes(state, {im.DOCUMENT: {"markets": [row]}}.get)
+    assert state == {"closes": {"silver": {"2026-12-22": 39.0}}}
+
+
+def test_an_unreadable_published_document_does_not_stop_the_recording(tmp_path):
+    docs = {**feed(), im.DOCUMENT: {"markets": [{"id": "silver"}]}}
+    run(tmp_path, docs, Session())
+    state = json.loads((tmp_path / im.STATE_FILE).read_text(encoding="utf-8"))
+    assert state["closes"] == {"silver": {"2026-12-23": 42.1}}
+
+
 def test_gold_has_no_change_when_the_last_weekday_close_is_missing(tmp_path):
     docs = feed()
     docs["v1/history/ounce"] = {"points": [{"date": "2026-12-18", "price": 3600.0}, {"date": "2026-12-21", "price": 3610.0}]}
