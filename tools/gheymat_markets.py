@@ -358,6 +358,15 @@ def read_state(path: Path | None) -> dict:
         return {}
 
 
+def saver(path: Path | None, state: dict):
+    def save():
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
+
+    return save
+
+
 def run_all(jobs: dict, deadline: float) -> dict:
     boxes = {name: [] for name in jobs}
 
@@ -432,11 +441,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     path = Path(state_dir) / STATE_FILE if state_dir else None
     state = read_state(path)
 
-    def save():
-        if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic(path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
-
+    save = saver(path, state)
     fresh = fetch_due(session, state, save, now, env.get("ENERGY_DATA_KEY") or "", log)
     stamp = iso(moment)
     markets = load(MARKETS)

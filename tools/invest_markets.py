@@ -13,7 +13,6 @@ import requests
 
 import endpoints
 import gheymat_markets as mk
-from archive_store import write_atomic
 from times import iso, parsed
 
 DOCUMENT, SWITCH = "v1/invest/markets", "INVEST_MARKETS_SHOW"
@@ -245,11 +244,7 @@ def publish(out: Path, state_dir, load, write, sealer, env=None, session=None, n
     state = mk.read_state(path)
     series = mk.read_state(Path(state_dir) / mk.STATE_FILE if state_dir else None).get("series", {})
 
-    def save():
-        if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic(path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
-
+    save = mk.saver(path, state)
     refresh(session or requests.Session(), state, save, now, log)
     body = document(state, series, load, moment, log)
     save()
