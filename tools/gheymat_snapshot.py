@@ -181,6 +181,11 @@ def invest_step(out: Path, state_dir: str | None) -> None:
         suggestion_docs.publish(out, state_dir, _writer(out), feed_publish.SEALER)
     except Exception as e:
         print(f"invest: skipped: {type(e).__name__}")
+    try:
+        import invest_markets
+        invest_markets.publish(out, state_dir, _reader(out), _writer(out), feed_publish.SEALER)
+    except Exception as e:
+        print(f"invest markets: skipped: {type(e).__name__}")
 
 
 def metals_step(out: Path, state_dir: str | None, sampled: dict, daily: dict) -> None:

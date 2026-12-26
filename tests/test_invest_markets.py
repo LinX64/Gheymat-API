@@ -1,0 +1,183 @@
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+import gheymat_markets as mk
+import invest_markets as im
+import verify_sealed
+
+NOW = datetime(2026, 12, 23, 18, 0, tzinfo=UTC).timestamp()
+
+
+def cube(day, usd, gbp=0.8, jpy=160.0):
+    rates = {"USD": usd, "GBP": gbp, "JPY": jpy, "CHF": 0.9, "AUD": 1.6, "CAD": 1.5, "NZD": 1.8}
+    return f'<Cube time="{day}">' + "".join(f'<Cube currency="{c}" rate="{r}"/>' for c, r in rates.items()) + "</Cube>"
+
+
+XML = ('<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="urn:e" xmlns="urn:r"><Cube>'
+       + cube("2026-12-23", 1.1) + cube("2026-12-22", 1.0) + "</Cube></e:Envelope>")
+MOOD = {"data": [{"value": "15", "timestamp": str(int(NOW) - 3600)}, {"value": "20", "timestamp": str(int(NOW) - 90000)}]}
+GOLD = {"symbol": "XAU", "currency": "USD", "price": 3636.989, "updatedAt": "2026-12-23T17:00:00Z"}
+
+
+class Reply:
+    def __init__(self, body):
+        self.body = body
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.body
+
+    def iter_content(self, size):
+        yield self.body.encode("utf-8")
+
+    def close(self):
+        pass
+
+
+class Session:
+    def __init__(self, gold=GOLD, xml=XML, mood=MOOD, failing=()):
+        self.replies = {"XAU": gold, "eurofxref": xml, "fng": mood}
+        self.failing, self.asked = failing, []
+
+    def get(self, url, **kwargs):
+        part = next(p for p in self.replies if p in url)
+        self.asked.append(part)
+        if part in self.failing:
+            raise TimeoutError
+        return Reply(self.replies[part])
+
+
+def feed(metal_day="2026-12-23", ounce=3640.0):
+    return {
+        "v1/latest": {"rates": [{"code": "ounce", "price": ounce}]},
+        "v1/history/ounce": {"points": [{"date": "2026-12-21", "price": 3600.0}, {"date": "2026-12-22", "price": 3610.0},
+                                        {"date": "2026-12-23", "price": 3640.0}]},
+        mk.MARKETS: {"groups": [
+            {"id": "energy", "rows": [{"code": "brent", "price": 91.5, "asOf": "2026-12-18T00:00:00Z"}]},
+            {"id": "metals", "rows": [{"code": "silver", "price": 42.1, "asOf": f"{metal_day}T10:00:00Z"}]}]}}
+
+
+def run(tmp_path, docs, session, now=NOW, switch="on"):
+    (tmp_path / mk.STATE_FILE).write_text(json.dumps(
+        {"series": {"brent": [["2026-12-17", 90.0], ["2026-12-18", 91.5]]}}))
+    written = {}
+    im.publish(tmp_path / "out", tmp_path, docs.get, written.__setitem__, None, {im.SWITCH: switch}, session, now,
+               lambda line: None)
+    docs.update(written)
+    return written
+
+
+def rows(docs):
+    return {r["id"]: r for r in docs[im.DOCUMENT]["markets"]}
+
+
+def test_every_section_is_published(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session())
+    doc, found = docs[im.DOCUMENT], rows(docs)
+    assert list(found) == ["gold", "silver", "brent", "eurusd", "gbpusd", "usdjpy", "gbpjpy"]
+    assert found["gold"] == {"id": "gold", "group": "metals", "kind": "futures", "price": 3636.99,
+                             "price_at": "2026-12-23T17:00:00Z", "decimals": 2, "change_percent": 0.75,
+                             "daily": {"t": ["2026-12-21T00:00:00Z", "2026-12-22T00:00:00Z"], "c": [3600.0, 3610.0]},
+                             "credit": "metals"}
+    assert "daily" not in found["silver"] and "change_percent" not in found["silver"]
+    assert found["brent"]["change_percent"] == 1.67 and found["brent"]["daily"]["c"] == [90.0, 91.5]
+    assert found["eurusd"]["price"] == 1.1 and found["eurusd"]["change_percent"] == 10.0
+    assert found["eurusd"]["price_at"] == "2026-12-23T15:00:00Z"
+    assert found["gbpjpy"]["price"] == 200.0 and found["usdjpy"]["price"] == 145.45
+    assert [r["change_percent"] for r in doc["currency_strength"]] == [1.43] * 7 + [-9.09]
+    assert doc["currency_strength"][-1]["code"] == "USD"
+    assert doc["fear_greed"] == {"value": 15, "yesterday": 20, "at": "2026-12-23T17:00:00Z", "credit": "fear_greed"}
+    assert doc["events"][0] == {"id": "us-jobs-2027-01-08", "at": "2027-01-08T13:30:00Z", "all_day": False,
+                                "category": "data", "title": {"en": "US jobs report", "fa": "گزارش اشتغال آمریکا"},
+                                "credit": "bls"}
+    assert set(doc["credits"]) == {"metals", "energy", "forex", "fear_greed", "fed", "ecb", "bls"}
+
+
+def test_own_closes_start_a_series_after_two_days(tmp_path):
+    for day, price, now in (("2026-12-21", 40.0, NOW - 172800), ("2026-12-22", 41.0, NOW - 86400),
+                            ("2026-12-23", 42.1, NOW)):
+        docs = feed(day)
+        docs[mk.MARKETS]["groups"][1]["rows"][0]["price"] = price
+        run(tmp_path, docs, Session(), now)
+    silver = rows(docs)["silver"]
+    assert silver["daily"]["c"] == [40.0, 41.0] and silver["change_percent"] == 2.68
+
+
+def test_gold_has_no_series_when_the_two_ounce_prices_disagree(tmp_path):
+    docs = feed(ounce=3400.0)
+    run(tmp_path, docs, Session())
+    gold = rows(docs)["gold"]
+    assert gold["price"] == 3636.99 and "daily" not in gold and "change_percent" not in gold
+
+
+def test_a_failed_source_keeps_its_value_and_time_and_the_others_still_publish(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session(failing=("fng",)))
+    assert "fear_greed" not in docs[im.DOCUMENT] and "eurusd" in rows(docs)
+    run(tmp_path, docs, Session(), NOW + 4000)
+    before = docs[im.DOCUMENT]
+    assert run(tmp_path, docs, Session(failing=("XAU", "eurofxref", "fng")), NOW + 8000) == {}
+    assert docs[im.DOCUMENT] == before
+
+
+def test_sources_are_not_asked_again_before_their_interval(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session())
+    early = Session()
+    run(tmp_path, docs, early, NOW + 600)
+    assert early.asked == []
+    later = Session()
+    run(tmp_path, docs, later, NOW + 1000)
+    assert later.asked == ["XAU"]
+
+
+def test_stale_values_are_left_out(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session())
+    run(tmp_path, docs, Session(failing=("XAU", "eurofxref", "fng")), NOW + 20 * 86400)
+    doc = docs[im.DOCUMENT]
+    assert doc["markets"] == [] and doc["currency_strength"] == [] and "fear_greed" not in doc
+    assert doc["events"]
+
+
+@pytest.mark.parametrize("session", [
+    Session(gold={"symbol": "XAG", "currency": "USD", "price": 3600, "updatedAt": "2026-12-23T17:00:00Z"},
+            xml="<html>", mood={"data": []}),
+    Session(gold={}, xml='<!DOCTYPE x [<!ENTITY a "b">]><x/>', mood={"data": [{"value": "900", "timestamp": "1"}] * 2}),
+])
+def test_malformed_payloads_leave_only_their_own_sections_out(tmp_path, session):
+    docs = feed()
+    run(tmp_path, docs, session)
+    assert list(rows(docs)) == ["silver", "brent"]
+    assert docs[im.DOCUMENT]["currency_strength"] == [] and "fear_greed" not in docs[im.DOCUMENT]
+
+
+def test_the_switch_off_removes_the_document_and_asks_nothing(tmp_path):
+    published = tmp_path / "out" / im.DOCUMENT
+    published.parent.mkdir(parents=True)
+    published.write_text("{}")
+    session = Session()
+    assert run(tmp_path, feed(), session, switch="") == {}
+    assert not published.exists() and session.asked == []
+
+
+def test_energy_keeps_its_series_in_the_state_and_out_of_the_markets_rows():
+    class Energy:
+        def get(self, url, **kwargs):
+            assert kwargs["params"]["length"] == 400
+            return Reply({"response": {"data": [{"period": "2026-12-17", "value": 90},
+                                                {"period": "2026-12-18", "value": 91}]}})
+
+    state = {"tried": {"metals": NOW, "domestic": NOW, "imported": NOW}}
+    found = mk.fetch_due(Energy(), state, lambda: None, NOW, "e", lambda line: None)
+    assert all("series" not in row for row in found["energy"]["rows"])
+    assert state["series"]["brent"] == [("2026-12-17", 90.0), ("2026-12-18", 91.0)]
+
+
+def test_the_site_check_claims_the_document():
+    assert "invest/markets" in verify_sealed.relative_logicals(["core"], {"usd"})

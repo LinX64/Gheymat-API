@@ -31,6 +31,7 @@ STEP_SECONDS = 15
 FETCH_SECONDS = 9
 SEEN_DAYS = 180
 ENERGY_MAX_AGE = timedelta(days=30)
+ENERGY_DAYS = 400
 CAR_GROUPS = {"domestic": ("45", "factory", 80), "imported": ("46", "dealer", 100)}
 CAR_RANGES = {"domestic": (2 * 10 ** 9, 3 * 10 ** 10), "imported": (3 * 10 ** 9, 10 ** 11)}
 CAR_CREDIT = {"en": "Iran Jib", "fa": "ایران جیب", "url": "https://www.iranjib.ir/"}
@@ -154,12 +155,13 @@ def daily_prices(payload: dict) -> list[tuple[str, float]]:
 
 def fetch_energy(session, key: str, code: str) -> dict:
     series, en, fa, unit = ENERGY[code]
-    params = {"api_key": key, "length": 30, "sort[0][column]": "period", "sort[0][direction]": "desc"}
+    params = {"api_key": key, "length": ENERGY_DAYS, "sort[0][column]": "period", "sort[0][direction]": "desc"}
     response = session.get(endpoints.ENERGY_SERIES.format(series), params=params, timeout=TIMEOUT)
     response.raise_for_status()
-    (_, before), (day, price) = daily_prices(response.json())[-2:]
+    series = daily_prices(response.json())
+    (_, before), (day, price) = series[-2:]
     return {"code": code, "en": en, "fa": fa, "unit": unit, "quote": "usd", "price": price,
-            "previous": before, "asOf": f"{day}T00:00:00Z"}
+            "previous": before, "asOf": f"{day}T00:00:00Z", "series": series}
 
 
 def group_of(doc: dict | None, group: str) -> dict | None:
@@ -390,6 +392,8 @@ def fetch_due(session, state: dict, save, now: float, energy_key: str, log) -> d
         elif source in CAR_GROUPS:
             found[source] = value
         else:
+            if source == "energy":
+                state.setdefault("series", {})[item] = value.pop("series")
             found.setdefault(source, {"id": source, "credit": CREDITS[source], "rows": []})["rows"].append(value)
     return found
 
