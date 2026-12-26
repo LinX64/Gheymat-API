@@ -175,17 +175,28 @@ def markets_step(out: Path, state_dir: str | None) -> None:
     invest_step(out, state_dir)
 
 
-def invest_step(out: Path, state_dir: str | None) -> None:
+def suggestion_step(out: Path, state_dir: str | None, load=None) -> None:
     try:
         import suggestion_docs
-        suggestion_docs.publish(out, state_dir, _writer(out), feed_publish.SEALER)
+        suggestion_docs.publish(out, state_dir, _writer(out), feed_publish.SEALER, load)
     except Exception as e:
         print(f"invest: skipped: {type(e).__name__}")
+
+
+def invest_step(out: Path, state_dir: str | None) -> None:
+    suggestion_step(out, state_dir)
     try:
         import invest_markets
         invest_markets.publish(out, state_dir, _reader(out), _writer(out), feed_publish.SEALER)
     except Exception as e:
         print(f"invest markets: skipped: {type(e).__name__}")
+
+
+def documents_step(out: Path, state_dir: str | None, slow: bool) -> None:
+    if slow:
+        markets_step(out, state_dir)
+    elif state_dir:
+        suggestion_step(out, state_dir, _reader(out))
 
 
 def metals_step(out: Path, state_dir: str | None, sampled: dict, daily: dict) -> None:
@@ -282,8 +293,7 @@ def _publish(args) -> int:
         history_step(args, out, session, daily, instruments, usd_prices, quiet)
     if args.ai:
         ai_step(out, daily, sampled, snapshot, instruments, not args.defer_news)
-    if args.history and not quiet:
-        markets_step(out, state_dir)
+    documents_step(out, state_dir, args.history and not quiet)
     metals_step(out, state_dir, sampled, daily)
     write_health(out, snapshot, counts, fingerprint, daily, bool(computed_rates))
     price_check.finish(check, sampled["rates"], observed, os.environ)

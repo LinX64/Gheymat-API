@@ -96,13 +96,37 @@ def test_code_is_dropped_when_the_point_does_not_mention_it(tmp_path):
     answer(points=[point((9,))]),
     answer(points=[point(())]),
     answer(points=[point((True,))]),
-    answer(points=[point(), point(), point(), point()]),
     answer(points=[]),
     {"en": "Talks stall"},
 ])
 def test_bad_output_publishes_nothing(tmp_path, bad):
     _, logs, got = update(tmp_path, http=Http(Resp(bad)))
     assert got is None and any(line.startswith("news: summary") for line in logs)
+
+
+def test_invalid_points_are_dropped_and_valid_ones_kept(tmp_path):
+    points = [point((9,)), point(en="Talks stall for 3 days"), point(en="Markets are calm")]
+    _, logs, got = update(tmp_path, http=Http(Resp(answer(points=points))))
+    assert [p["en"] for p in got["points"]] == ["Markets are calm"]
+    assert logs == ["news: summary published (1 points)"]
+
+
+def test_points_over_the_limit_are_cut_after_the_invalid_ones(tmp_path):
+    points = [point((9,)), *(point(en=f"Talks stall {word}") for word in ("today", "again", "widely", "there"))]
+    got = update(tmp_path, http=Http(Resp(answer(points=points))))[2]
+    assert [p["en"] for p in got["points"]] == ["Talks stall today", "Talks stall again", "Talks stall widely"]
+
+
+@pytest.mark.parametrize("reply,reason", [
+    (Resp(answer(), status=529), "http 529"),
+    (Resp(answer(en="Talks stall after 7 rounds")), "headline"),
+    (Resp(answer(points=[point((9,))])), "points"),
+    (Resp(answer(points=[])), "points"),
+    (Resp(answer(points="Talks stall")), "malformed"),
+    (Resp(answer(), stop="max_tokens"), "malformed"),
+])
+def test_a_rejection_logs_only_its_reason(tmp_path, reply, reason):
+    assert update(tmp_path, http=Http(reply))[1] == [f"news: summary rejected ({reason})"]
 
 
 @pytest.mark.parametrize("failure", [requests.ConnectionError(), Resp(answer(), status=500),
