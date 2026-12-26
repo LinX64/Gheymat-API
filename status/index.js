@@ -176,13 +176,14 @@ export class StatusLog {
 const log = (env) => env.STATUS.get(env.STATUS.idFromName("status"));
 
 async function answer(env, ctx) {
-  const cached = await caches.default.match(PUBLIC_URL);
-  if (cached) return cached;
   const headers = { "content-type": "application/json", "x-content-type-options": "nosniff" };
+  const fresh = { headers: { ...headers, "cache-control": "public, max-age=60" } };
+  const cached = await caches.default.match(PUBLIC_URL);
+  if (cached) return new Response(cached.body, fresh);
   try {
     const stored = await log(env).fetch(PUBLIC_URL);
     if (!stored.ok) throw new Error(`status_${stored.status}`);
-    const response = new Response(await stored.text(), { headers: { ...headers, "cache-control": "public, max-age=60" } });
+    const response = new Response(await stored.text(), fresh);
     ctx.waitUntil(caches.default.put(PUBLIC_URL, response.clone()));
     return response;
   } catch (error) {
