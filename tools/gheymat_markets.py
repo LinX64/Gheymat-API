@@ -148,8 +148,12 @@ def fetch_metal(session, code: str) -> dict:
 
 
 def daily_prices(payload: dict) -> list[tuple[str, float]]:
-    days = {date.fromisoformat(r["period"]).isoformat(): float(r["value"]) for r in payload["response"]["data"]
-            if r.get("value") is not None}
+    days = {}
+    for row in payload["response"]["data"]:
+        try:
+            days[date.fromisoformat(row["period"]).isoformat()] = float(row["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
     return sorted((day, price) for day, price in days.items() if math.isfinite(price) and price > 0)
 
 

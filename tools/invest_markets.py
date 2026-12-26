@@ -26,6 +26,8 @@ ENERGY_MAX_AGE = timedelta(days=14)
 FOREX_MAX_AGE = timedelta(days=7)
 MOOD_MAX_AGE = timedelta(hours=48)
 CLOSE_GAP_DAYS = 4
+CLOCK_SKEW = timedelta(hours=1)
+GOLD_FETCH_AGE = timedelta(hours=2)
 GOLD_RANGE = (500, 20000)
 GOLD_AGREEMENT = 0.015
 DECIMALS = {"gold": 2, "silver": 3, "platinum": 2, "palladium": 2, "copper": 4, "brent": 2, "wti": 2, "natgas": 3,
@@ -79,11 +81,39 @@ def fetch_fear_greed(session) -> dict:
     value, yesterday = int(today["value"]), int(before["value"])
     if not (0 <= value <= 100 and 0 <= yesterday <= 100):
         raise ValueError("bad index")
-    return {"value": value, "yesterday": yesterday, "at": iso(datetime.fromtimestamp(int(today["timestamp"]), UTC))}
+    at, earlier = (datetime.fromtimestamp(int(row["timestamp"]), UTC) for row in (today, before))
+    return {"value": value, **({"yesterday": yesterday} if (at.date() - earlier.date()).days == 1 else {}), "at": iso(at)}
 
 
 def recent(stamp: str, moment: datetime, limit: timedelta) -> bool:
-    return -timedelta(days=1) <= moment - parsed(stamp) <= limit
+    return -CLOCK_SKEW <= moment - parsed(stamp) <= limit
+
+
+def weekend(day: str) -> bool:
+    return date.fromisoformat(day).weekday() >= 5
+
+
+def session_day(stamp: str) -> date:
+    day = date.fromisoformat(stamp[:10])
+    return day - timedelta(days=max(0, day.weekday() - 4))
+
+
+def weekday_before(day: date) -> date:
+    return day - timedelta(days=3 if day.weekday() == 0 else 1)
+
+
+def session_end(stamp: str) -> str:
+    return iso(datetime.fromisoformat(f"{session_day(stamp)}T17:00").replace(tzinfo=ZoneInfo("America/New_York")))
+
+
+def first_seen(state: dict, code: str, price: float, stamp: str) -> str:
+    seen = state.setdefault("seen", {})
+    last = seen.get(code)
+    if last and last[0] == price:
+        return last[1]
+    at = session_end(stamp) if not last and weekend(stamp[:10]) else stamp
+    seen[code] = [price, at]
+    return at
 
 
 def refresh(session, state: dict, save, now: float, log) -> None:
@@ -94,6 +124,12 @@ def refresh(session, state: dict, save, now: float, log) -> None:
     tried.update(dict.fromkeys(jobs, now))
     save()
     for name, (value, error) in mk.run_all(jobs, time.monotonic() + FETCH_SECONDS).items():
+        if error is None and name == "gold":
+            if parsed(value["asOf"]) - datetime.fromtimestamp(now, UTC) > CLOCK_SKEW:
+                error = ValueError()
+            else:
+                value = {**value, "asOf": first_seen(state, name, value["price"], value["asOf"]),
+                         "fetched": iso(datetime.fromtimestamp(now, UTC))}
         if error is None:
             state[name] = value
         else:
@@ -109,13 +145,8 @@ def market(ident: str, group: str, kind: str, price: float, price_at: str, credi
             **({"daily": daily} if len(points) >= 2 else {}), "credit": credit}
 
 
-def weekend(day: str) -> bool:
-    return date.fromisoformat(day).weekday() >= 5
-
-
 def closed(closes: dict, price_at: str) -> tuple[float | None, list]:
-    day = date.fromisoformat(price_at[:10])
-    day -= timedelta(days=max(0, day.weekday() - 4))
+    day = session_day(price_at)
     points = sorted((d, v) for d, v in closes.items() if d < day.isoformat() and not weekend(d))[-KEPT_DAYS:]
     if points and (day - date.fromisoformat(points[-1][0])).days <= CLOSE_GAP_DAYS:
         return points[-1][1], points
@@ -131,8 +162,10 @@ def gold_market(state: dict, load, moment: datetime) -> list[dict]:
     if ours and abs(ours / quote["price"] - 1) <= GOLD_AGREEMENT:
         history = (load("v1/history/ounce") or {}).get("points", [])
         closes = {p["date"]: p["price"] for p in history if GOLD_RANGE[0] <= p.get("price", 0) <= GOLD_RANGE[1]}
-        previous, points = closed(closes, quote["asOf"])
-        previous = previous and previous * quote["price"] / ours
+        _, points = closed(closes, quote["asOf"])
+        fetched = "fetched" in quote and recent(quote["fetched"], moment, GOLD_FETCH_AGE)
+        if fetched and points and points[-1][0] == weekday_before(session_day(quote["asOf"])).isoformat():
+            previous = points[-1][1] * quote["price"] / ours
     return [market("gold", "metals", "spot", quote["price"], quote["asOf"], "metals", previous, points)]
 
 
@@ -140,11 +173,11 @@ def metal_rows(load) -> list[dict]:
     return (mk.group_of(load(mk.MARKETS), "metals") or {}).get("rows", [])
 
 
-def record_closes(state: dict, load, save) -> None:
-    rows = metal_rows(load)
+def record_closes(state: dict, load, save, moment: datetime) -> None:
+    rows = [row for row in metal_rows(load) if parsed(row["asOf"]) - moment <= CLOCK_SKEW]
     for row in rows:
         closes = state.setdefault("closes", {}).setdefault(row["code"], {})
-        closes[row["asOf"][:10]] = row["price"]
+        closes[first_seen(state, row["code"], row["price"], row["asOf"])[:10]] = row["price"]
         for day in sorted(closes)[:-KEPT_DAYS]:
             del closes[day]
     if rows:
@@ -154,10 +187,10 @@ def record_closes(state: dict, load, save) -> None:
 def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
     found = []
     for row in metal_rows(load):
-        closes = state.get("closes", {}).get(row["code"], {})
-        if recent(row["asOf"], moment, METAL_MAX_AGE):
-            previous, points = closed(closes, row["asOf"])
-            found.append(market(row["code"], "metals", "spot", row["price"], row["asOf"], "metals", previous, points))
+        price, at = state.get("seen", {}).get(row["code"], (None, None))
+        if price == row["price"] and recent(at, moment, METAL_MAX_AGE):
+            previous, points = closed(state.get("closes", {}).get(row["code"], {}), at)
+            found.append(market(row["code"], "metals", "spot", price, at, "metals", previous, points))
     return found
 
 
@@ -244,7 +277,9 @@ def document(state: dict, series: dict, load, moment: datetime, log) -> dict:
     mood = section("fear_greed", lambda: fear_greed(state, moment), None, log)
     calendar = section("events", lambda: events(moment), [], log)
     used = {row["credit"] for row in [*markets, *calendar, *([mood] if mood else [])]}
-    return {"markets": markets, "currency_strength": section("strength", lambda: strength(state, moment), [], log),
+    strong = section("strength", lambda: strength(state, moment), [], log)
+    return {"markets": markets, "currency_strength": strong,
+            **({"currency_strength_at": published_at(state["forex"][-1][0])} if strong else {}),
             **({"fear_greed": mood} if mood else {}), "events": calendar,
             "credits": {key: value for key, value in CREDITS.items() if key in used}}
 
@@ -255,13 +290,13 @@ def publish(out: Path, state_dir, load, write, sealer, env=None, session=None, n
     path = Path(state_dir) / STATE_FILE if state_dir else None
     state = mk.read_state(path)
     save = mk.saver(path, state)
-    section("closes", lambda: record_closes(state, load, save), None, log)
+    now = time.time() if now is None else now
+    moment = datetime.fromtimestamp(now, UTC)
+    section("closes", lambda: record_closes(state, load, save, moment), None, log)
     if env.get(SWITCH) != "on":
         for name in (DOCUMENT, *([sealer.opaque_path(DOCUMENT)] if sealer else [])):
             (out / name).unlink(missing_ok=True)
         return
-    now = time.time() if now is None else now
-    moment = datetime.fromtimestamp(now, UTC)
     series = mk.read_state(Path(state_dir) / mk.STATE_FILE if state_dir else None).get("series", {})
 
     refresh(session or requests.Session(), state, save, now, log)

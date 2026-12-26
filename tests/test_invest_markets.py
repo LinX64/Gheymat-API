@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 import gheymat_markets as mk
+import gheymat_seal
 import invest_markets as im
 import verify_sealed
 
@@ -91,6 +92,7 @@ def test_every_section_is_published(tmp_path):
     assert found["gbpjpy"]["price"] == 200.0 and found["usdjpy"]["price"] == 145.45
     assert [r["change_percent"] for r in doc["currency_strength"]] == [1.43] * 7 + [-9.09]
     assert doc["currency_strength"][-1]["code"] == "USD"
+    assert doc["currency_strength_at"] == "2026-12-23T15:00:00Z"
     assert doc["fear_greed"] == {"value": 15, "yesterday": 20, "at": "2026-12-23T17:00:00Z", "credit": "fear_greed"}
     assert doc["events"][0] == {"id": "us-jobs-2027-01-08", "at": "2027-01-08T13:30:00Z", "all_day": False,
                                 "category": "data", "title": {"en": "US jobs report", "fa": "گزارش اشتغال آمریکا"},
@@ -179,12 +181,76 @@ def test_energy_keeps_its_series_in_the_state_and_out_of_the_markets_rows():
         def get(self, url, **kwargs):
             assert kwargs["params"]["length"] == 400
             return Reply({"response": {"data": [{"period": "2026-12-17", "value": 90},
-                                                {"period": "2026-12-18", "value": 91}]}})
+                                                {"period": "bad", "value": 1}, {"period": "2026-12-18", "value": 91}]}})
 
     state = {"tried": {"metals": NOW, "domestic": NOW, "imported": NOW}}
     found = mk.fetch_due(Energy(), state, lambda: None, NOW, "e", lambda line: None)
     assert all("series" not in row for row in found["energy"]["rows"])
     assert state["series"]["brent"] == [("2026-12-17", 90.0), ("2026-12-18", 91.0)]
+
+
+def at(day, hour=12):
+    return datetime(2026, 12, day, hour, tzinfo=UTC).timestamp()
+
+
+def silver_run(tmp_path, day, price, now):
+    docs = feed(f"2026-12-{day}")
+    docs[mk.MARKETS]["groups"][1]["rows"][0]["price"] = price
+    run(tmp_path, docs, Session(), now)
+    closes = json.loads((tmp_path / im.STATE_FILE).read_text(encoding="utf-8"))["closes"]["silver"]
+    return rows(docs).get("silver"), closes
+
+
+def test_gold_has_no_change_when_the_last_weekday_close_is_missing(tmp_path):
+    docs = feed()
+    docs["v1/history/ounce"] = {"points": [{"date": "2026-12-18", "price": 3600.0}, {"date": "2026-12-21", "price": 3610.0}]}
+    run(tmp_path, docs, Session())
+    gold = rows(docs)["gold"]
+    assert "change_percent" not in gold and gold["daily"]["c"] == [3600.0, 3610.0]
+
+
+def test_gold_has_no_change_when_the_quote_was_not_fetched_lately(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session())
+    run(tmp_path, docs, Session(failing=("XAU",)), NOW + 7300)
+    gold = rows(docs)["gold"]
+    assert gold["price"] == 3636.99 and "change_percent" not in gold and "daily" in gold
+
+
+def test_an_unchanged_price_over_a_weekend_keeps_its_time(tmp_path):
+    silver_run(tmp_path, 18, 41.0, at(18))
+    silver, closes = silver_run(tmp_path, 19, 41.0, at(19))
+    assert silver["price_at"] == "2026-12-18T10:00:00Z" and list(closes) == ["2026-12-18"]
+
+
+def test_a_weekday_holiday_adds_no_flat_close(tmp_path):
+    silver_run(tmp_path, 17, 40.0, at(17))
+    silver_run(tmp_path, 18, 41.0, at(18))
+    silver, closes = silver_run(tmp_path, 21, 41.0, at(21))
+    assert silver["price_at"] == "2026-12-18T10:00:00Z" and silver["change_percent"] == 2.5
+    silver, closes = silver_run(tmp_path, 22, 42.0, at(22))
+    assert list(closes) == ["2026-12-17", "2026-12-18", "2026-12-22"] and silver["change_percent"] == 2.44
+
+
+def test_a_price_first_seen_on_a_saturday_belongs_to_friday(tmp_path):
+    silver, closes = silver_run(tmp_path, 19, 41.0, at(19))
+    assert silver["price_at"] == "2026-12-18T22:00:00Z" and list(closes) == ["2026-12-18"]
+
+
+def test_times_follow_summer_time():
+    found = {e["id"]: e["at"] for e in im.events(datetime(2026, 12, 23, tzinfo=UTC))}
+    assert found["fed-2027-06-09"] == "2027-06-09T18:00:00Z"
+    assert found["ecb-2027-06-10"] == "2027-06-10T12:15:00Z"
+    assert im.published_at("2027-06-09") == "2027-06-09T14:00:00Z"
+
+
+def test_the_switch_off_removes_the_sealed_document(tmp_path):
+    sealer = gheymat_seal.Sealer(bytes(range(32)), gheymat_seal.Ed25519PrivateKey.generate())
+    sealed = tmp_path / "out" / sealer.opaque_path(im.DOCUMENT)
+    sealed.parent.mkdir(parents=True)
+    sealed.write_text("{}")
+    im.publish(tmp_path / "out", tmp_path, {}.get, {}.__setitem__, sealer, {}, Session(), NOW, lambda line: None)
+    assert not sealed.exists()
 
 
 def test_the_site_check_claims_the_document():
