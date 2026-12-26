@@ -31,6 +31,7 @@ STEP_SECONDS = 15
 FETCH_SECONDS = 9
 SEEN_DAYS = 180
 ENERGY_MAX_AGE = timedelta(days=30)
+ENERGY_DAYS = 400
 CAR_GROUPS = {"domestic": ("45", "factory", 80), "imported": ("46", "dealer", 100)}
 CAR_RANGES = {"domestic": (2 * 10 ** 9, 3 * 10 ** 10), "imported": (3 * 10 ** 9, 10 ** 11)}
 CAR_CREDIT = {"en": "Iran Jib", "fa": "ایران جیب", "url": "https://www.iranjib.ir/"}
@@ -147,19 +148,24 @@ def fetch_metal(session, code: str) -> dict:
 
 
 def daily_prices(payload: dict) -> list[tuple[str, float]]:
-    days = {date.fromisoformat(r["period"]).isoformat(): float(r["value"]) for r in payload["response"]["data"]
-            if r.get("value") is not None}
+    days = {}
+    for row in payload["response"]["data"]:
+        try:
+            days[date.fromisoformat(row["period"]).isoformat()] = float(row["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
     return sorted((day, price) for day, price in days.items() if math.isfinite(price) and price > 0)
 
 
 def fetch_energy(session, key: str, code: str) -> dict:
     series, en, fa, unit = ENERGY[code]
-    params = {"api_key": key, "length": 30, "sort[0][column]": "period", "sort[0][direction]": "desc"}
+    params = {"api_key": key, "length": ENERGY_DAYS, "sort[0][column]": "period", "sort[0][direction]": "desc"}
     response = session.get(endpoints.ENERGY_SERIES.format(series), params=params, timeout=TIMEOUT)
     response.raise_for_status()
-    (_, before), (day, price) = daily_prices(response.json())[-2:]
+    series = daily_prices(response.json())
+    (_, before), (day, price) = series[-2:]
     return {"code": code, "en": en, "fa": fa, "unit": unit, "quote": "usd", "price": price,
-            "previous": before, "asOf": f"{day}T00:00:00Z"}
+            "previous": before, "asOf": f"{day}T00:00:00Z", "series": series}
 
 
 def group_of(doc: dict | None, group: str) -> dict | None:
@@ -356,6 +362,15 @@ def read_state(path: Path | None) -> dict:
         return {}
 
 
+def saver(path: Path | None, state: dict):
+    def save():
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
+
+    return save
+
+
 def run_all(jobs: dict, deadline: float) -> dict:
     boxes = {name: [] for name in jobs}
 
@@ -390,6 +405,8 @@ def fetch_due(session, state: dict, save, now: float, energy_key: str, log) -> d
         elif source in CAR_GROUPS:
             found[source] = value
         else:
+            if source == "energy":
+                state.setdefault("series", {})[item] = value.pop("series")
             found.setdefault(source, {"id": source, "credit": CREDITS[source], "rows": []})["rows"].append(value)
     return found
 
@@ -428,11 +445,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     path = Path(state_dir) / STATE_FILE if state_dir else None
     state = read_state(path)
 
-    def save():
-        if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic(path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
-
+    save = saver(path, state)
     fresh = fetch_due(session, state, save, now, env.get("ENERGY_DATA_KEY") or "", log)
     stamp = iso(moment)
     markets = load(MARKETS)
