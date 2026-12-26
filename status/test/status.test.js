@@ -2,7 +2,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import list from "../endpoints.json" with { type: "json" };
 import worker, { emptyState, record, runChecks, StatusLog, view } from "../index.js";
-import { accountMailRoutes, missingRoutes, paidAccountRoutes, paidApiRoutes, readSources, specRoutes, wranglerRoutes } from "./routes.js";
+import { accountMailRoutes, missingRoutes, paidAccountRoutes, paidApiRoutes, readSources, specRoutes, twoStepRoutes, wranglerRoutes } from "./routes.js";
 
 const MINUTE = 60_000;
 const STEP = 5 * MINUTE;
@@ -23,6 +23,7 @@ function healthy(url, now, withKey) {
   const { id, status, type, keyed } = byUrl.get(url);
   if (type === "html") return htmlReply(status);
   if (id === "price-feed") return jsonReply(200, { generatedAt: iso(now - MINUTE) });
+  if (id === "live-rates") return jsonReply(200, { updatedAt: iso(now - MINUTE) });
   return jsonReply(keyed && withKey ? 200 : status, { any: 1 });
 }
 
@@ -129,6 +130,19 @@ test("prices must be fresh in the publishing window and are paused outside it", 
   assert.deepEqual([closed.result, closed.calls], ["paused", 0]);
 });
 
+test("old live website prices are bad in the publishing window and only there", async () => {
+  const aged = (now, minutes) => () => jsonReply(200, { updatedAt: iso(now - minutes * MINUTE), rates: { usd: 1 } });
+  const at = async (now, minutes) => (await outcome("live-rates", aged(now, minutes), { now })).result;
+  assert.equal(await at(OPEN, 18), "ok");
+  assert.equal(await at(OPEN, 19), "bad");
+  assert.equal((await outcome("live-rates", () => jsonReply(200, { rates: { usd: 1 } }))).result, "bad");
+  assert.equal(await at(CLOSED, 600), "ok");
+  const opening = Date.UTC(2026, 11, 26, 4, 30);
+  assert.equal(await at(opening + 15 * MINUTE, 600), "ok");
+  assert.equal(await at(opening + 20 * MINUTE, 600), "bad");
+  assert.equal((await outcome("live-rates", () => jsonReply(503, {}), { now: CLOSED })).result, "bad");
+});
+
 test("empty state is unknown and has the served shape", () => {
   const out = view(emptyState(), OPEN);
   assert.deepEqual([out.checkedAt, out.since, out.state, out.incidents], [null, null, "unknown", []]);
@@ -175,6 +189,10 @@ test("flapping never opens an incident but its failed checks are counted", () =>
 
 test("a first check that fails is not called operational", () => {
   assert.equal(service(run([every("bad")]), "checkout").state, "unknown");
+});
+
+test("a failed check after a gap is not called operational", () => {
+  assert.equal(service(record(run([every("ok")]), every("bad"), OPEN + 60 * MINUTE), "checkout").state, "unknown");
 });
 
 test("failures split by a pause, an unknown result or missed checks are not in a row", () => {
@@ -330,14 +348,15 @@ test("every route of this repository is in status/endpoints.json, shown or inter
 });
 
 test("the guard reads the routes that exist today", () => {
-  const { spec, paidApi, paidAccount, accountMail, wranglers } = readSources();
+  const { spec, paidApi, paidAccount, twoStep, accountMail, wranglers } = readSources();
   assert.ok(specRoutes(spec).includes("data.gheymatapp.com/v1/forecast/{code}"));
   assert.deepEqual([...new Set(paidApiRoutes(paidApi))].toSorted(), [
-    "data.gheymatapp.com/v1/account/*", "data.gheymatapp.com/v1/checkout", "data.gheymatapp.com/v1/checkout/claim",
+    "data.gheymatapp.com/v1/account/*", "data.gheymatapp.com/v1/checkout", "data.gheymatapp.com/v1/checkout/*", "data.gheymatapp.com/v1/checkout/claim",
     "data.gheymatapp.com/v1/forecast/*", "data.gheymatapp.com/v1/history/*", "data.gheymatapp.com/v1/openapi.json",
     "data.gheymatapp.com/v1/rates/*", "data.gheymatapp.com/v1/stripe/webhook",
   ]);
   assert.ok(paidAccountRoutes(paidAccount).includes("data.gheymatapp.com/v1/account/billing"));
+  assert.deepEqual([...new Set(twoStepRoutes(twoStep))].toSorted(), ["check", "confirm", "key", "off", "recover", "start"].map((action) => `data.gheymatapp.com/v1/account/2fa/${action}`));
   assert.deepEqual(accountMailRoutes(accountMail), ["api.gheymatapp.com/v1/account/reset", "api.gheymatapp.com/v1/account/verify"]);
   assert.deepEqual([...new Set(wranglers.flatMap(wranglerRoutes))].toSorted(), [
     "admin.gheymatapp.com", "api.gheymatapp.com/v1/account/*", "data.gheymatapp.com", "gheymatapp.com/live/status.json",
@@ -352,10 +371,14 @@ test("the guard fails for a made-up route in each source", () => {
     [{ spec: JSON.stringify(spec) }, "data.gheymatapp.com/v1/made-up/{code}"],
     [{ paidApi: `${real.paidApi}\nif (path === "made-up") return handleMadeUp(request);` }, "data.gheymatapp.com/v1/made-up"],
     [{ paidApi: `${real.paidApi}\nif (rest[0] === "made-up") return handleMadeUp(request);` }, "data.gheymatapp.com/v1/made-up/*"],
+    [{ paidApi: `${real.paidApi}\nif (path.startsWith("made/")) return handleMade(request);` }, "data.gheymatapp.com/v1/made/*"],
+    [{ twoStep: `${real.twoStep}\nif (action === "made-up") return madeUp(request);` }, "data.gheymatapp.com/v1/account/2fa/made-up"],
     [{ paidAccount: `${real.paidAccount}\ncase "POST account/made-up":` }, "data.gheymatapp.com/v1/account/made-up"],
     [{ accountMail: real.accountMail.replace("const ROUTES = {", 'const ROUTES = { "/v1/account/made-up": reset,') }, "api.gheymatapp.com/v1/account/made-up"],
     [{ wranglers: [...real.wranglers, 'routes = [\n  { pattern = "gheymatapp.com/made-up", zone_name = "gheymatapp.com" }\n]'] }, "gheymatapp.com/made-up"],
     [{ wranglers: [...real.wranglers, 'route = "made-up.gheymatapp.com/*"'] }, "made-up.gheymatapp.com/*"],
+    [{ wranglers: [...real.wranglers, "routes = [\n  { pattern = 'gheymatapp.com/made-up', zone_name = 'gheymatapp.com' }\n]"] }, "gheymatapp.com/made-up"],
+    [{ wranglers: [...real.wranglers, 'route = "api.gheymatapp.com/v1/*"'] }, "api.gheymatapp.com/v1/*"],
     [{ wranglers: [...real.wranglers, 'routes = ["api.gheymatapp.com/v1/made-up"]'] }, "api.gheymatapp.com/v1/made-up"],
   ];
   for (const [change, route] of cases) assert.deepEqual(missingRoutes({ ...real, ...change }, list), [route]);

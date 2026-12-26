@@ -12,15 +12,19 @@ To add an endpoint:
 2. Add it to a service in `endpoints.json`: names in four languages, `method` and `path` as customers know them, `url` to check, and the `status` and `type` (`json` or `html`) that a plain GET without a key answers. Or add its route to `internal`.
 3. Run `node --test status/test/*.test.js` from the repository root.
 
-The tests fail when a route of this repository is missing from the list. They read `openapi.json`, `src/index.ts` and `src/account.ts` of `api-pro-worker/`, the routes of `account-mail/index.js` and every `*/wrangler.toml`. They read the two-step sign-in routes from `openapi.json` only. They cannot see endpoints whose code lives elsewhere (Ask, Help, the contact form, the live website prices): add those by hand.
+The tests fail when a route of this repository is missing from the list. They read `openapi.json`, `src/index.ts`, `src/account.ts` and `src/two-step.ts` of `api-pro-worker/`, the routes of `account-mail/index.js` and every `*/wrangler.toml`. A new wildcard or whole-host route in a `wrangler.toml` always fails: list it, or add it to `READ_FROM_CODE` in `test/routes.js` when its routes are read from code.
+
+They do not notice a new method on a path that is already listed. They cannot see endpoints whose code lives elsewhere (Ask, Help, the contact form, the live website prices): add those by hand.
 
 ## Checks
 
 - Every check is a GET, also for endpoints that customers call with POST. Those must refuse it with the listed status, so no check sends mail, asks a model or starts a payment. Never list a URL whose GET has a side effect.
 - The status and content type must match exactly. Redirects are failures. A failed check is tried once more; the timeout is 8 seconds.
+- The checks of Ask, Help, accounts, checkout and the contact form prove only that the endpoint answers. They do not prove that answers, mail, sign-in or payments work.
 - `keyed` endpoints expect 401 without a key, which only proves that they are reachable. With the secret `STATUS_API_KEY` they must answer 200 with content. That takes 1,152 calls a day, so the key needs the Pro plan. A refused key (401, 403, 429) is `unknown`, not an outage.
 - The price feed uses the scheduler's own window and freshness rule. Outside it the service is `paused`.
-- Two failed checks in a row open an incident, dated at the first. The first good check closes it. `paused`, `unknown` and gaps over 15 minutes break the row.
+- `maxAgeSeconds` makes a 200 with an older `updatedAt` a failure while the same window is open. For the live website prices it is 18 minutes: 10 for the feed, 6 for the caches on the way, 2 spare. Outside the window only the answer itself is checked.
+- Two failed checks in a row open an incident, dated at the first. The first good check closes it, so a price incident that is open when the window closes also includes the closed hours. `paused`, `unknown` and gaps over 15 minutes break the row.
 - `ok` and `bad` count single endpoint checks per UTC day, so one failed check lowers the uptime without an incident. Missed checks stay missing. When the last check is over 15 minutes old, every state is `unknown`.
 
 ## Free plan

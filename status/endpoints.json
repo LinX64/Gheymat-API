@@ -48,7 +48,7 @@
       "endpoints": [
         {"id": "home", "name": {"en": "Home page", "fa": "صفحهٔ اصلی", "de": "Startseite", "tr": "Ana sayfa"}, "method": "GET", "path": "/", "url": "https://gheymatapp.com/", "status": 200, "type": "html"},
         {"id": "contact", "name": {"en": "Contact form", "fa": "فرم تماس", "de": "Kontaktformular", "tr": "İletişim formu"}, "method": "POST", "path": "/api/contact", "url": "https://gheymatapp.com/api/contact", "status": 405, "type": "json"},
-        {"id": "live-rates", "name": {"en": "Live website prices", "fa": "قیمت‌های زندهٔ وب‌سایت", "de": "Live-Preise der Website", "tr": "Web sitesinin canlı fiyatları"}, "method": "GET", "path": "/live/rates.json", "url": "https://gheymatapp.com/live/rates.json", "status": 200, "type": "json"}
+        {"id": "live-rates", "name": {"en": "Live website prices", "fa": "قیمت‌های زندهٔ وب‌سایت", "de": "Live-Preise der Website", "tr": "Web sitesinin canlı fiyatları"}, "method": "GET", "path": "/live/rates.json", "url": "https://gheymatapp.com/live/rates.json", "status": 200, "type": "json", "maxAgeSeconds": 1080}
       ]
     }
   ],

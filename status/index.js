@@ -1,4 +1,4 @@
-import { feedState } from "../scheduler/index.js";
+import { feedState, inDayWindow } from "../scheduler/index.js";
 import list from "./endpoints.json" with { type: "json" };
 
 const PUBLIC_URL = "https://gheymatapp.com/live/status.json";
@@ -42,8 +42,17 @@ async function probe(endpoint, key, fetchFn) {
   return first.result === "bad" ? attempt(endpoint, key, fetchFn) : first;
 }
 
+function isOld({ maxAgeSeconds }, body, now) {
+  const at = now / 1000;
+  if (!maxAgeSeconds || !inDayWindow(at) || !inDayWindow(at - maxAgeSeconds)) return false;
+  return !(at - Date.parse(body.updatedAt) / 1000 <= maxAgeSeconds);
+}
+
 async function check(endpoint, key, now, fetchFn) {
-  if (!endpoint.feed) return (await probe(endpoint, key, fetchFn)).result;
+  if (!endpoint.feed) {
+    const { result, body } = await probe(endpoint, key, fetchFn);
+    return result === "ok" && isOld(endpoint, body, now) ? "bad" : result;
+  }
   const state = await feedState({ FEED_STATUS_URL: endpoint.url }, now / 1000, async () => {
     const { result, body } = await probe(endpoint, key, fetchFn);
     return { ok: result === "ok", json: async () => body };
@@ -66,7 +75,7 @@ function nextEndpoint(previous, result, open, at, consecutive) {
   if (result !== "bad") return { state: result, failedAt: null };
   if (open) return { state: "outage", failedAt: null };
   if (previous?.failedAt && consecutive) return { state: "outage", failedAt: previous.failedAt };
-  return { state: previous?.state === "operational" ? "operational" : "unknown", failedAt: iso(at) };
+  return { state: consecutive && previous?.state === "operational" ? "operational" : "unknown", failedAt: iso(at) };
 }
 
 function addDay(days, results, at) {
