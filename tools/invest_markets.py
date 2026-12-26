@@ -109,9 +109,14 @@ def market(ident: str, group: str, kind: str, price: float, price_at: str, credi
             **({"daily": daily} if len(points) >= 2 else {}), "credit": credit}
 
 
+def weekend(day: str) -> bool:
+    return date.fromisoformat(day).weekday() >= 5
+
+
 def closed(closes: dict, price_at: str) -> tuple[float | None, list]:
     day = date.fromisoformat(price_at[:10])
-    points = sorted((d, v) for d, v in closes.items() if d < day.isoformat())[-KEPT_DAYS:]
+    day -= timedelta(days=max(0, day.weekday() - 4))
+    points = sorted((d, v) for d, v in closes.items() if d < day.isoformat() and not weekend(d))[-KEPT_DAYS:]
     if points and (day - date.fromisoformat(points[-1][0])).days <= CLOSE_GAP_DAYS:
         return points[-1][1], points
     return None, points
@@ -127,16 +132,26 @@ def gold_market(state: dict, load, moment: datetime) -> list[dict]:
         history = (load("v1/history/ounce") or {}).get("points", [])
         closes = {p["date"]: p["price"] for p in history if GOLD_RANGE[0] <= p.get("price", 0) <= GOLD_RANGE[1]}
         previous, points = closed(closes, quote["asOf"])
+        previous = previous and previous * quote["price"] / ours
     return [market("gold", "metals", "futures", quote["price"], quote["asOf"], "metals", previous, points)]
 
 
-def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
-    found = []
-    for row in (mk.group_of(load(mk.MARKETS), "metals") or {}).get("rows", []):
+def metal_rows(load) -> list[dict]:
+    return (mk.group_of(load(mk.MARKETS), "metals") or {}).get("rows", [])
+
+
+def record_closes(state: dict, load) -> None:
+    for row in metal_rows(load):
         closes = state.setdefault("closes", {}).setdefault(row["code"], {})
         closes[row["asOf"][:10]] = row["price"]
         for day in sorted(closes)[:-KEPT_DAYS]:
             del closes[day]
+
+
+def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
+    found = []
+    for row in metal_rows(load):
+        closes = state.get("closes", {}).get(row["code"], {})
         if recent(row["asOf"], moment, METAL_MAX_AGE):
             previous, points = closed(closes, row["asOf"])
             found.append(market(row["code"], "metals", "futures", row["price"], row["asOf"], "metals", previous, points))
@@ -234,14 +249,16 @@ def document(state: dict, series: dict, load, moment: datetime, log) -> dict:
 def publish(out: Path, state_dir, load, write, sealer, env=None, session=None, now: float | None = None,
             log=print) -> None:
     env = os.environ if env is None else env
+    path = Path(state_dir) / STATE_FILE if state_dir else None
+    state = mk.read_state(path)
+    save = mk.saver(path, state)
+    section("closes", lambda: (record_closes(state, load), save()), None, log)
     if env.get(SWITCH) != "on":
         for path in (DOCUMENT, *([sealer.opaque_path(DOCUMENT)] if sealer else [])):
             (out / path).unlink(missing_ok=True)
         return
     now = time.time() if now is None else now
     moment = datetime.fromtimestamp(now, UTC)
-    path = Path(state_dir) / STATE_FILE if state_dir else None
-    state = mk.read_state(path)
     series = mk.read_state(Path(state_dir) / mk.STATE_FILE if state_dir else None).get("series", {})
 
     save = mk.saver(path, state)
