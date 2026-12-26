@@ -254,14 +254,13 @@ def publish(out: Path, state_dir, load, write, sealer, env=None, session=None, n
     save = mk.saver(path, state)
     section("closes", lambda: (record_closes(state, load), save()), None, log)
     if env.get(SWITCH) != "on":
-        for path in (DOCUMENT, *([sealer.opaque_path(DOCUMENT)] if sealer else [])):
-            (out / path).unlink(missing_ok=True)
+        for name in (DOCUMENT, *([sealer.opaque_path(DOCUMENT)] if sealer else [])):
+            (out / name).unlink(missing_ok=True)
         return
     now = time.time() if now is None else now
     moment = datetime.fromtimestamp(now, UTC)
     series = mk.read_state(Path(state_dir) / mk.STATE_FILE if state_dir else None).get("series", {})
 
-    save = mk.saver(path, state)
     refresh(session or requests.Session(), state, save, now, log)
     body = document(state, series, load, moment, log)
     save()

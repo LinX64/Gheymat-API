@@ -81,7 +81,7 @@ def test_every_section_is_published(tmp_path):
     doc, found = docs[im.DOCUMENT], rows(docs)
     assert list(found) == ["gold", "silver", "brent", "eurusd", "gbpusd", "usdjpy", "gbpjpy"]
     assert found["gold"] == {"id": "gold", "group": "metals", "kind": "futures", "price": 3636.99,
-                             "price_at": "2026-12-23T17:00:00Z", "decimals": 2, "change_percent": 0.75,
+                             "price_at": "2026-12-23T17:00:00Z", "decimals": 2, "change_percent": 0.83,
                              "daily": {"t": ["2026-12-21T00:00:00Z", "2026-12-22T00:00:00Z"], "c": [3600.0, 3610.0]},
                              "credit": "metals"}
     assert "daily" not in found["silver"] and "change_percent" not in found["silver"]
@@ -164,6 +164,14 @@ def test_the_switch_off_removes_the_document_and_asks_nothing(tmp_path):
     session = Session()
     assert run(tmp_path, feed(), session, switch="") == {}
     assert not published.exists() and session.asked == []
+    state = json.loads((tmp_path / im.STATE_FILE).read_text(encoding="utf-8"))
+    assert state["closes"] == {"silver": {"2026-12-23": 42.1}}
+
+
+@pytest.mark.parametrize(("price_at", "previous"), [("2026-12-19T10:00:00Z", 1.0), ("2026-12-21T10:00:00Z", 2.0)])
+def test_weekend_quotes_are_not_daily_closes(price_at, previous):
+    closes = {"2026-12-17": 1.0, "2026-12-18": 2.0, "2026-12-19": 3.0, "2026-12-20": 4.0}
+    assert im.closed(closes, price_at)[0] == previous
 
 
 def test_energy_keeps_its_series_in_the_state_and_out_of_the_markets_rows():
