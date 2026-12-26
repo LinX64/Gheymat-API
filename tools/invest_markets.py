@@ -140,12 +140,15 @@ def metal_rows(load) -> list[dict]:
     return (mk.group_of(load(mk.MARKETS), "metals") or {}).get("rows", [])
 
 
-def record_closes(state: dict, load) -> None:
-    for row in metal_rows(load):
+def record_closes(state: dict, load, save) -> None:
+    rows = metal_rows(load)
+    for row in rows:
         closes = state.setdefault("closes", {}).setdefault(row["code"], {})
         closes[row["asOf"][:10]] = row["price"]
         for day in sorted(closes)[:-KEPT_DAYS]:
             del closes[day]
+    if rows:
+        save()
 
 
 def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
@@ -252,7 +255,7 @@ def publish(out: Path, state_dir, load, write, sealer, env=None, session=None, n
     path = Path(state_dir) / STATE_FILE if state_dir else None
     state = mk.read_state(path)
     save = mk.saver(path, state)
-    section("closes", lambda: (record_closes(state, load), save()), None, log)
+    section("closes", lambda: record_closes(state, load, save), None, log)
     if env.get(SWITCH) != "on":
         for name in (DOCUMENT, *([sealer.opaque_path(DOCUMENT)] if sealer else [])):
             (out / name).unlink(missing_ok=True)
