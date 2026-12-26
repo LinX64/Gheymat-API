@@ -20,7 +20,7 @@ rows.join("\\n");
 `;
 
 export function qr(text) {
-  const drawn = spawnSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", DRAW], { input: text, encoding: "utf8" });
+  const drawn = spawnSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", DRAW], { input: text, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
   const rows = drawn.status === 0 ? drawn.stdout.trim().split("\n") : [];
   if (rows.length < 21) return null;
   const blank = "0".repeat(rows.length + 2 * QUIET);
