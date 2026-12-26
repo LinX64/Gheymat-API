@@ -12,6 +12,7 @@ A private page at `admin.gheymatapp.com` where the owner sees the customers of t
 - Every change is written to the history before it runs, and its result after. Entries are kept for a year. Deleting a customer removes their email and notes from the history.
 - Without all three values below the Worker answers 503.
 - It has no Stripe or Google key and no storage of the API. It can only call `AdminApi` (`api-pro-worker`) and `AdminUsers` (`account-mail`).
+- A customer can get a name that only the owner sees. It is kept here, not in the API, and goes with the customer: at once when deleted here, otherwise 30 days after they are gone from the list.
 - Full keys are never shown, and a new key is only shown to the customer.
 
 ## Set up

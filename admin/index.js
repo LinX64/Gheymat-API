@@ -6,6 +6,7 @@ export { Ledger };
 
 const MAX_BODY = 4096;
 const MAX_NOTE = 80;
+const MAX_NAME = 60;
 const UNLOCK = "__Host-unlock";
 const SESSION = "__Host-session";
 const NONCE = "__Host-nonce";
@@ -103,11 +104,18 @@ async function unlockedUntil(request, env, who, now) {
   return (await ledger(env, "unlocked", { who, token: await digest(cookie), now })).until;
 }
 
+const nameKey = (id, email) => (email || id).toLowerCase();
+
 async function customers({ env, request, who, now }) {
   const [{ customers: list, truncated }, until] = await Promise.all([env.API.list(), unlockedUntil(request, env, who, now)]);
   const uids = list.map((one) => one.uid).filter(Boolean);
   const people = uids.length > 0 ? await env.USERS.byId(uids).catch(() => null) : {};
   const named = list.map((one) => ({ ...one, email: people?.[one.uid]?.email ?? one.email, joined: people?.[one.uid]?.joined ?? one.created }));
+  const keys = named.map((one) => nameKey(one.id, one.email));
+  const { names } = await ledger(env, "names", { keys, complete: !truncated && people !== null, now });
+  named.forEach((one, i) => {
+    one.name = names[keys[i]] ?? null;
+  });
   return reply(200, { customers: named, truncated, namesMissing: people === null, unlockedUntil: until, now });
 }
 
@@ -134,6 +142,7 @@ async function recorded(env, now, { action, ...entry }, work, forget) {
 }
 
 const note = (input) => (typeof input.why === "string" ? input.why.slice(0, MAX_NOTE) : "");
+const nameOf = (input) => (typeof input.name === "string" ? input.name.trim().slice(0, MAX_NAME) : "");
 
 async function change({ env, input, now }) {
   const { id, action } = input;
@@ -145,6 +154,10 @@ async function change({ env, input, now }) {
   const person = people?.[id];
   const email = person?.email ?? typed;
   if (action.type === "delete" && String(input.confirm ?? "").trim().toLowerCase() !== email.toLowerCase()) return reply(400, { error: "wrong_email" });
+  if (action.type === "name") {
+    const rename = () => ledger(env, "rename", { who: nameKey(id, email), name: nameOf(action), now });
+    return recorded(env, now, { id, email, action, why: "" }, rename);
+  }
   if (waiting && action.type !== "endFree") return reply(409, { error: "no_key" });
   const work = () => (waiting ? env.API.cancelByEmail(email) : env.API.change(id, action));
   return recorded(env, now, { id, email, action, why: note(input) }, work, action.type === "delete" ? { id, email } : undefined);
@@ -157,7 +170,11 @@ async function give({ env, input, now }) {
   const uid = await env.USERS.confirmed(email).catch(() => undefined);
   if (uid === undefined) return reply(502, { error: "no_email" });
   const action = { type: "free", plan, until };
-  const work = () => (uid ? env.API.change(uid, action) : env.API.giveByEmail(email, plan, until));
+  const work = async () => {
+    const result = await (uid ? env.API.change(uid, action) : env.API.giveByEmail(email, plan, until));
+    if (result.ok && nameOf(input)) await ledger(env, "rename", { who: nameKey("", email), name: nameOf(input), now });
+    return result;
+  };
   return recorded(env, now, { id: uid ?? "", email, action, why: note(input) }, work);
 }
 
