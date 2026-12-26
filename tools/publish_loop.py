@@ -952,7 +952,7 @@ class Loop:
             self.note_build_failure(code)
         gh_ok = outcome == "ok"
         published = store_ok or cf_ok or gh_ok
-        self.report(now, code, cf_ok or store_ok, outcome)
+        self.report(now, code, store_ok if self.store_mode == "on" else cf_ok, outcome)
         app_published = self.app_updated(cf_ok, store_ok, gh_ok)
         self.fast_ok = app_published
         if app_published:

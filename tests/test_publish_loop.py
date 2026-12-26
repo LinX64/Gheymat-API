@@ -753,6 +753,15 @@ def test_a_failed_publish_says_so_outside_the_details(kind, line):
     assert before.count("::endgroup::") == sum(entry.startswith("::group::") for entry in before)
 
 
+def test_a_missed_store_is_not_called_live_when_the_app_reads_the_store():
+    loop, env = make(1, GHEYMAT_STORE="on")
+    loop.sync_factory = lambda **kwargs: None
+    loop.serve()
+    assert env.counts["deploy"] >= 1
+    assert any(line.startswith("❌ Publish 1 did not reach the app host") for line in env.lines)
+    assert not any(line.startswith("✅") for line in env.lines)
+
+
 def test_the_details_close_even_when_the_build_crashes(monkeypatch):
     loop, env = make(1)
     monkeypatch.setattr(loop, "build", lambda: 1 / 0)

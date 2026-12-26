@@ -33,9 +33,8 @@ def headline(number, code, reached, live_after, rates, changed, pages):
 
 
 def summary_row(number, clock, code, reached, live_after, rates, changed, pages):
+    host = "live" if reached else "failed"
     if code != 0:
         host = "build failed"
-    else:
-        host = "live" if reached else "failed"
     after = shown(live_after if reached else None, " s")
     return f"| {number} | {clock} | {after} | {shown(rates)} | {shown(changed)} | {host} | {PAGES.get(pages, '-')} |\n"
