@@ -76,6 +76,12 @@ describe("openapi spec stays in sync with the Worker", () => {
     expect(account.map((o) => `${o.method.toUpperCase()} ${o.path}`).sort()).toEqual([
       "DELETE /v1/account",
       "GET /v1/account",
+      "POST /v1/account/2fa/check",
+      "POST /v1/account/2fa/confirm",
+      "POST /v1/account/2fa/key",
+      "POST /v1/account/2fa/off",
+      "POST /v1/account/2fa/recover",
+      "POST /v1/account/2fa/start",
       "POST /v1/account/billing",
       "POST /v1/account/key",
       "POST /v1/account/link",

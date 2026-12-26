@@ -51,6 +51,15 @@ const MENU = {
   replaceKey: { icon: "key", name: "Replace key", hint: () => "The old key stops within a minute", text: "The customer makes a new key in their own dashboard. You never see the full key.", form: () => "", go: "Replace key", action: () => ({ type: "replaceKey" }) },
   block: { icon: "ban", name: "Block", hint: () => "The key stops within a minute", text: "You can undo this at any time. Payments in Stripe keep running until you cancel them there.", form: () => "", go: "Block", action: () => ({ type: "block" }) },
   unblock: { icon: "ban", name: "Unblock", hint: () => "The key works again", text: "The customer can use their key again within a minute.", form: () => "", go: "Unblock", action: () => ({ type: "unblock" }) },
+  twoStepOff: {
+    icon: "shield",
+    name: "Turn off two-step sign-in",
+    hint: () => "For a lost phone and recovery code",
+    text: "Only for someone who wrote from their own address. Type the address that message came from. They can then sign in to the dashboard without a code.",
+    form: (c) => input("confirm", "Address they wrote from", c.id ? "" : c.email, 'type="email" required autofocus'),
+    go: "Turn off",
+    action: () => ({ type: "twoStepOff" }),
+  },
   delete: {
     icon: "user",
     name: "Delete API account",
@@ -69,10 +78,8 @@ async function call(path, data) {
   const answer = await response.json().catch(() => ({}));
   if (response.ok) return answer;
   if (response.status === 401) location.assign("/signin");
-  throw Object.assign(new Error(answer.error ?? "failed"), { code: answer.error });
+  throw Object.assign(new Error(answer.error ?? "failed"), { code: answer.error, email: answer.email });
 }
-
-const message = (error) => view.ERRORS[error.code] ?? "That did not work. Check the history before you try again.";
 
 function ask({ title, who, text, form, go, red = false }, done) {
   dialog.innerHTML = `<form><h2 id="dlgT">${title}</h2>${who ? `<p class="mgWho">${esc(who)}</p>` : ""}<p>${text}</p>${form}<p class="cerr" role="alert"></p><div class="keyrow"><button class="btn ${red ? "ghost acDanger" : ""}" type="submit"><span>${go}</span></button><button class="btn ghost" type="button"><span>Cancel</span></button></div></form>`;
@@ -91,9 +98,9 @@ function ask({ title, who, text, form, go, red = false }, done) {
       dialog.close();
       next?.();
     } catch (error) {
-      element.querySelector(".cerr").textContent = message(error);
+      element.querySelector(".cerr").textContent = view.errorText(error);
       if (!dialog.open) {
-        warn.textContent = message(error);
+        warn.textContent = view.errorText(error);
         warn.hidden = false;
       }
       send.disabled = cancel.disabled = false;
@@ -138,7 +145,11 @@ function showList() {
 
 function bindCustomers() {
   document.getElementById("give").addEventListener("click", () => gate(give));
-  document.getElementById("q").addEventListener("input", showList);
+  const query = document.getElementById("q");
+  query.addEventListener("input", showList);
+  document.getElementById("list").addEventListener("click", (event) => {
+    if (event.target.closest("[data-two-step]")) gate(() => change({ id: "", email: query.value.trim() }, "twoStepOff"));
+  });
   const chips = [...box.querySelectorAll(".mgChips button")];
   const choose = (label) => {
     state.filter = label;

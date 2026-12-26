@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
-import worker, { Quota, resetTokenCache, visitor } from "../index.js";
+import worker, { Quota, resetTokenCache, sendCode, visitor } from "../index.js";
 import { mail } from "../template.js";
 import { confirmedUser, usersById } from "../users.js";
 
@@ -294,4 +294,44 @@ test("the admin entry reads people in batches and only trusts confirmed emails",
   assert.equal(await confirmedUser(env(), "ok@example.com"), "u1");
   assert.equal(await confirmedUser(env(), "unconfirmed@example.com"), null);
   assert.equal(await confirmedUser(env(), "none@example.com"), null);
+});
+
+test("a code mail carries the code in both languages and says what to do when unasked", async () => {
+  assert.deepEqual(await sendCode(env(), "Some.One@example.com", "042137"), { ok: true });
+  const [{ body }] = to("resend");
+  assert.deepEqual(body.to, ["some.one@example.com"]);
+  assert.doesNotMatch(body.subject, /042137/);
+  for (const part of [body.html, body.text]) {
+    assert.equal(part.split("042137").length, 3);
+    assert.match(part, /website dashboard/);
+    assert.match(part, /change your password/i);
+    assert.match(part, /do not share this code/i);
+    assert.match(part, /داشبورد وب‌سایت/);
+    assert.doesNotMatch(part, /for your Gheymat (AI )?account|href="[^"]*account#|undefined/);
+  }
+  assert.equal(to("identitytoolkit").length + to("oauth2").length, 0);
+});
+
+test("code mails and reset mails have separate address quotas", async () => {
+  const bindings = env({ ADDRESS_LIMIT: "1" });
+  assert.deepEqual(await sendCode(bindings, "someone@example.com", "111111"), { ok: true });
+  assert.deepEqual(await sendCode(bindings, "Someone+x@example.com", "222222"), { ok: false });
+  assert.equal((await run(post("/v1/account/reset", { email: "someone@example.com" }), bindings)).status, 200);
+  assert.equal(to("resend").length, 2);
+});
+
+test("a code mail that cannot go out answers not ok and logs neither code nor address", async () => {
+  assert.deepEqual(await sendCode(env({ DAILY_LIMIT: "0" }), "someone@example.com", "333333"), { ok: false });
+  assert.deepEqual(await sendCode(env({ RESEND_API_KEY: undefined }), "someone@example.com", "333333"), { ok: false });
+  world.resend = () => json(500, {});
+  assert.deepEqual(await sendCode(env(), "someone@example.com", "333333"), { ok: false });
+  assert.deepEqual(world.logs, ["code_mail_failed daily_limit", "code_mail_failed resend_500"]);
+  assert.equal(to("identitytoolkit").length, 0);
+});
+
+test("only an address and a six digit code are mailed", async () => {
+  for (const [email, code] of [["not an address", "123456"], ["someone@example.com", "<b>"], ["someone@example.com", "12345"], [undefined, "123456"]]) {
+    assert.deepEqual(await sendCode(env(), email, code), { ok: false });
+  }
+  assert.equal(world.calls.length, 0);
 });

@@ -95,6 +95,9 @@ def download_buttons(android=None):
     return rows
 
 
+TITLE = "Gheymat AI | قیمت دلار، طلا و سکه"
+
+
 def description():
     lines = [
         "دلار، طلا، سکه و کریپتو با ساعت آپدیت هر نرخ؛ بی‌تبلیغ. هشدار قیمت و دستیار هوش مصنوعی 🤖",
@@ -459,8 +462,9 @@ def announce_release():
 
 def publish_mode(mode):
     if mode == "description":
+        tolerant("setChatTitle", {"chat_id": CHANNEL, "title": TITLE})
         tolerant("setChatDescription", {"chat_id": CHANNEL, "description": description()})
-        print("description set")
+        print("name and description set")
     elif mode == "photo":
         with open(ICON, "rb") as handle:
             tolerant("setChatPhoto", {"chat_id": CHANNEL}, {"photo": ("gheymat.png", handle.read())})
