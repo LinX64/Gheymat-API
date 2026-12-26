@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from suggestion_samples import ENV, LATER, NOW, Hub, two_day_records
+from test_live_first import both, run_main
 
 import day_record as dr
 import make_invest_sample as sample
@@ -315,6 +316,39 @@ def test_an_empty_record_publishes_nothing(stored):
 def test_the_copy_is_made_without_a_restored_state_folder(stored):
     dr.STATE.rmdir()
     assert run_docs(stored, ON)[1] == ["suggestion documents: 2 made"]
+
+
+def test_the_record_is_not_read_again_until_it_changes_or_an_hour_passes(stored, monkeypatch):
+    run_docs(stored, ON, LATER + DAY)
+    loaded, reads = sh.loaded, []
+    monkeypatch.setattr(sh, "loaded", lambda *args: reads.append(1) or loaded(*args))
+    assert run_docs(stored, ON, LATER + DAY + HOUR - 1)[1] == ["suggestion documents: nothing new"]
+    assert not reads
+    assert run_docs(stored, ON, LATER + DAY + HOUR)[1] == ["suggestion documents: 2 made"]
+    stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
+    assert run_docs(stored, ON, LATER + DAY + HOUR + 1)[0] == 1
+
+
+def test_a_normal_price_build_writes_a_new_copy_only_once(stored, monkeypatch):
+    monkeypatch.setattr(sd, "time", SimpleNamespace(time=lambda: LATER))
+    sd.main({**ENV, **ON}, lambda _: None, LATER, stored)
+    out = Path("dist")
+
+    def build():
+        gheymat_snapshot.suggestion_step(out, ".feed-state", feed_publish._reader(out))
+        return {path.name: path.read_bytes() for path in (out / "d").iterdir()}
+
+    first = build()
+    assert len(first) == 2 and build() == first
+
+
+def test_a_price_build_without_history_publishes_the_copy(monkeypatch, tmp_path):
+    run_main(monkeypatch, tmp_path, both)
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "state"))
+    called = []
+    monkeypatch.setattr(sd, "publish", lambda out, state_dir, *_: called.append(state_dir))
+    assert gheymat_snapshot.main() == 0
+    assert called == [str(tmp_path / "state")]
 
 
 def test_a_broken_copy_never_stops_the_prices_and_is_replaced(stored, monkeypatch, capsys):
