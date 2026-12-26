@@ -44,13 +44,13 @@ button.acRow:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #dlg .mgIn{width:100%;min-height:52px;padding:0 18px;border:0;border-radius:20px;background:var(--inner);color:var(--ink);font:inherit;font-size:17px}
 #dlg .mgIn:focus-visible{outline:2px solid var(--ink)}
 .mgEmpty{padding:40px 0;text-align:center;color:var(--sec)}
-.mgNote{margin:32px 0 0;text-align:center;font-size:14px;line-height:20px;color:var(--sec)}
 @media(max-width:899px){.in .api.acct #acDash>.acHi{margin:8px 0 12px;font-size:28px;line-height:34px;font-weight:600;color:var(--ink)}}
 @media(max-width:600px){.nav .brand span{display:none}.mgUse{display:none}.mgNav{gap:0}.mgNav a{padding:0 11px;font-size:15px}.mgList .mgPill{width:auto}.in .api.acct .mgList .acIco{display:none}.mgChips{flex-wrap:nowrap;width:100%;gap:0;overflow-x:auto;scrollbar-width:none}.mgChips button{padding:0 10px;font-size:14px;white-space:nowrap}}
 .in .api.acct #acDash>.mgBare{text-align:start}
 #dlg .mgWho{font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .mgGive{margin-bottom:12px}
-.mgOut{min-height:44px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--sec);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.api.acct .acFoot>.mgOut{margin-inline:0 -16px}
+.mgOut{flex:none;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--sec);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
 .mgOut:hover{color:var(--ink)}
 .mgOut:focus-visible,.mgSign .mgIn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .mgWarn{margin:0 0 16px;text-align:center;font-size:15px;color:var(--sec)}
@@ -59,3 +59,4 @@ button.acRow:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .mgSign label{font-size:14px;color:var(--sec)}
 .mgSign .mgIn{width:100%;min-height:56px;padding:0 18px;border:0;border-radius:20px;background:var(--inner);color:var(--ink);font:inherit;font-size:24px}
 .mgSign .btn{width:100%}
+.mgSign .acFoot{justify-content:center!important}

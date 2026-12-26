@@ -19,11 +19,12 @@ export const DONE = {
   locked: () => "Too many wrong codes",
   ips: (a) => (a.addresses ? "Addresses changed" : "Every address allowed"),
   replaceKey: () => "Key replaced",
+  name: () => "Name changed",
   block: () => "Blocked",
   unblock: () => "Unblocked",
   delete: () => "API account deleted",
 };
-const LOG_ICONS = { free: "gift", endFree: "gift", limit: "gauge", ips: "globe", replaceKey: "key", locked: "shield", block: "ban", unblock: "ban", delete: "user" };
+const LOG_ICONS = { free: "gift", endFree: "gift", limit: "gauge", ips: "globe", replaceKey: "key", locked: "shield", name: "user", block: "ban", unblock: "ban", delete: "user" };
 export const ERRORS = {
   subscription_active: "This customer still has a running plan. Cancel it in Stripe first.",
   order_open: "This customer paid but has not opened the key yet. Refund or finish that order in Stripe first.",
@@ -49,7 +50,8 @@ const used = (c) => (c.lifetime ? c.usage?.total : c.usage?.today) ?? 0;
 const share = (c) => (c.limit ? used(c) / c.limit : 0);
 const level = (c) => (share(c) >= 1 ? "full" : share(c) >= 0.8 ? "near" : "");
 const nearLimit = (c) => !c.lifetime && share(c) >= 0.8;
-const name = (c) => c.email ?? "No email found";
+const mail = (c) => c.email ?? "No email found";
+const called = (c) => c.name || mail(c);
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 const pill = (status) => `<span class="acPill ${STATUS[status][1]}">${STATUS[status][0]}</span>`;
 const usage = (c) => (c.limit ? `${number(used(c))} of ${number(c.limit)}${c.lifetime ? "" : " today"}` : "");
@@ -69,7 +71,7 @@ const line = (c) => [c.plan ? title(c.plan) : "", when(c)].filter(Boolean).join(
 
 function row(c, { image = "user", text = line(c), full = false } = {}) {
   const right = full ? `<span class="mgUse ${level(c)}">${usage(c)}${c.limit ? meter(c) : ""}</span><span class="mgPill">${pill(c.status)}</span>` : pill(c.status);
-  return `<a class="acRow" href="#customer-${esc(c.id)}"><span class="acIco">${icon(image)}</span><div><h3>${esc(name(c))}</h3><p>${text}</p></div>${right}</a>`;
+  return `<a class="acRow" href="#customer-${esc(c.id)}"><span class="acIco">${icon(image)}</span><div><h3>${esc(called(c))}</h3><p>${c.name ? `${esc(mail(c))} · ` : ""}${text}</p></div>${right}</a>`;
 }
 
 function bars(days) {
@@ -126,20 +128,20 @@ export const FILTERS = {
 
 export function customers() {
   const chips = Object.keys(FILTERS).map((label, i) => `<button type="button" aria-pressed="${i === 0}">${label}</button>`).join("");
-  return `<p class="acHi">Customers</p><section class="acCard mgFull"><button class="btn mgGive" type="button" id="give"><span>Give free access</span></button><div class="mgTools"><input id="q" type="search" placeholder="Email or last 4 of the key" aria-label="Search customers" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore><div class="mgChips" role="group" aria-label="Filter">${chips}</div></div><div class="mgList" id="list" aria-live="polite"></div></section>`;
+  return `<p class="acHi">Customers</p><section class="acCard mgFull"><button class="btn mgGive" type="button" id="give"><span>Give free access</span></button><div class="mgTools"><input id="q" type="search" placeholder="Name, email or key ending" aria-label="Search customers" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore><div class="mgChips" role="group" aria-label="Filter">${chips}</div></div><div class="mgList" id="list" aria-live="polite"></div></section>`;
 }
 
 export function list(all, filter, query) {
   const wanted = query.trim().toLowerCase();
-  const found = all.filter((c) => FILTERS[filter](c) && (!wanted || (c.email ?? "").toLowerCase().includes(wanted) || (c.hint ?? "").toLowerCase() === wanted));
+  const found = all.filter((c) => FILTERS[filter](c) && (!wanted || `${c.name ?? ""} ${c.email ?? ""}`.toLowerCase().includes(wanted) || (c.hint ?? "").toLowerCase() === wanted));
   return found.map((c) => row(c, { full: true })).join("") || empty("No customer found.");
 }
 
 export function actions(c) {
-  if (c.status === "waiting") return ["endFree"];
-  if (!c.uid && ["ended", "nokey"].includes(c.status)) return [];
+  if (c.status === "waiting") return ["name", "endFree"];
+  if (!c.uid && ["ended", "nokey"].includes(c.status)) return ["name"];
   const key = c.uid && c.limit && c.status !== "ended";
-  return ["free", ...(c.free ? ["endFree"] : []), ...(c.limit ? ["limit"] : []), ...(key ? ["ips", "replaceKey"] : []), c.status === "blocked" ? "unblock" : "block", ...(c.uid ? ["delete"] : [])];
+  return ["name", "free", ...(c.free ? ["endFree"] : []), ...(c.limit ? ["limit"] : []), ...(key ? ["ips", "replaceKey"] : []), c.status === "blocked" ? "unblock" : "block", ...(c.uid ? ["delete"] : [])];
 }
 
 function chart(c) {
@@ -150,18 +152,18 @@ function chart(c) {
 }
 
 export function customer(c, entries, menu) {
-  const buttons = actions(c).map((type) => `<button type="button" class="acRow ${type === "delete" ? "mgRed" : ""}" data-act="${type}"><span class="acIco">${icon(menu[type].icon)}</span><div><h3>${menu[type].name}</h3><p>${menu[type].hint(c)}</p></div></button>`);
+  const buttons = actions(c).map((type) => `<button type="button" class="acRow ${type === "delete" ? "mgRed" : ""}" data-act="${type}"><span class="acIco">${icon(menu[type].icon)}</span><div><h3>${menu[type].name}</h3><p>${esc(menu[type].hint(c))}</p></div></button>`);
   const addresses = c.ips.map((ip) => `<div class="acRow"><span class="acIco">${icon("globe")}</span><span class="acIp">${esc(ip)}</span></div>`).join("");
   const payments = /^cus_\w+$/.test(c.stripeCustomer ?? "") ? `<a href="https://dashboard.stripe.com/customers/${c.stripeCustomer}" target="_blank" rel="noopener noreferrer">Open in Stripe</a>` : "None";
   const hero = c.limit
     ? `<section class="acHero ${level(c)}"><h2 class="sr">Usage</h2><p class="acCap">${icon("gauge")} ${c.lifetime ? "Trial requests" : "Requests today"}</p><p class="acBig">${number(used(c))}</p><p class="acSub">of ${number(c.limit)}</p><p class="acLeft">${icon("gauge")} ${number(Math.max(0, c.limit - used(c)))} left · ${Math.round(share(c) * 100)}% used</p>${meter(c)}</section>`
     : "";
-  return `<div class="mgFull mgBare"><a class="mgBack" href="#customers">${icon("back")} Customers</a></div><p class="acHi">${esc(name(c))}</p>
+  return `<div class="mgFull mgBare"><a class="mgBack" href="#customers">${icon("back")} Customers</a></div><p class="acHi">${esc(called(c))}</p>
 ${hero}<section class="acCard" id="acChart"><div class="acHead"><h2>${icon("bars")} Requests per day</h2></div>${chart(c)}</section>
 <section class="acCard ${["pro", "business"].includes(c.plan) ? "acGold" : ""}"><h2>${icon("card")} Plan and key</h2><div class="acRow"><span class="acIco acPlanIco">${icon("crown")}</span><div><h3>${title(c.plan)}</h3><p>${when(c)}</p></div>${pill(c.status)}</div><div class="acRow"><span class="acIco">${icon("key")}</span><div><h3>Key</h3><p>${c.hint ? `Ends in ${esc(c.hint)}` : "Not opened yet"}</p></div></div></section>
 ${card("shield", "Allowed IP addresses", addresses || "<p>None set, so every address is allowed.</p>")}
-${card("user", "Account", pairs([["Email", esc(name(c))], ["Joined", c.joined ? day(c.joined) : "Not yet"], ["Payments", payments]]))}
-${card("box", "Actions", buttons.join("") || "<p>Nothing to change here: there is no working key and no account.</p>")}
+${card("user", "Account", pairs([...(c.name ? [["Name", esc(c.name)]] : []), ["Email", esc(mail(c))], ["Joined", c.joined ? day(c.joined) : "Not yet"], ["Payments", payments]]))}
+${card("box", "Actions", buttons.join(""))}
 ${card("bars", "History", history(entries.filter((entry) => entry.id === c.id)), "mgFull")}`;
 }
 

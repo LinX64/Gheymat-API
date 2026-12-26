@@ -338,7 +338,7 @@ def test_the_step_runs_after_the_prices_and_cannot_fail_the_run():
     step = PUBLISH.split("- name: Invest documents\n")[1].split("- name: ")[0]
     assert "continue-on-error: true\n" in step and "run: timeout 12 python tools/suggestion_docs.py\n" in step
     assert "ANTHROPIC" not in step and "SIGNING" not in step and all(f"{name}: ${{{{ vars.{name} }}}}\n" in step for name in sd.SWITCHES.values())
-    order = [PUBLISH.index(f"- name: {name}\n") for name in ("Run loop", "Invest documents", "Save feed state")]
+    order = [PUBLISH.index(f"- name: {name}\n") for name in ("Publish prices", "Invest documents", "Save feed state")]
     assert order == sorted(order)
 
 

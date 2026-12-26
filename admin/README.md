@@ -12,13 +12,14 @@ A private page at `admin.gheymatapp.com` where the owner sees the customers of t
 - Every change is written to the history before it runs, and its result after. Entries are kept for a year. Deleting a customer removes their email and notes from the history.
 - Without all three values below the Worker answers 503.
 - It has no Stripe or Google key and no storage of the API. It can only call `AdminApi` (`api-pro-worker`) and `AdminUsers` (`account-mail`).
+- A customer can get a name that only the owner sees. It is kept here, not in the API, and goes with the customer: at once when deleted here, otherwise the first time the complete list is opened 30 days or more after they were last seen in it. A list that is cut short removes nothing. Customers with the same email share one name.
 - Full keys are never shown, and a new key is only shown to the customer.
 
 ## Set up
 
 1. Deploy `api-pro-worker` and `account-mail` first, then `npx wrangler@4.176.2 deploy` here.
 2. The OAuth client "Gheymat Admin" exists in the Google Cloud project. To make a new one, add an OAuth client (web application) with the redirect address `https://admin.gheymatapp.com/signin` and put its client ID, which is public, in `wrangler.toml`. No client secret is used.
-3. Run `node scripts/setup.mjs` in your own terminal. It asks for the email of the Google account, makes the authenticator key and saves `ADMIN_EMAIL` and `TOTP_SECRET` as Worker secrets.
+3. Run `node scripts/setup.mjs` in your own terminal. It asks for the email of the Google account, makes the authenticator key, shows it as a QR code on a Mac, and saves `ADMIN_EMAIL` and `TOTP_SECRET` as Worker secrets.
 
 Lost the authenticator: run the script again.
 

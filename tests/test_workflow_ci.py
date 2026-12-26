@@ -10,7 +10,7 @@ TEXT = (ROOT / ".github/workflows/ci.yml").read_text()
 MEASURED = (r"tools/.+\.py|api-pro-worker/(src|scripts)/.+|api-pro-worker/vitest\.config\.mjs|"
             r"(scheduler|giveaway)/index\.js|account-mail/(index|template|users)\.js|"
             r"admin/(index|access|ledger|totp)\.js|admin/public/(view|icons)\.js")
-UNMEASURED = {"account-mail/entry.js", "admin/public/app.js", "admin/public/signin.js", "admin/scripts/setup.mjs"}
+UNMEASURED = {"account-mail/entry.js", "admin/public/app.js", "admin/public/signin.js", "admin/scripts/qr.mjs", "admin/scripts/setup.mjs"}
 
 
 def test_pytest_step_prints_python_coverage_with_an_exact_pin():
@@ -106,7 +106,7 @@ def test_only_the_package_downloads_are_cached_for_the_deploy_tool():
 
 def test_the_loop_ends_before_its_step_is_killed():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    step = publish[publish.index("- name: Run loop"):]
+    step = publish[publish.index("- name: Publish prices"):]
     minutes = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
     hard = int(re.search(r'PUBLISH_HARD_SECONDS: "(\d+)"', step).group(1))
     assert hard < minutes * 60

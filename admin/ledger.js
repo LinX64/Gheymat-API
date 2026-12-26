@@ -7,6 +7,7 @@ const KEEP_MS = 364 * 86_400_000;
 const SHOWN = 200;
 const PRUNE = 100;
 const DAY_MS = 86_400_000;
+const GONE_MS = 30 * DAY_MS;
 
 const name = (at) => `log:${String(at).padStart(15, "0")}`;
 
@@ -17,7 +18,7 @@ export class Ledger {
 
   async fetch(request) {
     const { op, ...input } = await request.json();
-    const operations = { unlock: this.unlock, unlocked: this.unlocked, signed: this.signed, signout: this.signout, start: this.start, finish: this.finish, history: this.history };
+    const operations = { unlock: this.unlock, unlocked: this.unlocked, signed: this.signed, signout: this.signout, names: this.names, rename: this.rename, start: this.start, finish: this.finish, history: this.history };
     return Response.json(await operations[op].call(this, input));
   }
 
@@ -67,6 +68,25 @@ export class Ledger {
     return { until: ok ? session.until : null };
   }
 
+  async names({ keys, complete, now }) {
+    const known = new Set(keys);
+    const found = {};
+    for (const [key, one] of await this.storage.list({ prefix: "name:" })) {
+      const who = key.slice(5);
+      if (known.has(who)) {
+        found[who] = one.name;
+        if (now - one.seen > DAY_MS) await this.storage.put(key, { ...one, seen: now });
+      } else if (complete && now - one.seen > GONE_MS) await this.storage.delete(key);
+    }
+    return { names: found };
+  }
+
+  async rename({ who, name, now }) {
+    if (name) await this.storage.put(`name:${who}`, { name, seen: now });
+    else await this.storage.delete(`name:${who}`);
+    return { ok: true };
+  }
+
   async start({ entry, now }) {
     const key = `${name(now)}-${crypto.randomUUID()}`;
     await this.storage.put(key, { ...entry, at: now, state: "started" });
@@ -88,6 +108,7 @@ export class Ledger {
     const entry = await this.storage.get(key);
     await this.storage.put(key, { ...entry, state: error ? "failed" : "done", ...(error ? { error } : {}) });
     if (forget && !error) {
+      await this.storage.delete([`name:${forget.id.toLowerCase()}`, `name:${forget.email.toLowerCase()}`]);
       for (const [other, old] of await this.storage.list({ prefix: "log:" })) {
         if (old.id === forget.id || old.email?.toLowerCase() === forget.email.toLowerCase()) await this.storage.put(other, { ...old, email: null, why: "" });
       }

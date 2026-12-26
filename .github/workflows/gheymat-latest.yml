@@ -1,4 +1,5 @@
 name: Publish
+run-name: ${{ inputs.quiet && 'Publish prices (quiet)' || github.event_name == 'push' && 'Publish prices (after a release)' || 'Publish prices' }}
 
 on:
   workflow_dispatch:
@@ -43,7 +44,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - id: window
+      - name: Check the publishing hours
+        id: window
         env:
           GHEYMAT_HOURS: ${{ inputs.quiet && 'off' || vars.GHEYMAT_HOURS || 'on' }}
         run: python3 tools/window.py
@@ -90,7 +92,7 @@ jobs:
           key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
           restore-keys: packages-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Run loop
+      - name: Publish prices
         id: publish
         if: steps.window.outputs.open == 'true'
         timeout-minutes: 4
@@ -110,7 +112,7 @@ jobs:
           ENERGY_DATA_KEY: ${{ secrets.ENERGY_DATA_KEY }}
           FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
           FCM_HINT_DRY_RUN: ${{ vars.FCM_HINT_DRY_RUN || '1' }}
-          LIVE_NOTIFY_SECRET: ${{ secrets.LIVE_NOTIFY_SECRET }}
+          LIVE_NOTIFY_SECRET: ${{ !inputs.quiet && secrets.LIVE_NOTIFY_SECRET || '' }}
           LIVE_NOTIFY_URL: ${{ vars.LIVE_NOTIFY_URL }}
           GHEYMAT_SERVER_ALERTS: ${{ vars.GHEYMAT_SERVER_ALERTS || 'off' }}
           ALERTS_NOTIFY_URL: ${{ vars.ALERTS_NOTIFY_URL }}
