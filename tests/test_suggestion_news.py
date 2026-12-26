@@ -22,7 +22,11 @@ def gathered(feeds, now=NOW):
                                    "Bitcoin at $95K as funds wait", "Ether trades at 3,100", "Altcoins pump overnight",
                                    "Traders dump Solana", "Cryptos slip", "Bitcoin: 120,000 dollars in sight",
                                    "XRP adds 7 percent", "بیت‌کوین به ۱۲۰ هزار دلار رسید", "بیت‌کوین رسید به سقف تازه",
-                                   "Bitcoin at 95K", "Bitcoin holds 120K", "Bitcoin back at 95,000 USD", "Bitcoin adds 7 per cent", "اتریوم بالا رفت", "سولانا پایین آمد", "ریپل ریخت"])
+                                   "Bitcoin at 95K", "Bitcoin holds 120K", "Bitcoin back at 95,000 USD", "Bitcoin adds 7 per cent", "اتریوم بالا رفت", "سولانا پایین آمد", "ریپل ریخت",
+                                   "Bitcoin reaches new high", "Bitcoin reached a six-month high", "Ether reaches highest level since March",
+                                   "Bitcoin crosses six figures", "Bitcoin at 95,000 as funds wait", "Bitcoins fall sharply", "Ether weakens",
+                                   "Bitcoin strengthens", "Ether near a two-week low", "Solana at its lowest", "XRP at a fresh peak",
+                                   "بیت‌کوین بالا می‌رود", "بیت‌کوین پایین می‌آید", "اتر ریخت", "اتر می‌ریزد"])
 def test_a_price_move_title_is_dropped(title):
     assert sn.price_title(title)
 
@@ -32,7 +36,11 @@ def test_a_price_move_title_is_dropped(title):
                                    "Crypto bill advances", "Exchange recovers stolen funds", "Ethereum developers set up a test network",
                                    "Solana firm moves near the capital",
                                    "Ripple reaches settlement with the regulator", "Ethereum developers meet at the yearly event",
-                                   "رسیدگی به پرونده صرافی رمزارز", "Banks face a $2 billion fine"])
+                                   "رسیدگی به پرونده صرافی رمزارز", "Banks face a $2 billion fine",
+                                   "High court rules on a Bitcoin custody case", "Regulator strengthens crypto rules",
+                                   "Court weakens crypto ban", "Bitcoin event at 2027 summit", "Low trust in crypto exchanges",
+                                   "Peak body for crypto calls for talks", "Solana network is down", "High-ranking official speaks about crypto",
+                                   "قیمت بلیت تئاتر"])
 def test_other_titles_are_kept(title):
     assert not sn.price_title(title)
 

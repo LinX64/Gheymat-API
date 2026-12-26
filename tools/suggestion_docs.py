@@ -163,15 +163,12 @@ def restrict(doc: dict, env, now: float, sealed_gone: frozenset = frozenset()) -
         return doc
     if not approved(env, now):
         found.update(mode="gate", verdicts=[], ideas=[], results=[])
+        doc["how_it_works"] = HOW_FREE
     gone = sealed_gone | set((env.get("SUGGESTIONS_WITHDRAWN") or "").replace(",", " ").split())
     for idea in found["ideas"]:
         if idea["id"] in gone:
             unpriced(idea)
             idea["state"] = "withdrawn"
-    hidden = {idea["market_id"] for idea in found["ideas"] if idea["state"] == "withdrawn"}
-    for verdict in found["verdicts"]:
-        if verdict["market_id"] in hidden and verdict["state"] == "idea":
-            verdict["state"] = "quiet"
     for result in found["results"]:
         result["withdrawn"] = result["withdrawn"] or result["id"] in gone
         if result["withdrawn"] and "proof" in result:

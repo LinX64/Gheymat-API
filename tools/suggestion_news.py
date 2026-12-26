@@ -13,15 +13,19 @@ AGREEMENT = RULES["agreement"]
 SOURCES_ENV = "SUGGESTION_NEWS_SOURCES"
 EVENTS_FILE = Path(__file__).resolve().parent / "invest_events.json"
 COIN = re.compile(
-    r"\b(?:bitcoin|btc|ethereum|ether|eth|solana|sol|xrp|ripple|cryptos?|cryptocurrency|cryptocurrencies|altcoins?)\b|"
-    r"بیت ?کوین|اتریوم|سولانا|ریپل|رمز ?ارز|ارز دیجیتال|کریپتو", re.IGNORECASE)
+    r"\b(?:bitcoins?|btc|ethereum|ether|eth|solana|sol|xrp|ripple|cryptos?|cryptocurrency|cryptocurrencies|altcoins?)\b|"
+    r"بیت ?کوین|اتریوم|سولانا|ریپل|رمز ?ارز|ارز دیجیتال|کریپتو|\bاتر\b", re.IGNORECASE)
 MOVE = re.compile(
     r"\b(?:prices?|surg(?:es?|ed|ing)|soar\w*|jump\w*|rall(?:y|ies|ied|ying)|climb\w*|gain(?:s|ed|ing)?|ris(?:e|es|en|ing)|rose|"
     r"slid(?:e|es|ing)?|fall(?:s|en|ing)?|fell|drop(?:s|ped|ping)?|plung\w*|tumbl\w*|crash\w*|sink(?:s|ing)?|sank|slump\w*|"
-    r"dip(?:s|ped|ping)?|los(?:es|s|ses|ing)|lost|rebound\w*|hits?|tops?|breaks?|above|below|record high|all-time high|spik(?:es?|ed|ing)|tank(?:s|ed|ing)?|sell[- ]?offs?|"
+    r"dip(?:s|ped|ping)?|los(?:es|s|ses|ing)|lost|rebound\w*|hits?|tops?|breaks?|above|below|spik(?:es?|ed|ing)|tank(?:s|ed|ing)?|sell[- ]?offs?|"
     r"declin\w*|higher|lower|slip(?:s|ped|ping)?|plummet\w*|retreat\w*|reclaim\w*|recover\w*|hover\w*|pump(?:s|ed|ing)?|"
-    r"dump(?:s|ed|ing)?)\b|\b(?:up|down|near(?:s|ed|ing)?|reach(?:es|ed|ing)?|cross(?:es|ed|ing)?|trad(?:es?|ed|ing) at)\b(?=(?: by)? ?\$?\d)|"
-    r"\b(?:قیمت|رشد|جهش|افزایش|کاهش|سقوط|ریزش|صعود|نزول|گران|ارزان)|\b(?:افت|رسید|بالا رفت|پایین آمد|ریخت)\b", re.IGNORECASE)
+    r"dump(?:s|ed|ing)?|(?:highest|lowest)(?!-| (?:court|rank))|(?:new|record|all[- ]time|month|week|year|day) (?:high|low)s?|(?:high|low)s? since|"
+    r"peak(?:s|ed|ing)?(?! bod)|bounc(?:es?|ed|ing)|(?:mov(?:es?|ed|ing)|edg(?:es?|ed|ing)|inch(?:es|ed|ing)?) (?:up|down)|"
+    r"(?:(?:weaken|strengthen)(?:s|ed|ing)?|weaker|stronger)(?=$|[,.:;!?]| (?:to|against|as|after|amid|on|by|past)\b)|"
+    r"(?:four|five|six|seven)[- ]figures?)\b|\bat(?= (?:\d{1,3},\d{3}|(?!(?:19|20)\d\d\b)\d{4}))|"
+    r"\b(?:up|down|near(?:s|ed|ing)?|reach(?:es|ed|ing)?|cross(?:es|ed|ing)?|pass(?:es|ed)?|eye(?:s|d|ing)?|test(?:s|ed|ing)?|touch(?:es|ed|ing)?|trad(?:es?|ed|ing) (?:at|around|near))\b(?=(?: by)? ?\$?\d)|"
+    r"\b(?:قیمت|رشد|جهش|افزایش|کاهش|سقوط|ریزش|صعود|نزول|گران|ارزان)|\b(?:افت|رسید|ریخت|می ?ریز(?:د|ند)|رکورد زد|سقف (?:زد|تازه|جدید|تاریخی)|بالا (?:رفت|رفته|می ?(?:رود|روند))|پایین (?:آمد|آمده|رفت|رفته|می ?(?:آید|آیند|رود|روند)))\b", re.IGNORECASE)
 AMOUNT = re.compile(r"[$€£] ?\d|\d ?k\b|\d ?(?:(?:[kmb]|thousand|million|billion|هزار|میلیون|میلیارد) ?)?(?:%|٪|\$|€|percent\b|per cent\b|dollars?\b|euros?\b|usd[tc]?\b|درصد|دلار|تومان|یورو)", re.IGNORECASE)
 
 

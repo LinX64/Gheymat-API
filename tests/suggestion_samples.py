@@ -170,7 +170,7 @@ def made_hours(start, prices):
     return {whole_hour(start) + i * HOUR: (p, p * 1.0001, p * 0.9999, p, 1.0) for i, p in enumerate(prices)}
 
 
-def two_day_records():
+def two_day_records(replies=None):
     patch = pytest.MonkeyPatch()
     patch.setattr(sf, "CHECK_DAYS", 20)
     facts = {m: sf.build(found_at(seed=ord(m[0]))) for m in sm.SOURCES}
@@ -192,7 +192,7 @@ def two_day_records():
              "en": "Short text", "fa": "متن کوتاه"}]
     patch.setattr(sr, "news_rows", lambda env: news)
     records = []
-    for i, model in enumerate((Model(**agree("btc", "eth", "sol")), Model())):
+    for i, model in enumerate(Model(**reply) for reply in replies or (agree("btc", "eth", "sol"), {})):
         model.now = NOW + i * DAY
         body = sr.build(ENV, model, records, [], iter([NOW + i * DAY, NOW + i * DAY + 90]).__next__, NOW + i * DAY)
         records.append(json.loads(json.dumps(body)))

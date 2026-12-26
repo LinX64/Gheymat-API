@@ -67,7 +67,7 @@ def open_idea(records):
 def hours_after(idea, now, spikes=()):
     level = idea["entry_high"]
     flat = (level, level * 1.0001, level * 0.9999, level, 1.0)
-    out = {t: flat for t in range(first_hour(idea["made"]), whole_hour(now), HOUR)}
+    out = dict.fromkeys(range(first_hour(idea["made"]), whole_hour(now), HOUR), flat)
     for number, price in spikes:
         t = first_hour(idea["made"]) + number * HOUR
         out[t] = (level, max(level, price), min(level, price), level, 1.0)
@@ -115,10 +115,23 @@ def test_a_record_made_before_the_daily_closes_still_gives_a_document(two_days, 
 def test_the_sealed_sample_opens_and_has_the_shape_of_the_document(two_days, monkeypatch):
     kept = json.loads(sample.OUT.read_text(encoding="utf-8"))
     fresh, public = sample.made(), Ed25519PrivateKey.from_private_bytes(sample.SEED).public_key()
-    assert kept["opaquePath"] == fresh["opaquePath"] and [v["name"] for v in kept["vectors"]] == ["recording", "passed"]
+    assert kept["opaquePath"] == fresh["opaquePath"] and [v["name"] for v in kept["vectors"]] == ["recording", "passed", "unproven"]
     for vector, again in zip(kept["vectors"], fresh["vectors"]):
         docs = [gheymat_seal.open_envelope(json.loads(v["envelope"]), sample.KEY, public, sd.IDEAS, now=LATER) for v in (vector, again)]
         assert outline(docs[0]) == outline(docs[1])
+
+
+def test_the_unproven_sample_holds_every_kind_of_row():
+    kept = json.loads(sample.OUT.read_text(encoding="utf-8"))
+    public = Ed25519PrivateKey.from_private_bytes(sample.SEED).public_key()
+    envelope = next(json.loads(v["envelope"]) for v in kept["vectors"] if v["name"] == "unproven")
+    doc = gheymat_seal.open_envelope(envelope, sample.KEY, public, sd.IDEAS, now=LATER)
+    found = doc["analysts"]
+    assert found["mode"] == "unproven" and doc["how_it_works"] == sd.HOW
+    assert {v["market_id"]: v["state"] for v in found["verdicts"]} == {"btc": "idea", "eth": "idea", "sol": "disagree", "xrp": "idea"}
+    assert {i["market_id"]: (i["direction"], i["state"] == "withdrawn", "targets" in i) for i in found["ideas"]} == {
+        "btc": ("buy", False, True), "eth": ("buy", True, False), "xrp": ("sell", False, False)}
+    assert {(r["market_id"], r["closed_by"]) for r in found["results"]} == {("eth", "stop"), ("sol", "target")}
 
 
 @pytest.mark.parametrize("state", [None, STATE, {**STATE, "paused": True}])
@@ -174,8 +187,8 @@ def test_a_record_without_an_asked_day_still_shows_the_markets(two_days):
     assert all({"holding_return_percent", "holding_worst_fall_percent"} <= set(row) for row in doc["result_stats"][1:])
 
 
-def test_every_text_has_both_languages(two_days, monkeypatch):
-    found = [*texts(shown(two_days, monkeypatch, STATE)), *texts(sd.facts_doc(two_days, LATER))]
+def test_every_text_has_both_languages(two_days):
+    found = [*texts(sd.ideas_doc(two_days, LATER, MODE)), *texts(sd.facts_doc(two_days, LATER))]
     assert len(found) > 5 and all(t["en"] and t["fa"] for t in found)
     assert not any(sa.promises(f"{t['en']} {t['fa']}") for t in found)
 
@@ -403,6 +416,7 @@ def test_without_approval_nothing_is_shown_but_the_rest_is_sent(two_days, mode):
         doc = sd.ideas_doc(records, LATER, env)
         found = doc["analysts"]
         assert found["mode"] != "unproven" and found["verdicts"] == found["ideas"] == found["results"] == []
+        assert doc["how_it_works"] == sd.HOW_FREE
         assert len(found["sealed"]) == 3 and len(found["tracks"]) == 3 and len(doc["markets"]) == 4
 
 
@@ -445,7 +459,7 @@ def test_a_withdrawn_idea_keeps_no_price(two_days, where):
     assert {r["market_id"]: r["withdrawn"] for r in found["results"]} == {"eth": True, "sol": False}
     assert {r["market_id"]: list(r["proof"]) for r in found["results"]} == {"eth": ["hash"], "sol": ["hash", *sr.PROOF]}
     verdict = analysts(records[:1] if where == "variable" else [{**records[0], "withdrawn": ids}], env, NOW + 200)["verdicts"]
-    assert next(v for v in verdict if v["market_id"] == "btc")["state"] == "quiet"
+    assert next(v for v in verdict if v["market_id"] == "btc")["state"] == "idea"
 
 
 @pytest.mark.parametrize("direction, state", [("up", "idea"), ("down", "quiet")])
@@ -573,7 +587,7 @@ def test_a_level_reached_before_the_entry_is_marked(stored, two_days, level, wha
     name, factor = level
     price = (idea[name][0] if name == "targets" else idea[name]) * factor
     away = idea["entry_high"] * 1.02
-    rows = {t: (away, away * 1.0001, away * 0.9999, away, 1.0) for t in hours_after(idea, LATER)}
+    rows = dict.fromkeys(hours_after(idea, LATER), (away, away * 1.0001, away * 0.9999, away, 1.0))
     rows[first_hour(idea["made"])] = (away, max(away, price), min(away, price), away, 1.0)
     shown = run_docs(stored, SHOWN, http=Prices(rows))[2]
     assert btc_of(shown)["seen"]["what"] == what
@@ -598,6 +612,7 @@ def test_an_approval_taken_back_hides_the_ideas_at_once(stored, broken):
     if broken:
         stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
     code, _, shown = run_docs(stored, ON, LATER + 60)
+    assert shown[sd.IDEAS]["how_it_works"] == sd.HOW_FREE
     found = published(shown)
     assert code == int(broken) and found["mode"] != "unproven" and found["ideas"] == found["verdicts"] == found["results"] == []
     assert shown[sd.IDEAS]["markets"]
