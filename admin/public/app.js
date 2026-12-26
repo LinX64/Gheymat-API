@@ -27,6 +27,7 @@ function until(time) {
 const free = (form) => ({ type: "free", plan: form.plan.toLowerCase(), until: until(form.time) });
 
 const MENU = {
+  name: { icon: "user", name: "Name", hint: (c) => c.name || "Add a name that only you see", text: "Only you see this name. Leave it empty to remove it.", form: (c) => input("name", "Name", c.name ?? "", 'maxlength="60" autofocus'), go: "Save name", quiet: true, action: (form) => ({ type: "name", name: form.name }) },
   free: { icon: "gift", name: "Give free access", hint: () => "Any plan, for as long as you want", text: "No payment is taken. A running paid plan is not cancelled in Stripe.", form: freeForm, go: "Give access", action: free },
   endFree: { icon: "gift", name: "End free access", hint: () => "Back to what they had before", text: "The customer goes back to their own plan or trial within a minute.", form: () => "", go: "End free access", action: () => ({ type: "endFree" }) },
   limit: {
@@ -113,7 +114,7 @@ function gate(next) {
 
 function change(customer, type) {
   const item = MENU[type];
-  ask({ title: item.name, who: customer.email ?? "No email found", text: item.text, form: item.form(customer) + why(), go: item.go, red: item.red }, async (form) => {
+  ask({ title: item.name, who: [customer.name, customer.email ?? "No email found"].filter(Boolean).join(" · "), text: item.text, form: item.form(customer) + (item.quiet ? "" : why()), go: item.go, red: item.red }, async (form) => {
     await call("/api/change", { id: customer.id, email: customer.email, action: item.action(form), why: form.why, confirm: form.confirm });
     return () => {
       if (type === "delete" || customer.status === "waiting") location.hash = "customers";
@@ -124,9 +125,9 @@ function change(customer, type) {
 
 function give() {
   const text = "If this person has no account yet, access starts when they sign in to the dashboard with this email. A better free plan they already have stays.";
-  ask({ title: "Give free access", text, form: input("email", "Email", "", 'type="email" required autofocus') + freeForm() + why(), go: "Give access" }, async (form) => {
+  ask({ title: "Give free access", text, form: input("email", "Email", "", 'type="email" required autofocus') + input("name", "Name, only for you (optional)", "", 'maxlength="60"') + freeForm() + why(), go: "Give access" }, async (form) => {
     const { plan, until } = free(form);
-    await call("/api/give", { email: form.email, plan, until, why: form.why });
+    await call("/api/give", { email: form.email, name: form.name, plan, until, why: form.why });
     return load;
   });
 }

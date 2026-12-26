@@ -84,7 +84,7 @@ def test_a_short_payload_key_stops(monkeypatch):
 
 def test_only_the_publish_loop_gets_the_signing_secret():
     publish = (ROOT / ".github/workflows/gheymat-latest.yml").read_text()
-    loop = publish.split("- name: Run loop\n")[1].split("\n      - name: ")[0]
+    loop = publish.split("- name: Publish prices\n")[1].split("\n      - name: ")[0]
     assert "secrets.GHEYMAT_SIGNING_KEY" in loop
     assert publish.count("secrets.GHEYMAT_SIGNING_KEY") == 1
     assert "GHEYMAT_SIGNING_KEY" not in (ROOT / ".github/workflows/report.yml").read_text()

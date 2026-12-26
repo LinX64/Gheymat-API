@@ -73,7 +73,7 @@ def test_every_publish_step_after_the_window_check_needs_an_open_window():
 def test_report_runs_on_a_schedule_through_the_closed_hours():
     head = TEXT.split("\njobs:\n")[0]
     crons = re.findall(r"- cron: '(\d+) (\d+) \* \* \*'", head)
-    assert len(crons) >= 20
+    assert len(crons) == 4
     hours = {int(h) for _, h in crons}
     assert hours <= set(range(14, 24)) | {0, 1, 2, 3}
     assert {14, 23, 0, 3} <= hours
@@ -151,7 +151,7 @@ def test_the_state_copy_is_kept_only_after_a_checked_lookup():
 
 
 def test_the_state_copy_is_brought_back_before_the_loop():
-    order = [PUBLISH.index(f"- name: {n}") for n in ("Restore feed state", "Bring back state copy", "Run loop")]
+    order = [PUBLISH.index(f"- name: {n}") for n in ("Restore feed state", "Bring back state copy", "Publish prices")]
     assert order == sorted(order)
     back = step(PUBLISH, "Bring back state copy")
     assert "if: inputs.state_run != ''" in back and "STATE_RUN: ${{ inputs.state_run }}" in back

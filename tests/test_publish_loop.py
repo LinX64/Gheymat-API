@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 import cadence
 import fcm_hint
 import publish_loop as pl
+import run_report
 
 T0 = 1_000_000
 TOKEN = "tok-SECRET-123"
@@ -79,6 +80,9 @@ class FakeEnv:
 
     def write_text(self, path, text):
         self.files[path] = text
+
+    def append_text(self, path, text):
+        self.files[path] = self.files.get(path, "") + text
 
     def remove(self, path):
         self.removed.append(path)
@@ -719,6 +723,82 @@ def test_message_formats():
     assert any(line.startswith("#1 cloudflare ") and "(build 7s, site 0s, live 7s after detection)" in line
                for line in env.lines)
     assert any(line.startswith("#1 published ") and line.endswith("Z") for line in env.lines)
+
+
+BUILT = "Changed rows: currency 2, gold 1, coin 0, crypto 20 (of 111)\nlatest: 111 rates (37 + 6 + 24 computed)\n"
+
+
+def test_each_publish_ends_in_one_clear_line_outside_the_details():
+    loop, env = make(1)
+    env.durations = {"prices": 2, "deploy": 5}
+    env.outputs["prices"] = BUILT
+    loop.serve()
+    line = "✅ Publish 1 is live after 7 s | 111 prices, 23 changed | GitHub Pages: updated"
+    before = env.lines[:env.lines.index(line)]
+    assert before.count("::endgroup::") == sum(entry.startswith("::group::") for entry in before) == 1
+    assert before.index("::group::Publish 1: build details") < before.index("latest: 111 rates (37 + 6 + 24 computed)")
+    assert before.index("::endgroup::") < next(i for i, entry in enumerate(before) if entry.startswith("#1 cloudflare"))
+    assert "::group::Publish 1: history and news" in env.lines
+
+
+@pytest.mark.parametrize("kind,line", [
+    ("prices", "❌ Publish 1 failed while building (code 1)"),
+    ("deploy", "❌ Publish 1 did not reach the app host | - prices, - changed | GitHub Pages: updated"),
+])
+def test_a_failed_publish_says_so_outside_the_details(kind, line):
+    loop, env = make(1)
+    env.script[kind] = 1
+    loop.serve()
+    before = env.lines[:env.lines.index(line)]
+    assert before.count("::endgroup::") == sum(entry.startswith("::group::") for entry in before)
+
+
+def test_a_missed_store_is_not_called_live_when_the_app_reads_the_store():
+    loop, env = make(1, GHEYMAT_STORE="on")
+    loop.sync_factory = lambda **kwargs: None
+    loop.serve()
+    assert env.counts["deploy"] >= 1
+    assert any(line.startswith("❌ Publish 1 did not reach the app host") for line in env.lines)
+    assert not any(line.startswith("✅") for line in env.lines)
+
+
+def test_the_details_close_even_when_the_build_crashes(monkeypatch):
+    loop, env = make(1)
+    monkeypatch.setattr(loop, "build", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        loop.serve()
+    assert env.lines[-1] == "::endgroup::"
+
+
+def test_the_run_page_gets_one_row_for_each_publish():
+    loop, env = make(6, GITHUB_STEP_SUMMARY="/summary.md")
+    env.outputs["prices"] = BUILT
+    env.script["deploy"] = lambda count: 1 if count == 2 else 0
+    loop.serve()
+    text = env.files["/summary.md"]
+    rows = [entry for entry in text.splitlines() if re.match(r"\| \d", entry)]
+    assert text.startswith(run_report.SUMMARY_HEAD) and text.count("### ") == 1
+    assert len(rows) == len(env.times("deploy")) >= 2
+    assert rows[0].endswith("| 0 s | 111 | 23 | live | updated |")
+    assert "| - | 111 | 23 | failed |" in rows[1]
+
+
+def test_a_summary_that_cannot_be_written_never_stops_the_loop(monkeypatch):
+    loop, env = make(1, GITHUB_STEP_SUMMARY="/summary.md")
+    monkeypatch.setattr(env, "append_text", lambda path, text: (_ for _ in ()).throw(OSError("full")))
+    assert loop.serve() == 0
+
+
+def test_the_summary_file_is_added_to_not_replaced(tmp_path):
+    path = tmp_path / "summary.md"
+    path.write_text("before\n")
+    pl.Env().append_text(path, "after\n")
+    assert path.read_text() == "before\nafter\n"
+
+
+def test_a_failed_build_has_its_own_summary_row():
+    assert run_report.summary_row(4, "10:00:00Z", 2, False, 0, None, None, "") == (
+        "| 4 | 10:00:00Z | - | - | - | build failed | - |\n")
 
 
 def deploy_gaps(env):
@@ -1600,7 +1680,7 @@ def test_every_program_gets_exactly_the_keys_it_reads():
 
 def test_the_loop_knows_every_key_the_workflow_gives_it():
     workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/gheymat-latest.yml").read_text()
-    step = workflow[workflow.index("- name: Run loop"):workflow.index("- name: Weekly range shadow")]
+    step = workflow[workflow.index("- name: Publish prices"):workflow.index("- name: Weekly range shadow")]
     assert set(re.findall(r"^ +(\w+): .*secrets\.", step, re.MULTILINE)) == pl.SECRETS
 
 
