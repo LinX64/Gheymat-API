@@ -19,7 +19,7 @@ A private page at `admin.gheymatapp.com` where the owner sees the customers of t
 
 1. Deploy `api-pro-worker` and `account-mail` first, then `npx wrangler@4.176.2 deploy` here.
 2. The OAuth client "Gheymat Admin" exists in the Google Cloud project. To make a new one, add an OAuth client (web application) with the redirect address `https://admin.gheymatapp.com/signin` and put its client ID, which is public, in `wrangler.toml`. No client secret is used.
-3. Run `node scripts/setup.mjs` in your own terminal. It asks for the email of the Google account, makes the authenticator key and saves `ADMIN_EMAIL` and `TOTP_SECRET` as Worker secrets.
+3. Run `node scripts/setup.mjs` in your own terminal. It asks for the email of the Google account, makes the authenticator key, shows it as a QR code on a Mac, and saves `ADMIN_EMAIL` and `TOTP_SECRET` as Worker secrets.
 
 Lost the authenticator: run the script again.
 
