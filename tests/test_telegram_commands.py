@@ -170,8 +170,9 @@ def test_default_mode_posts_the_scheduled_message(monkeypatch, capsys):
 
 def test_description_and_photo_modes_set_the_channel(monkeypatch):
     sent = run(monkeypatch, "description", Bot(**ALL))
-    assert [c[0] for c in sent] == ["setChatDescription"]
-    assert sent[0][1]["description"] == channel.description()
+    assert [c[0] for c in sent] == ["setChatTitle", "setChatDescription"]
+    assert sent[0][1]["title"] == channel.TITLE
+    assert sent[1][1]["description"] == channel.description()
     sent = run(monkeypatch, "photo", Bot(**ALL))
     assert [c[0] for c in sent] == ["setChatPhoto"]
     assert sent[0][2]["photo"][1][:4] == b"\x89PNG"
