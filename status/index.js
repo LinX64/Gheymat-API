@@ -104,7 +104,7 @@ export function record(state, results, at) {
       const past = state.incidents.filter(({ endpoint }) => endpoint === id);
       const open = past.find(({ endedAt }) => !endedAt);
       const endpoint = nextEndpoint(state.endpoints[id], result, open, at, at - last <= GAP_MS);
-      const ended = result === "ok" ? iso(at) : null;
+      const ended = result === "ok" || result === "paused" ? iso(at) : null;
       next.incidents.push(...past.map((incident) => (incident === open ? { ...open, endedAt: ended } : incident)));
       if (endpoint.state === "outage" && !open) {
         next.incidents.push({ service: service.id, endpoint: id, startedAt: endpoint.failedAt, endedAt: null });
@@ -122,6 +122,12 @@ function combine(states) {
   if (!checked.length) return "unknown";
   if (checked.every((state) => state === "outage")) return "outage";
   return checked.every((state) => state === "operational") ? "operational" : "degraded";
+}
+
+function serviceState(states) {
+  if (states.every((state) => state === "paused")) return "paused";
+  const state = combine(states);
+  return state === "operational" && states.includes("unknown") ? "unknown" : state;
 }
 
 function uptime(days) {
@@ -142,7 +148,7 @@ export function view(state, now) {
     }));
     const states = shown.map((endpoint) => endpoint.state);
     const days = state.days[id] ?? [];
-    return { id, name, state: states.every((one) => one === "paused") ? "paused" : combine(states), uptime: uptime(days), days, endpoints: shown };
+    return { id, name, state: serviceState(states), uptime: uptime(days), days, endpoints: shown };
   });
   return {
     checkedAt: state.checkedAt,

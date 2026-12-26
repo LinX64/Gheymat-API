@@ -24,7 +24,7 @@ They do not notice a new method on a path that is already listed. They cannot se
 - `keyed` endpoints expect 401 without a key, which only proves that they are reachable. With the secret `STATUS_API_KEY` they must answer 200 with content. That takes 1,152 calls a day, so the key needs the Pro plan. A refused key (401, 403, 429) is `unknown`, not an outage.
 - The price feed uses the scheduler's own window and freshness rule. Outside it the service is `paused`.
 - `maxAgeSeconds` makes a 200 with an older `updatedAt` a failure while the same window is open. For the live website prices it is 18 minutes: 10 for the feed, 6 for the caches on the way, 2 spare. Outside the window only the answer itself is checked.
-- Two failed checks in a row open an incident, dated at the first. The first good check closes it, so a price incident that is open when the window closes also includes the closed hours. `paused`, `unknown` and gaps over 15 minutes break the row.
+- Two failed checks in a row open an incident, dated at the first. The first good check closes it, and so does the end of the publishing window for the price feed. `paused`, `unknown` and gaps over 15 minutes break the row.
 - `ok` and `bad` count single endpoint checks per UTC day, so one failed check lowers the uptime without an incident. Missed checks stay missing. When the last check is over 15 minutes old, every state is `unknown`.
 
 ## Free plan

@@ -203,12 +203,19 @@ test("failures split by a pause, an unknown result or missed checks are not in a
   assert.deepEqual(record(run([down]), down, OPEN + 60 * MINUTE).incidents, []);
 });
 
-test("a pause does not close an open incident", () => {
+test("an open price incident ends when the market closes", () => {
   const down = every("ok", { "price-feed": "bad" });
   const paused = run([down, down, every("ok", { "price-feed": "paused" })]);
-  assert.equal(paused.incidents[0].endedAt, null);
+  assert.equal(paused.incidents[0].endedAt, iso(OPEN + 2 * STEP));
   assert.equal(service(paused, "prices").state, "paused");
-  assert.equal(record(paused, every("ok"), OPEN + 3 * STEP).incidents[0].endedAt, iso(OPEN + 3 * STEP));
+  assert.equal(record(paused, every("ok"), OPEN + 3 * STEP).incidents[0].endedAt, iso(OPEN + 2 * STEP));
+});
+
+test("a service with an unchecked endpoint is unknown, one that is down is still shown", () => {
+  const refused = every("ok", { rates: "unknown" });
+  assert.equal(service(run([refused]), "data-api").state, "unknown");
+  const failing = every("ok", { rates: "unknown", forecast: "bad" });
+  assert.equal(service(run([failing, failing]), "data-api").state, "degraded");
 });
 
 test("paused and unknown are not counted and do not lower the overall state", () => {
