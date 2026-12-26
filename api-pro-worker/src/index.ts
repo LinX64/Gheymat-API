@@ -13,6 +13,7 @@ import { callLimiter, RateLimiter } from "./limiter";
 import spec from "../openapi.json";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
 import { createCheckoutSession, expireSession, verifyWebhook } from "./stripe";
+import { twoStepGate } from "./two-step";
 import { handleEvent } from "./webhook";
 
 export { AdminApi, ClaimSession, DailyCounter, RateLimiter };
@@ -44,7 +45,7 @@ function corsHeaders(origin: string): Record<string, string> {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-headers": "authorization, content-type, x-gheymat-proof",
     "access-control-max-age": "600",
     vary: "origin",
   };
@@ -69,6 +70,8 @@ async function handleCheckout(request: Request, env: Env, deps: Deps): Promise<R
   const accounts = env.ACCOUNTS === "on";
   const buyer = accounts && request.headers.has("authorization") ? await signedIn(request, env, deps, cors) : null;
   if (buyer instanceof Response) return buyer;
+  const gate = buyer === null ? null : await twoStepGate(request, env, deps, buyer.uid, cors);
+  if (gate instanceof Response) return gate;
   if (accounts && buyer === null && env.ACCOUNT_REQUIRED === "on") return fail(401, "account_required", cors);
   if (buyer !== null && (await hasPaidKey(env, buyer.uid))) return fail(409, "already_linked", cors);
   if (buyer !== null && (await callAccess(env, buyer.uid)).blocked) return fail(403, "disabled_key", cors);

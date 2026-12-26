@@ -27,6 +27,12 @@ SITE_URL = "https://gheymatapp.com"
 ACCOUNTS = "on"
 ACCOUNT_REQUIRED = "off"
 FIREBASE_PROJECT = "gheymat-6508d"
+TWO_STEP = "off"
+
+[[services]]
+binding = "MAIL"
+service = "gheymat-account-mail"
+entrypoint = "AccountCodes"
 
 [[kv_namespaces]]
 binding = "KEYS"

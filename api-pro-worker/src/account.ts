@@ -4,11 +4,12 @@ import { callAccountOp, callKeyOp, callRecover, callTrialKeyOp, paidOrder } from
 import type { Deps, Env } from "./env";
 import { KeyUnavailable, verifyIdToken, type VerifiedUser } from "./firebase";
 import { fail, json, readCapped } from "./http";
-import { canonicalIps } from "./ip";
+import { canonicalIps, ipBucket } from "./ip";
 import { bearer, getRecord, KEY_FORMAT, meterOf, newKey, newMeter, nextUtcMidnight, refuse, sha256Hex, TRIAL_LIMIT, utcDay, type KeyOp, type KeyRecord, type KeyStatus, type Outcome } from "./keys";
 import { callUsage } from "./daily";
 import { callLimiter } from "./limiter";
 import { createPortalSession, retrieveCustomerEmail, standingOrder } from "./stripe";
+import { handleTwoStep, twoStepGate } from "./two-step";
 
 const MAX_ACCOUNT_BODY = 4096;
 const CHANGE_LIMIT = 30;
@@ -22,7 +23,7 @@ export function accountCors(origin: string): Record<string, string> {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-headers": "authorization, content-type, x-gheymat-proof",
     "access-control-max-age": "600",
     vary: "origin",
   };
@@ -98,7 +99,7 @@ function planView(record: KeyRecord, access: Access, right: Entitlement) {
   };
 }
 
-async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string | null, account: AccountRecord, stored: KeyRecord | null) {
+async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string | null, account: AccountRecord, stored: KeyRecord | null, twoStep: boolean) {
   const access = await accessFor(env, user.uid, user.email, deps.now());
   const free = liveGrant(access, deps.now()) !== null;
   const record = free && stored?.status === "revoked" ? null : stored;
@@ -133,6 +134,7 @@ async function accountView(env: Env, deps: Deps, user: VerifiedUser, ip: string 
     canManageBilling: Boolean(record?.stripeCustomer),
     paidOrder: await canRecover(env, user.uid, account, record).catch(() => false),
     blocked: Boolean(access.blocked),
+    twoStep: twoStep || (env.TWO_STEP === "on" && stored !== null ? false : null),
   };
 }
 
@@ -195,7 +197,7 @@ async function rotateKey(env: Env, deps: Deps, user: VerifiedUser, cors: Record<
   return json(200, { key }, cors);
 }
 
-async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUser, ip: string | null, cors: Record<string, string>): Promise<Response> {
+async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUser, ip: string | null, cors: Record<string, string>, twoStep: boolean): Promise<Response> {
   const body = await jsonBody(request, cors);
   if (body instanceof Response) return body;
   const presented = body.key;
@@ -226,10 +228,10 @@ async function linkKey(request: Request, env: Env, deps: Deps, user: VerifiedUse
     await callAccess(env, user.uid, { limit: own.limit ?? held.limit, grant: pickGrant(own, held.grant, deps.now()) });
     await callAccess(env, record.stripeSubscription, { limit: null, grant: null });
   }
-  return json(200, await accountView(env, deps, user, ip, moved.account, result.record), cors);
+  return json(200, await accountView(env, deps, user, ip, moved.account, result.record, twoStep), cors);
 }
 
-async function setIps(request: Request, env: Env, deps: Deps, user: VerifiedUser, ip: string | null, cors: Record<string, string>): Promise<Response> {
+async function setIps(request: Request, env: Env, deps: Deps, user: VerifiedUser, ip: string | null, cors: Record<string, string>, twoStep: boolean): Promise<Response> {
   const body = await jsonBody(request, cors);
   if (body instanceof Response) return body;
   const account = await readAccount(env, user.uid);
@@ -239,7 +241,7 @@ async function setIps(request: Request, env: Env, deps: Deps, user: VerifiedUser
   if (ips === null) return fail(400, "bad_request", cors);
   const result = await runKeyOp(env, user.uid, current, { type: "ips", uid: user.uid, ips });
   if (!result.ok) return fail(result.status, result.error, cors);
-  return json(200, await accountView(env, deps, user, ip, account, result.record), cors);
+  return json(200, await accountView(env, deps, user, ip, account, result.record, twoStep), cors);
 }
 
 function isClosed(record: KeyRecord): boolean {
@@ -286,6 +288,16 @@ async function closeAccount(env: Env, deps: Deps, user: VerifiedUser, cors: Reco
   return closed.ok ? json(200, { deleted: true }, cors) : fail(closed.status, closed.error, cors);
 }
 
+async function twoStepRoute(request: Request, env: Env, deps: Deps, user: VerifiedUser, action: string, ip: string | null, cors: Record<string, string>): Promise<Response> {
+  if (request.method !== "POST") return fail(404, "not_found", cors);
+  const hit = await callLimiter(env.LIMITER, `2fa:${user.uid}:${ipBucket(ip ?? "unknown")}`, "hit", CHANGE_LIMIT, CHANGE_WINDOW_MS);
+  if (!hit.ok) return fail(429, "too_many_requests", cors);
+  const body = await jsonBody(request, cors);
+  if (body instanceof Response) return body;
+  const hasKey = async () => (await currentRecord(env, await readAccount(env, user.uid))) !== null;
+  return handleTwoStep({ env, deps, user, ip, cors, action, body, hasKey });
+}
+
 export async function handleAccount(request: Request, env: Env, deps: Deps, path: string, origin: string | null, ip: string | null): Promise<Response> {
   if (origin === null) return env.ACCOUNTS === "on" ? fail(403, "forbidden_origin") : fail(404, "not_found");
   const cors = accountCors(origin);
@@ -293,6 +305,9 @@ export async function handleAccount(request: Request, env: Env, deps: Deps, path
   if (env.ACCOUNTS !== "on") return fail(404, "not_found", cors);
   const user = await signedIn(request, env, deps, cors, request.method === "DELETE" && path === "account");
   if (user instanceof Response) return user;
+  if (path.startsWith("account/2fa/")) return twoStepRoute(request, env, deps, user, path.slice("account/2fa/".length), ip, cors);
+  const gate = await twoStepGate(request, env, deps, user.uid, cors);
+  if (gate instanceof Response) return gate;
   if (request.method !== "GET") {
     const hit = await callLimiter(env.LIMITER, `account:${user.uid}`, "hit", CHANGE_LIMIT, CHANGE_WINDOW_MS);
     if (!hit.ok) return fail(429, "too_many_requests", cors);
@@ -300,7 +315,7 @@ export async function handleAccount(request: Request, env: Env, deps: Deps, path
   switch (`${request.method} ${path}`) {
     case "GET account": {
       const account = await readAccount(env, user.uid);
-      return json(200, await accountView(env, deps, user, ip, account, await currentRecord(env, account)), cors);
+      return json(200, await accountView(env, deps, user, ip, account, await currentRecord(env, account), gate.on), cors);
     }
     case "DELETE account":
       return closeAccount(env, deps, user, cors);
@@ -309,9 +324,9 @@ export async function handleAccount(request: Request, env: Env, deps: Deps, path
     case "POST account/key":
       return rotateKey(env, deps, user, cors);
     case "POST account/link":
-      return linkKey(request, env, deps, user, ip, cors);
+      return linkKey(request, env, deps, user, ip, cors, gate.on);
     case "PUT account/ips":
-      return setIps(request, env, deps, user, ip, cors);
+      return setIps(request, env, deps, user, ip, cors, gate.on);
     case "POST account/billing":
       return billing(env, user, cors);
     default:

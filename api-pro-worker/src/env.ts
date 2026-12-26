@@ -20,6 +20,8 @@ export interface Env {
   ACCOUNTS: string;
   ACCOUNT_REQUIRED: string;
   FIREBASE_PROJECT: string;
+  TWO_STEP: string;
+  MAIL: { send(email: string, code: string): Promise<{ ok: boolean }> };
 }
 
 export interface CacheLike {

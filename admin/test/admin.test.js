@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
 import { resetKeys } from "../access.js";
 import worker, { Ledger } from "../index.js";
-import { actions, customer, customers, history, list, overview } from "../public/view.js";
+import { actions, customer, customers, errorText, history, list, overview } from "../public/view.js";
 import { encode, matchingStep } from "../totp.js";
 
 const CLIENT = "client-1.apps.googleusercontent.com";
@@ -72,6 +72,7 @@ function world(extra = {}) {
       change: answer("change"),
       giveByEmail: answer("give"),
       cancelByEmail: answer("cancel"),
+      twoStepOff: answer("twoStepOff"),
     },
     USERS: { byId: async (ids) => Object.fromEntries(ids.map((id) => [id, { email: `${id}@example.com`, joined: 7 }])), confirmed: async (email) => (email === "known@example.com" ? "u7" : null) },
     ...extra,
@@ -647,11 +648,79 @@ test("the pages show customer text as text", () => {
   const evil = '<img src=x onerror="alert(1)">';
   const c = { id: "u1", uid: "u1", email: evil, name: evil, plan: "pro", status: "active", hint: "<b>", created: clock / 1000, joined: 5, periodEnd: 9, freeUntil: null, free: false, customLimit: false, limit: 100, lifetime: false, ips: [evil], stripeCustomer: '"><b>', usage: { today: 90, total: 90, since: "2027-01-15", days: [{ day: "2027-01-15", count: 90 }] } };
   const entry = { id: "u1", email: evil, why: evil, at: clock, state: "done", action: { type: evil } };
-  const menu = Object.fromEntries(["name", "free", "endFree", "limit", "ips", "replaceKey", "block", "unblock", "delete"].map((type) => [type, { icon: "key", name: type, hint: (one) => (type === "name" ? one.name : "") }]));
+  const menu = Object.fromEntries(["name", "free", "endFree", "limit", "ips", "replaceKey", "block", "unblock", "twoStepOff", "delete"].map((type) => [type, { icon: "key", name: type, hint: (one) => (type === "name" ? one.name : "") }]));
   const pages = [overview({ customers: [c], now: clock }), customers(), list([c], "All", ""), list([c], "Near limit", "<b>"), customer(c, [entry], menu), history([entry])];
   for (const html of pages) assert.doesNotMatch(html, /<img|<b>[^\d]|<b><|style=|onerror="/);
   assert.match(list([c], "Late", ""), /No customer found/);
   assert.deepEqual(actions({ ...c, status: "waiting" }), ["name", "endFree"]);
   for (const status of ["ended", "nokey"]) assert.deepEqual(actions({ ...c, uid: null, status }), ["name"]);
   assert.deepEqual(actions({ ...c, uid: null, status: "blocked", free: true }), ["name", "free", "endFree", "limit", "unblock"]);
+});
+
+const off = (w, cookie, body) => w.send("/api/change", { body: { action: { type: "twoStepOff" }, ...body }, cookie });
+
+test("turning off two-step needs the code and compares the typed address, not the sign-in one", async () => {
+  const w = world();
+  assert.equal((await off(w, undefined, { id: "u1", confirm: "old@example.com" })).status, 403);
+  const cookie = await w.cookie();
+  assert.equal((await off(w, cookie, { id: "u1", email: "u1@example.com", confirm: " old@example.com ", why: "lost phone" })).status, 200);
+  assert.deepEqual(w.calls, [["twoStepOff", "u1", "old@example.com"]]);
+  const [entry] = await w.entries();
+  assert.deepEqual([entry.id, entry.email, entry.action.type, entry.state, entry.why], ["u1", "u1@example.com", "twoStepOff", "done", "lost phone"]);
+});
+
+test("a different address is refused with the stored one, and the history says it failed", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  w.env.API.twoStepOff = async () => ({ ok: false, status: 409, error: "email_changed", email: "stored@example.com" });
+  const answer = await off(w, cookie, { id: "u1", confirm: "other@example.com" });
+  assert.deepEqual([answer.status, await answer.json()], [409, { error: "email_changed", email: "stored@example.com" }]);
+  assert.equal((await w.entries())[0].state, "failed");
+});
+
+test("without a listed customer the account is found by the searched email", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  assert.equal((await off(w, cookie, { id: "", email: "known@example.com", confirm: "stored@example.com" })).status, 200);
+  assert.deepEqual(w.calls, [["twoStepOff", "u7", "stored@example.com"]]);
+  const unknown = await off(w, cookie, { id: "", email: "new@example.com", confirm: "new@example.com" });
+  assert.deepEqual([unknown.status, (await unknown.json()).error], [404, "no_account"]);
+  w.env.USERS.confirmed = async () => {
+    throw new Error("down");
+  };
+  const down = await off(w, cookie, { id: "", email: "known@example.com", confirm: "known@example.com" });
+  assert.deepEqual([down.status, (await down.json()).error], [502, "no_email"]);
+  assert.equal(w.calls.length, 1);
+});
+
+test("a key without an account and a waiting customer are refused, as is a missing address", async () => {
+  const w = world();
+  const cookie = await w.cookie();
+  for (const id of ["sub_1", "grant_x"]) assert.equal((await off(w, cookie, { id, confirm: "a@example.com" })).status, 409);
+  assert.equal((await off(w, cookie, { id: "u1", confirm: "  " })).status, 400);
+  assert.deepEqual(w.calls, []);
+});
+
+test("only customers with an account get the two-step action", () => {
+  assert.ok(actions({ uid: "u1", status: "active", limit: 5 }).includes("twoStepOff"));
+  assert.ok(actions({ uid: "u1", status: "ended" }).includes("twoStepOff"));
+  assert.ok(!actions({ uid: null, status: "active", limit: 5 }).includes("twoStepOff"));
+  assert.ok(!actions({ uid: null, status: "waiting" }).includes("twoStepOff"));
+});
+
+test("a search for a complete email that finds nobody offers to turn two-step off", () => {
+  const known = [{ id: "u1", uid: "u1", email: "a@example.com", status: "active", ips: [] }];
+  assert.match(list(known, "All", " gone@example.com "), /No customer found.*data-two-step/s);
+  assert.doesNotMatch(list(known, "All", "gone"), /data-two-step/);
+  assert.doesNotMatch(list(known, "All", "gone@example"), /data-two-step/);
+  assert.doesNotMatch(list(known, "Paid", "a@example.com"), /data-two-step/);
+  assert.doesNotMatch(list(known, "All", '<img/src=x>@b.co'), /<img/);
+});
+
+test("the mismatch message names the stored address, and the history names the action", () => {
+  assert.match(errorText({ code: "email_changed", email: "a$&b@example.com" }), /a\$&b@example\.com.*only on a message from/i);
+  assert.match(errorText({ code: "not_on" }), /not on/);
+  assert.match(errorText({ code: "no_account" }), /account/);
+  assert.match(errorText({ code: "boom" }), /did not work/);
+  assert.match(history([{ id: "u1", email: "a@example.com", action: { type: "twoStepOff" }, at: clock, state: "done" }]), /Two-step sign-in turned off/);
 });

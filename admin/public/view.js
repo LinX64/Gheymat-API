@@ -23,8 +23,9 @@ export const DONE = {
   block: () => "Blocked",
   unblock: () => "Unblocked",
   delete: () => "API account deleted",
+  twoStepOff: () => "Two-step sign-in turned off",
 };
-const LOG_ICONS = { free: "gift", endFree: "gift", limit: "gauge", ips: "globe", replaceKey: "key", locked: "shield", name: "user", block: "ban", unblock: "ban", delete: "user" };
+const LOG_ICONS = { free: "gift", endFree: "gift", limit: "gauge", ips: "globe", replaceKey: "key", locked: "shield", name: "user", block: "ban", unblock: "ban", delete: "user", twoStepOff: "shield" };
 export const ERRORS = {
   subscription_active: "This customer still has a running plan. Cancel it in Stripe first.",
   order_open: "This customer paid but has not opened the key yet. Refund or finish that order in Stripe first.",
@@ -36,7 +37,12 @@ export const ERRORS = {
   code_needed: "Your 10 minutes are over. Close this and start again.",
   no_email: "Their email could not be checked, so nothing was changed. Try again later.",
   bad_request: "Something in the form is not valid.",
+  not_on: "Two-step sign-in is not on for this customer.",
+  email_changed: "Two-step sign-in was turned on with {email}. Act only on a message from that address, unless the one in Stripe is different: then someone may have taken over this login.",
+  no_account: "No account was found, so nothing was changed.",
 };
+export const errorText = ({ code, email }) => ERRORS[code]?.replace("{email}", () => email) ?? "That did not work. Check the history before you try again.";
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (x) => `&#${x.charCodeAt(0)};`);
 export const number = (n) => Number(n).toLocaleString("en-US");
@@ -134,14 +140,16 @@ export function customers() {
 export function list(all, filter, query) {
   const wanted = query.trim().toLowerCase();
   const found = all.filter((c) => FILTERS[filter](c) && (!wanted || `${c.name ?? ""} ${c.email ?? ""}`.toLowerCase().includes(wanted) || (c.hint ?? "").toLowerCase() === wanted));
-  return found.map((c) => row(c, { full: true })).join("") || empty("No customer found.");
+  const unknown = EMAIL.test(wanted) && !all.some((c) => c.email?.toLowerCase() === wanted);
+  const offer = unknown ? `<button class="btn ghost mgGive" type="button" data-two-step><span>Turn off two-step sign-in</span></button>` : "";
+  return found.map((c) => row(c, { full: true })).join("") || empty("No customer found.") + offer;
 }
 
 export function actions(c) {
   if (c.status === "waiting") return ["name", "endFree"];
   if (!c.uid && ["ended", "nokey"].includes(c.status)) return ["name"];
   const key = c.uid && c.limit && c.status !== "ended";
-  return ["name", "free", ...(c.free ? ["endFree"] : []), ...(c.limit ? ["limit"] : []), ...(key ? ["ips", "replaceKey"] : []), c.status === "blocked" ? "unblock" : "block", ...(c.uid ? ["delete"] : [])];
+  return ["name", "free", ...(c.free ? ["endFree"] : []), ...(c.limit ? ["limit"] : []), ...(key ? ["ips", "replaceKey"] : []), c.status === "blocked" ? "unblock" : "block", ...(c.uid ? ["twoStepOff", "delete"] : [])];
 }
 
 function chart(c) {

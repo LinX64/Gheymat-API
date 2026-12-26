@@ -138,15 +138,30 @@ async function recorded(env, now, { action, ...entry }, work, forget) {
     result = { ok: false, status: 502, error: "failed" };
   }
   await ledger(env, "finish", { key, error: result.ok ? undefined : result.error, forget });
-  return result.ok ? reply(200, { ok: true }) : reply(result.status, { error: result.error });
+  return result.ok ? reply(200, { ok: true }) : reply(result.status, { error: result.error, email: result.email });
 }
 
 const note = (input) => (typeof input.why === "string" ? input.why.slice(0, MAX_NOTE) : "");
 const nameOf = (input) => (typeof input.name === "string" ? input.name.trim().slice(0, MAX_NAME) : "");
 
+async function twoStepOff({ env, input, now }) {
+  const { id, action } = input;
+  const typed = typeof input.confirm === "string" ? input.confirm.trim() : "";
+  if (!typed || typed.length > 254) return reply(400, { error: "bad_request" });
+  if (/^(grant|sub)_/.test(id)) return reply(409, { error: "no_account" });
+  const searched = typeof input.email === "string" ? input.email.trim().slice(0, 254) : "";
+  const uid = id || (await env.USERS.confirmed(searched).catch(() => undefined));
+  if (uid === undefined) return reply(502, { error: "no_email" });
+  if (!uid) return reply(404, { error: "no_account" });
+  const people = await env.USERS.byId([uid]).catch(() => null);
+  const email = people?.[uid]?.email ?? (searched || typed);
+  return recorded(env, now, { id: uid, email, action, why: note(input) }, () => env.API.twoStepOff(uid, typed));
+}
+
 async function change({ env, input, now }) {
   const { id, action } = input;
   if (typeof id !== "string" || id.length > 128 || typeof action?.type !== "string") return reply(400, { error: "bad_request" });
+  if (action.type === "twoStepOff") return twoStepOff({ env, input, now });
   const waiting = id.startsWith("grant_");
   const typed = typeof input.email === "string" ? input.email.slice(0, 254) : "";
   const people = waiting || id.startsWith("sub_") ? {} : await env.USERS.byId([id]).catch(() => null);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Customers can turn on two-step sign-in for the website dashboard: an emailed code to set it up, an authenticator app, and a recovery code. It does not cover the apps. It ships switched off (`TWO_STEP`).
+- The account mail Worker can send that code, and the admin panel can turn two-step sign-in off for a customer who lost their phone and recovery code. Both are deployed by hand, the mail Worker before the paid API.
 - The Telegram channel uses the same name as the app, Gheymat AI, and the name is set together with the description.
 
 ## 3.2.3 (2026-12-26)

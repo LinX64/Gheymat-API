@@ -11,7 +11,8 @@ const JSON_TYPE = /^application\/json\s*(;|$)/i;
 const DAY_MS = 86_400_000;
 const REPLY_FLOOR_MS = 1500;
 const TIMEOUT_MS = 4000;
-const DELIVERY_TIMEOUT_MS = { reset: 15_000, verify: 6000 };
+const DELIVERY_TIMEOUT_MS = { reset: 15_000, verify: 6000, code: 6000 };
+const CODE = /^\d{6}$/;
 const KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const KEYS_TTL_MS = 3_600_000;
 const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
@@ -116,8 +117,8 @@ async function tokenClaims(env, token, now) {
   return valid ? claims : null;
 }
 
-async function deliver(env, kind, email, link) {
-  const { subject, html, text } = mail(kind, email, link);
+async function deliver(env, kind, email, value) {
+  const { subject, html, text } = mail(kind, email, value);
   const response = await fetch(RESEND_URL, {
     method: "POST",
     headers: { "content-type": "application/json", "user-agent": "gheymat-account-mail/1.0", authorization: `Bearer ${env.RESEND_API_KEY}` },
@@ -138,9 +139,9 @@ async function take(env, key, limit) {
   return response.status === 200;
 }
 
-async function designed(env, kind, email, oobLink) {
+async function designed(env, kind, email, value) {
   if (!(await take(env, "all", env.DAILY_LIMIT))) throw new Error("daily_limit");
-  await deliver(env, kind, email, oobLink);
+  await deliver(env, kind, email, value);
 }
 
 async function link(env, kind, email) {
@@ -167,6 +168,19 @@ function mailbox(email) {
   const local = name.split("+")[0] || name;
   if (domain !== "gmail.com" && domain !== "googlemail.com") return `${local}@${domain}`;
   return `${local.replaceAll(".", "")}@gmail.com`;
+}
+
+export async function sendCode(env, email, code) {
+  const address = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!env.RESEND_API_KEY || !EMAIL.test(address) || !CODE.test(code)) return { ok: false };
+  try {
+    if (!(await take(env, `code:${mailbox(address)}`, env.ADDRESS_LIMIT))) return { ok: false };
+    await designed(env, "code", address, code);
+    return { ok: true };
+  } catch (error) {
+    console.error("code_mail_failed", error.message);
+    return { ok: false };
+  }
 }
 
 async function reset({ env, input, ctx, ip }) {
