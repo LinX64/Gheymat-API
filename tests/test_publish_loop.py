@@ -1633,7 +1633,7 @@ def test_state_key_reaches_only_the_snapshot():
     assert snapshots and all(e["GHEYMAT_STATE_KEY"] == STATE_KEY_B64 for e in snapshots)
     for kind in ("npm", "deploy", "assemble"):
         assert all("GHEYMAT_STATE_KEY" not in e for e in env.envs(kind)), kind
-    assert f"::add-mask::{STATE_KEY_B64}" in env.lines
+    assert not any(STATE_KEY_B64 in line or "add-mask" in line for line in env.lines)
     assert not any("GHEYMAT_STATE_KEY" in line and "::warning::" in line for line in env.lines)
 
 

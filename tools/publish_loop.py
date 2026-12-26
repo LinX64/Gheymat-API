@@ -437,11 +437,8 @@ class Loop:
         if not payload or not signing:
             self.say_err("GHEYMAT_PAYLOAD_KEY / GHEYMAT_SIGNING_KEY secrets are not set")
             return False
-        self.say(f"::add-mask::{payload}")
-        self.say(f"::add-mask::{signing}")
         state_key = (self.environ.get("GHEYMAT_STATE_KEY") or "").strip()
         if state_key:
-            self.say(f"::add-mask::{state_key}")
             import headline_log
             if not headline_log.state_keys({"GHEYMAT_STATE_KEY": state_key}):
                 self.say("::warning::GHEYMAT_STATE_KEY is invalid")
