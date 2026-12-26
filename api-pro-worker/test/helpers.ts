@@ -98,7 +98,15 @@ export function fakeNamespace(make: (state: DurableObjectState) => FakeObject) {
             getAlarm: async () => alarms.get(id) ?? null,
           },
         } as unknown as DurableObjectState;
-        o = make(state);
+        const made = make(state);
+        const ring = made.alarm?.bind(made);
+        if (ring) {
+          made.alarm = () => {
+            alarms.delete(id);
+            return ring();
+          };
+        }
+        o = made;
         objs.set(id, o);
       }
       const obj = o;

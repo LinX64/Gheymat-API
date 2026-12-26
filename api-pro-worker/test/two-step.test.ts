@@ -176,6 +176,20 @@ describe("enrolment", () => {
     expect(s.store().has("account")).toBe(true);
   });
 
+  it("keeps a setup that was stored while an older alarm was waiting", async () => {
+    const s = await setup();
+    await s.trial();
+    await s.post("start", {});
+    const claims = s.env.CLAIM as ReturnType<typeof fakeNamespace>;
+    const until = claims.alarms.get("acct:uid-1") ?? 0;
+    const older = claims.objs.get("acct:uid-1")?.alarm?.();
+    claims.alarms.set("acct:uid-1", until);
+    await older;
+    expect(s.store().has("twoStepNew")).toBe(true);
+    await claims.objs.get("acct:uid-1")?.alarm?.();
+    expect(s.store().has("twoStepNew")).toBe(false);
+  });
+
   it("drops the pending setup after 5 wrong tries of the mail or the app code", async () => {
     const s = await setup();
     await s.trial();

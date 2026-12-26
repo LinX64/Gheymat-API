@@ -158,6 +158,7 @@ export class ClaimSession {
 
   async alarm(): Promise<void> {
     await this.queue(async () => {
+      if ((await this.state.storage.getAlarm()) !== null) return;
       for (const name of ["pending", "registered", "locked", "twoStepNew"]) await this.state.storage.delete(name);
     });
   }
