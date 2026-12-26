@@ -1,6 +1,6 @@
 # Admin panel
 
-A private page at `admin.gheymatapp.com` where the owner sees the customers of the paid API and gives free access, changes a limit, blocks, replaces a key, edits addresses or deletes an API account.
+A private page at `admin.gheymatapp.com` where the owner sees the customers of the paid API and gives free access, changes a limit, blocks, replaces a key, edits addresses, turns off two-step sign-in or deletes an API account.
 
 ## Safety
 
@@ -13,6 +13,7 @@ A private page at `admin.gheymatapp.com` where the owner sees the customers of t
 - Without all three values below the Worker answers 503.
 - It has no Stripe or Google key and no storage of the API. It can only call `AdminApi` (`api-pro-worker`) and `AdminUsers` (`account-mail`).
 - A customer can get a name that only the owner sees. It is kept here, not in the API, and goes with the customer: at once when deleted here, otherwise the first time the complete list is opened 30 days or more after they were last seen in it. A list that is cut short removes nothing. Customers with the same email share one name.
+- Turning off two-step sign-in for the website dashboard is for someone who lost both the phone and the recovery code. The owner types the address the message came from; the API compares it with the address stored when two-step was turned on, not with the current sign-in address. If they differ, the panel names the stored one: act only on a message from it. Customers without an account and waiting ones do not have the action. Someone whose key ended may be missing from the list: search for the complete email and the empty result offers the same action.
 - Full keys are never shown, and a new key is only shown to the customer.
 
 ## Set up
