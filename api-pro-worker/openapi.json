@@ -410,7 +410,7 @@
             }
           },
           "403": {
-            "description": "The origin is not allowed, or the account email is not verified.",
+            "description": "The origin is not allowed, or the account email is not verified. With two-step sign-in on and no live proof the answer is code_needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -423,7 +423,8 @@
                       "type": "string",
                       "enum": [
                         "forbidden_origin",
-                        "email_not_verified"
+                        "email_not_verified",
+                        "code_needed"
                       ]
                     }
                   },
@@ -457,7 +458,12 @@
           "503": {
             "$ref": "#/components/responses/AccountUnavailable"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TwoStepProof"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -516,7 +522,7 @@
             }
           },
           "403": {
-            "description": "The origin is not allowed, or the sign-in is older than 4 minutes. An unverified email may still delete its account.",
+            "description": "The origin is not allowed, or the sign-in is older than 4 minutes. An unverified email may still delete its account. With two-step sign-in on and no live proof the answer is code_needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -529,7 +535,8 @@
                       "type": "string",
                       "enum": [
                         "forbidden_origin",
-                        "recent_sign_in_required"
+                        "recent_sign_in_required",
+                        "code_needed"
                       ]
                     }
                   },
@@ -627,7 +634,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TwoStepProof"
+          }
+        ]
       }
     },
     "/v1/account/trial": {
@@ -676,7 +688,7 @@
             }
           },
           "403": {
-            "description": "The origin is not allowed, or the account email is not verified.",
+            "description": "The origin is not allowed, or the account email is not verified. With two-step sign-in on and no live proof the answer is code_needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -689,7 +701,8 @@
                       "type": "string",
                       "enum": [
                         "forbidden_origin",
-                        "email_not_verified"
+                        "email_not_verified",
+                        "code_needed"
                       ]
                     }
                   },
@@ -768,7 +781,12 @@
           "503": {
             "$ref": "#/components/responses/AccountUnavailable"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TwoStepProof"
+          }
+        ]
       }
     },
     "/v1/account/key": {
@@ -817,7 +835,7 @@
             }
           },
           "403": {
-            "description": "The origin is not allowed, or the account email is not verified.",
+            "description": "The origin is not allowed, or the account email is not verified. With two-step sign-in on and no live proof the answer is code_needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -830,7 +848,8 @@
                       "type": "string",
                       "enum": [
                         "forbidden_origin",
-                        "email_not_verified"
+                        "email_not_verified",
+                        "code_needed"
                       ]
                     }
                   },
@@ -908,7 +927,12 @@
           "503": {
             "$ref": "#/components/responses/AccountUnavailable"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TwoStepProof"
+          }
+        ]
       }
     },
     "/v1/account/link": {
@@ -980,7 +1004,7 @@
             }
           },
           "403": {
-            "description": "The key cannot be linked from this account.",
+            "description": "The key cannot be linked from this account. With two-step sign-in on and no live proof the answer is code_needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -995,7 +1019,8 @@
                         "forbidden",
                         "disabled_key",
                         "forbidden_origin",
-                        "email_not_verified"
+                        "email_not_verified",
+                        "code_needed"
                       ]
                     }
                   },
@@ -1086,7 +1111,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TwoStepProof"
+          }
+        ]
       }
     },
     "/v1/account/ips": {
@@ -1157,7 +1187,7 @@
             }
           },
           "403": {
-            "description": "The origin is not allowed, or the account email is not verified.",
+            "description": "The origin is not allowed, or the account email is not verified. With two-step sign-in on and no live proof the answer is code_needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1170,7 +1200,8 @@
                       "type": "string",
                       "enum": [
                         "forbidden_origin",
-                        "email_not_verified"
+                        "email_not_verified",
+                        "code_needed"
                       ]
                     }
                   },
@@ -1261,7 +1292,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TwoStepProof"
+          }
+        ]
       }
     },
     "/v1/account/billing": {
@@ -1310,7 +1346,7 @@
             }
           },
           "403": {
-            "description": "The origin is not allowed, or the account email is not verified.",
+            "description": "The origin is not allowed, or the account email is not verified. With two-step sign-in on and no live proof the answer is code_needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1323,7 +1359,8 @@
                       "type": "string",
                       "enum": [
                         "forbidden_origin",
-                        "email_not_verified"
+                        "email_not_verified",
+                        "code_needed"
                       ]
                     }
                   },
@@ -1419,6 +1456,1209 @@
                 }
               }
             }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TwoStepProof"
+          }
+        ]
+      }
+    },
+    "/v1/account/2fa/start": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Two-step: send the mail code",
+        "description": "Emails a 6-digit code to the account address. At most 3 mails an hour.",
+        "security": [
+          {
+            "firebaseAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The list is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Firebase ID token is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The origin is not allowed, or the account email is not verified.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden_origin",
+                        "email_not_verified"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Two-step sign-in or accounts are switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already on, or the account has no key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "already_on",
+                        "no_key"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "Too many requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/AccountUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/account/2fa/key": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Two-step: get the secret",
+        "description": "Hands out the authenticator secret for the mailed code.",
+        "security": [
+          {
+            "firebaseAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "mail"
+                ],
+                "properties": {
+                  "mail": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "secret",
+                    "uri"
+                  ],
+                  "properties": {
+                    "secret": {
+                      "type": "string"
+                    },
+                    "uri": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The list is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Firebase ID token is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The code is wrong, the origin is not allowed, or the account email is not verified.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "wrong_code",
+                        "forbidden_origin",
+                        "email_not_verified"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Accounts are switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The pending setup is gone or in another step. Start again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "expired"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "Too many requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/AccountUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/account/2fa/confirm": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Two-step: turn on",
+        "description": "Checks a code of the new secret, turns two-step on and returns a new recovery code. Older proofs stop working.",
+        "security": [
+          {
+            "firebaseAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "secret"
+                ],
+                "properties": {
+                  "secret": {
+                    "type": "string",
+                    "description": "The secret this setup handed out."
+                  },
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "proof",
+                    "until",
+                    "recovery"
+                  ],
+                  "properties": {
+                    "proof": {
+                      "type": "string"
+                    },
+                    "until": {
+                      "type": "integer",
+                      "description": "Expiry, Unix time in milliseconds."
+                    },
+                    "recovery": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The list is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Firebase ID token is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The code is wrong, the origin is not allowed, or the account email is not verified.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "wrong_code",
+                        "forbidden_origin",
+                        "email_not_verified"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Accounts are switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The pending setup is gone or in another step. Start again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "expired"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "Too many requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/AccountUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/account/2fa/check": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Two-step: sign in",
+        "description": "Exchanges an authenticator code for a proof.",
+        "security": [
+          {
+            "firebaseAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "proof",
+                    "until"
+                  ],
+                  "properties": {
+                    "proof": {
+                      "type": "string"
+                    },
+                    "until": {
+                      "type": "integer",
+                      "description": "Expiry, Unix time in milliseconds."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The list is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Firebase ID token is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The code is wrong, the origin is not allowed, or the account email is not verified.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "wrong_code",
+                        "forbidden_origin",
+                        "email_not_verified"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Accounts are switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Two-step sign-in is off, or this code was already used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_on",
+                        "code_used"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "Too many wrong codes (locked, with until in milliseconds) or too many requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "locked",
+                        "too_many_requests"
+                      ]
+                    },
+                    "until": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/AccountUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/account/2fa/recover": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Two-step: recover",
+        "description": "Hands out a new secret for the recovery code. The old secret works until confirm.",
+        "security": [
+          {
+            "firebaseAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "recovery"
+                ],
+                "properties": {
+                  "recovery": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "secret",
+                    "uri"
+                  ],
+                  "properties": {
+                    "secret": {
+                      "type": "string"
+                    },
+                    "uri": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The list is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Firebase ID token is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The code is wrong, the origin is not allowed, or the account email is not verified.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "wrong_code",
+                        "forbidden_origin",
+                        "email_not_verified"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Accounts are switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Two-step sign-in is off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_on"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "Too many requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "too_many_requests"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/AccountUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/account/2fa/off": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Two-step: turn off",
+        "description": "Turns two-step off with an authenticator code.",
+        "security": [
+          {
+            "firebaseAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The list is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Firebase ID token is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The code is wrong, the origin is not allowed, or the account email is not verified.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "wrong_code",
+                        "forbidden_origin",
+                        "email_not_verified"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Accounts are switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Two-step sign-in is off, or this code was already used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_on",
+                        "code_used"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "description": "Too many wrong codes (locked, with until in milliseconds) or too many requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "locked",
+                        "too_many_requests"
+                      ]
+                    },
+                    "until": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/AccountUnavailable"
           }
         }
       }
@@ -1862,7 +3102,8 @@
           "yourIp",
           "canManageBilling",
           "paidOrder",
-          "blocked"
+          "blocked",
+          "twoStep"
         ],
         "properties": {
           "email": {
@@ -2008,6 +3249,13 @@
           },
           "blocked": {
             "type": "boolean"
+          },
+          "twoStep": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Two-step sign-in of the dashboard: true when on, false when off and offered, null when not offered."
           }
         }
       },
@@ -2318,6 +3566,18 @@
               "error": "data_unavailable"
             }
           }
+        }
+      }
+    },
+    "parameters": {
+      "TwoStepProof": {
+        "name": "x-gheymat-proof",
+        "in": "header",
+        "required": false,
+        "description": "Needed when two-step sign-in is on: the proof from a two-step route, valid for 12 hours.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     }

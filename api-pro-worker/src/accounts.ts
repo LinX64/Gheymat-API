@@ -70,6 +70,8 @@ async function close(
   const meters = [account.trialMeter, ...(account.pastMeters ?? []), hash !== null && record !== null ? meterOf(hash, record) : null];
   for (const meter of new Set(meters)) if (meter !== null) await clearUsage(env.DAILY, meter);
   await storage.delete("account");
+  await storage.delete("twoStep");
+  await storage.delete("twoStepNew");
   return { ok: true, account: EMPTY };
 }
 

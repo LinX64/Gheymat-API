@@ -5,6 +5,7 @@ import type { Env } from "./env";
 import { getRecord, isTier, newKey, refuse, sha256Hex, type KeyOp, type KeyRecord, type KeyResult, type Outcome, type Tier } from "./keys";
 import { constantTimeEqual, retrieveSession, StripeError } from "./stripe";
 import { keyOperation, syncSubscription, type Held } from "./subscription";
+import { twoStepOperation, type TwoStepCall } from "./two-step";
 
 export interface ClaimOutcome {
   status: number;
@@ -133,6 +134,10 @@ export class ClaimSession {
       const call = (await request.json()) as AccountCall;
       return Response.json(await this.queue(() => accountOperation(this.env, this.state.storage, call)));
     }
+    if (pathname === "/two-step") {
+      const call = (await request.json()) as TwoStepCall;
+      return Response.json(await this.queue(() => twoStepOperation(this.state.storage, call)));
+    }
     if (pathname === "/access") {
       const { owner, patch } = (await request.json()) as { owner: string; patch: AccessPatch };
       return Response.json(await this.queue(() => accessOperation(this.env, this.state.storage, owner, patch)));
@@ -155,6 +160,7 @@ export class ClaimSession {
     await this.state.storage.delete("pending");
     await this.state.storage.delete("registered");
     await this.state.storage.delete("locked");
+    await this.state.storage.delete("twoStepNew");
   }
 
   private queue<T>(task: () => Promise<T>): Promise<T> {

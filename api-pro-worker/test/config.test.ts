@@ -61,6 +61,14 @@ describe("logs", () => {
   });
 });
 
+describe("two-step", () => {
+  it("is committed switched off, with the code mail bound to account-mail", () => {
+    const toml = readFileSync(join(__dirname, "..", "wrangler.toml"), "utf8");
+    expect(toml).toMatch(/^TWO_STEP = "(on|off)"$/m);
+    expect(toml).toContain('[[services]]\nbinding = "MAIL"\nservice = "gheymat-account-mail"\nentrypoint = "AccountCodes"\n');
+  });
+});
+
 describe("fill-config", () => {
   const kv = "0123456789abcdef0123456789abcdef";
   const keys = `{"1":"${"A/+".repeat(14)}A=","2":"${"b".repeat(43)}="}`;

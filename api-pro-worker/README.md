@@ -34,6 +34,14 @@ Accounts (`/v1/account*`, on in `wrangler.toml`)
 - Deleting: `DELETE /v1/account` needs a sign-in from the last 4 minutes (`403 recent_sign_in_required`) and every paid subscription of the account cancelled or ended (`409 subscription_active`); a paid key replaced before this check existed is not looked at. A paid checkout that was never claimed answers `409 order_open`: when `paidOrder` is true the customer gets the key on the dashboard first, otherwise they contact support. An unverified email can delete its account too. It also clears the IP list and the account id from the key record. A cancelled plan loses its remaining days. The usage counters of the trial, the current key and earlier keys are cleared an hour later, when no cached key can still count. The mark that a mailbox used its free trial expires after 12 months. The website deletes the Firebase user after a `200`, so a failed second step can be repeated.
 - Deleting the account in the apps does not call this route: a paid key keeps working until its subscription ends.
 
+Two-step sign-in (`src/two-step.ts`)
+- Optional, turned on by the customer on the website. It protects the dashboard and its account routes, not the apps. `TWO_STEP` (`on` offers it; it guards only `POST account/2fa/start`, so enrolled accounts keep working when it is `off`). Ship with `off` and switch it on last.
+- Needs the service binding `MAIL` to `gheymat-account-mail#AccountCodes`, so account-mail is deployed by hand before a merge to master deploys this Worker.
+- Never roll back to a version without this code: it would open the accounts that use it. Set `TWO_STEP` to `off` to stop new ones.
+- While it is on for an account, every other account route and a checkout with a token need the header `x-gheymat-proof`, else `403 code_needed`. If it cannot be looked up the answer is `503`.
+- `AdminApi.twoStepOff(uid, email)` turns it off when `email` is the address stored at enrolment.
+- A password thief can still delete the login at Firebase or change its name and photo. Deleting the account in the apps does not reach this data.
+
 Admin entry (`src/admin.ts`)
 - The admin Worker in `admin/` reaches it through a service binding to the `AdminApi` entrypoint. It has no public route.
 - Free access, a custom limit and a block are stored per customer (`access:<account id or subscription id>`), not on the key record, so a Stripe update, a new key or a new plan does not undo them. The Durable Object holds the master copy and writes the KV copy the data routes read, cached up to 60 seconds. A change whose KV write fails twice is refused and nothing is saved.

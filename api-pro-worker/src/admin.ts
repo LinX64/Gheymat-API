@@ -6,6 +6,7 @@ import type { Env } from "./env";
 import { canonicalIps } from "./ip";
 import { getRecord, isTier, meterOf, newKey, refuse, sha256Hex, utcDay, type KeyRecord, type Outcome } from "./keys";
 import { listSubscriptions, type ListedSubscription } from "./stripe";
+import { turnTwoStepOff } from "./two-step";
 
 const MAX_CUSTOMERS = 250;
 const MAX_LIMIT = 1_000_000;
@@ -192,6 +193,11 @@ export async function cancelByEmail(env: Env, email: string): Promise<Outcome<ob
   if (email.length > 254 || !EMAIL.test(email)) return refuse(400, "bad_request");
   await grantEmail(env, email, null);
   return { ok: true };
+}
+
+export async function twoStepOff(env: Env, uid: string, email: string): Promise<Outcome<object>> {
+  if (!ID.test(uid) || uid.startsWith("sub_") || uid.startsWith("grant_") || email.length > 254 || !EMAIL.test(email.trim())) return refuse(400, "bad_request");
+  return turnTwoStepOff(env, uid, email);
 }
 
 async function changeKey(env: Env, nowMs: number, id: string, action: Extract<AdminAction, { type: "ips" | "replaceKey" }>): Promise<Outcome<object>> {
