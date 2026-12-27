@@ -1,14 +1,17 @@
+import json
+
 import pytest
-from suggestion_samples import ENV, NOW, Model
+from suggestion_samples import ENV, NOW, SOURCES, Model
 
 import suggestion_news as sn
 from suggestion_score import HOUR
 
 
-def gathered(feeds, now=NOW):
+def gathered(feeds, now=NOW, **settings):
     model = Model(feeds=feeds)
     model.now = now
-    return sn.gather(ENV, lambda: model, now)
+    sources = json.dumps([{**source, **settings} for source in SOURCES])
+    return sn.gather({**ENV, sn.SOURCES_ENV: sources}, lambda: model, now)
 
 
 @pytest.mark.parametrize("title", ["Bitcoin slides as liquidations mount", "XRP leads losses", "Crypto market jumps 4%",
@@ -59,8 +62,20 @@ def test_a_state_copy_gives_way_to_another_outlet():
     assert [h["outlet"] for h in found["headlines"]] == ["Outlet Two"]
 
 
+def test_a_busy_outlet_leaves_room_for_the_others():
+    busy = [(1, f"Regulator opens office number {n} abroad") for n in range(10, 60)]
+    found = gathered({"one.example": busy, "two.example": [(40, "Banks publish custody terms")]})
+    assert [h["outlet"] for h in found["headlines"]] == ["Outlet One"] * 15 + ["Outlet Two"]
+
+
+def test_an_outlet_can_be_limited_to_titles_that_name_a_coin():
+    titles = [(1, "Chip maker starts mass production"), (2, "Court rules in the Ripple case"), (3, "XRP leads losses")]
+    found = gathered({"one.example": titles}, keywords_only=True)
+    assert [h["text"] for h in found["headlines"]] == ["Court rules in the Ripple case"] and found["dropped_price_titles"] == 1
+
+
 def test_at_most_forty_headlines():
-    found = gathered({"one.example": [(1, f"Regulator opens office number {n} abroad") for n in range(10, 60)]})
+    found = gathered({"one.example": [(1, f"Regulator opens office number {n} abroad") for n in range(10, 60)]}, max_items=50)
     assert len(found["headlines"]) == sn.AGREEMENT["max_headlines"]
 
 
