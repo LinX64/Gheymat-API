@@ -1,17 +1,32 @@
 {
-  "version": 1,
+  "version": 2,
   "purpose": "Fixed before the first live record. A change here starts a new record. Suggestions are only shown and scored; nothing is bought or sold.",
   "markets": ["btc", "eth", "sol", "xrp"],
-  "limits": {
-    "entry_gap_atr": 1.0,
-    "zone_width_atr": 0.5,
-    "stop_min_atr": 0.5,
-    "stop_max_atr": 3.0,
-    "target_max_atr": 6.0,
-    "min_reward_to_risk": 1.5,
-    "max_targets": 3,
-    "min_hours": 24,
-    "max_hours": 120
+  "levels": {
+    "zone_atr": 0.02, "stop_atr": 1.5, "target_atr": 3.0, "hours": 120, "min_reward_to_risk": 1.5,
+    "text": [
+      "atr is the 14 day average range. The entry zone is the last hourly close plus and minus zone_atr * atr. Stop and target are counted from the worst edge of the zone. Code sets them, never the model.",
+      "On three years of past hourly prices with a random direction, about 55% right five day directions were needed to pay the costs. About 6% of entries reached the target, 28% the stop, and the rest ended by time.",
+      "Ten sets of levels were compared in this way before the start. No model was used."
+    ]
+  },
+  "agreement": {
+    "counts": ["clear", "strong"], "min_outlets": 2, "min_headlines": 3, "max_headlines": 40,
+    "headline_hours": 48, "newest_headline_hours": 24, "calendar_back_days": 2, "calendar_ahead_days": 7,
+    "text": [
+      "Two analysts judge apart. An idea is made only when both count and give the same direction.",
+      "News counts only when its reasons for the view name headlines of at least min_outlets outlets, without state media. A calendar line never supports a direction.",
+      "Tracks chart, news and both: every day and coin on which both answers were valid. Each view that counts gives one entry with the levels above, also when an earlier one is still open. They are worked out from the sealed days.",
+      "The only test of the agreement rule: the mean r of entries where both agree minus the mean r of entries where the chart counted and the news did not agree, with the 7 day blocks of the gate, at each look. Until its strict interval leaves out 0, the tracks are shown without an order.",
+      "Agreement above chance is not evidence of skill."
+    ]
+  },
+  "model_change": {
+    "text": "The model is stored with every idea and is not part of the record id. It changes only when it is retired or stops answering, and then to the next model of the same family. Results are shown for each model and for all together. The gate uses all together."
+  },
+  "checkpoints": {
+    "closed": [100, 200], "useful": 0.15,
+    "text": "At each number of closed ideas: when the upper limit of the plain 95% interval of r is below useful, no more questions are asked and the app says that the method did not work."
   },
   "sources": {
     "compare_hours": 24,
@@ -52,9 +67,9 @@
     "draws": 200,
     "text": [
       "Every closed suggestion is compared with random entries in the same market that have the same distances and the same duration.",
-      "The slots are the times at which the record made its decisions, in ascending order, for which slot + (until - made) <= as_of and the hour candle that ends at the slot rounded down to a whole hour is stored. Its close is the slot price. n is the number of slots.",
-      "For k = 0 .. draws - 1: u is the sha256 of the text id:k read as one hexadecimal number. The slot is number u mod n, counted from 0. The side is buy when (u // n) mod 2 is 0, otherwise sell.",
-      "Each level is moved as x = level / price of the suggestion. With the same side the new level is slot price * x, with the other side slot price * (2 - x), and the two entry edges change places.",
+      "The slots are the times at which the record asked its models, in ascending order, for which slot + (until - made) <= as_of and the hour candle that ends at the slot rounded down to a whole hour is stored. Its close is the slot price. n is the number of slots.",
+      "For k = 0 .. draws - 1: u is the sha256 of the text id:k read as one hexadecimal number. The slot is number u mod n, counted from 0. The side is always the side of the suggestion.",
+      "Each level is moved as x = level / price of the suggestion, and the new level is slot price * x.",
       "The random entry is made at the slot with the slot price as its price, ends at slot + (until - made) rounded down to a whole hour, and is scored by the same rules. The random result is the mean r of the closed draws, or 0 when none is closed or n is 0. The edge of a suggestion is its r minus its random result."
     ]
   },
@@ -66,7 +81,7 @@
     "seed": 20261225,
     "error": 0.05,
     "text": [
-      "Day 0 is the UTC date of the first decision of the record. Look number i is at 00:00 UTC, look_days[i] days after day 0. It uses the suggestions with closing time at or before that moment. It is taken by the first daily run that starts at least gap_hours later, so that every missing hour before the look is settled. For the random entries as_of is the moment of the look. The looks are fixed and stored: none is added, moved or repeated.",
+      "Day 0 is the UTC date of the first day of the record on which a model was asked. Look number i is at 00:00 UTC, look_days[i] days after day 0. It uses the suggestions with closing time at or before that moment. It is taken by the first daily run that starts at least gap_hours later, so that every missing hour before the look is settled. For the random entries as_of is the moment of the look. The looks are fixed and stored: none is added, moved or repeated.",
       "All markets of one decision day are one unit. For each day from day 0 up to the day before the look: the sum of r, the sum of edges and the number of closed suggestions that were made on that UTC day.",
       "Resampling: rng = Python random.Random(seed), a new one for each interval. With n days, one draw is rng.choices(range(n - block_days + 1), k = ceil(n / block_days)). The blocks of block_days following days are put one after another and cut after n days. The value is the sum divided by the number. A draw with number 0 is left out.",
       "The values are sorted. The limits are the quantiles tail and 1 - tail with linear interpolation at position (count - 1) * q. tail = error / number of looks / 2, so that all looks together keep a 95% level. The plain 95% interval (tail 0.025) is reported next to it.",
@@ -76,16 +91,11 @@
       "Tests on past prices are never part of a look."
     ]
   },
-  "confidence": {
-    "medium": {"closed": 100, "above": 0.0},
-    "high": {"closed": 200, "above": 0.15},
-    "text": "The shown confidence is low until the gate has passed. Then the closed suggestions with the same stated confidence decide: enough of them, and the lower limit of their plain 95% interval of r above the value. The stated confidence is stored but not shown."
-  },
   "size": {
-    "sd": 1.3,
+    "sd": 0.9,
     "power": 0.8,
-    "overlap": 1.5,
-    "needed": {"0.35": 217, "0.25": 425, "0.15": 1180, "0.10": 2654},
-    "text": "Closed suggestions needed to find a real mean net result of this size (in units of risk) in 8 of 10 cases at one look: overlap * ((z(1 - error / looks / 2) + z(power)) * sd / edge) squared, rounded up. sd is a guess for rewards of about twice the risk. overlap is a guess for coins that move together. The least number allowed by the gate finds only a large edge. A small edge would need several years."
+    "overlap": 2.0,
+    "needed": {"0.35": 139, "0.25": 272, "0.15": 754, "0.10": 1696},
+    "text": "Closed suggestions needed to find a real mean net result of this size (in units of risk) in 8 of 10 cases at one look: overlap * ((z(1 - error / looks / 2) + z(power)) * sd / edge) squared, rounded up. sd was measured at 0.86 on past prices. overlap is a guess. The results of the coins moved together at 0.62 to 0.78, so when all four are open at once the true value is nearer 3. The least number allowed by the gate finds only a large edge. A small edge would need several years."
   }
 }

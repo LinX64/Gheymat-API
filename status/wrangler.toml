@@ -1,0 +1,24 @@
+name = "gheymat-status"
+main = "index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "gheymatapp.com/live/status.json", zone_name = "gheymatapp.com" },
+  { pattern = "www.gheymatapp.com/live/status.json", zone_name = "gheymatapp.com" }
+]
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[durable_objects.bindings]]
+name = "STATUS"
+class_name = "StatusLog"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["StatusLog"]
+
+[observability]
+enabled = true

@@ -106,11 +106,16 @@ jobs:
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: node --test --experimental-test-coverage --test-coverage-include='admin/*.js' --test-coverage-include='admin/public/view.js' --test-coverage-include='admin/public/icons.js' --test-coverage-lines=80 admin/test/*.test.js
 
-      - name: Bundle the admin panel and account mail
+      - name: Status tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test --experimental-test-coverage --test-coverage-include=status/index.js --test-coverage-lines=80 status/test/*.test.js
+
+      - name: Bundle the admin panel, account mail and status
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: |
           tools/wrangler/node_modules/.bin/wrangler deploy --dry-run -c admin/wrangler.toml
           tools/wrangler/node_modules/.bin/wrangler deploy --dry-run -c account-mail/wrangler.toml
+          tools/wrangler/node_modules/.bin/wrangler deploy --dry-run -c status/wrangler.toml
 
       - name: Install
         id: install
