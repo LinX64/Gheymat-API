@@ -438,13 +438,14 @@ def asked_within(http, markets: list[str], now: float) -> dict:
 def check(copy: dict, http, now: float) -> None:
     as_of, found = whole_hour(now), copy["documents"].get(IDEAS, {}).get("analysts")
     rows = {row["id"]: row for row in found["ideas"]} if found else {}
-    ideas = [i for i in copy.get("open", []) if i["id"] in rows and first_hour(i["made"]) < as_of]
+    shown = [i for i in copy.get("open", []) if i["id"] in rows]
+    ideas = [i for i in shown if first_hour(i["made"]) < as_of]
     if not ideas or copy.get("checked") == as_of:
         return
     candles = asked_within(http, sorted({i["market"] for i in ideas}), now)
     for idea in ideas:
         rows[idea["id"]]["seen"] = rows[idea["id"]]["seen"] or hit(idea, candles[idea["market"]], as_of)
-    if all(as_of - HOUR in hours for hours in candles.values()):
+    if len(ideas) == len(shown) and all(as_of - HOUR in hours for hours in candles.values()):
         found["checked_at"] = sh.stamp(as_of)
     copy["checked"] = as_of
 
@@ -477,6 +478,8 @@ def refresh(copy: dict, keys, env, http, now: float, log) -> None:
         return json.dumps(copy)
 
     stored = json.dumps(copy)
+    if copy.get("approved") and not approved(env, now):
+        copy["approved"] = None
     restrict(copy["documents"][IDEAS], env, now)
     expire(copy["documents"][IDEAS], now)
     stored = keep(stored)

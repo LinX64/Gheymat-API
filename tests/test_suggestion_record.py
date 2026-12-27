@@ -210,7 +210,8 @@ def test_headlines_that_cannot_be_read_stop_the_questions(monkeypatch):
     assert model.asked == [] and body["news"] == {"why": "OSError", "no_data": True, "cost": 0.0}
 
 
-def test_an_open_idea_stops_neither_the_questions_nor_the_views(monkeypatch):
+@pytest.mark.parametrize("engine", [sa.ENGINE, "another"])
+def test_an_open_idea_stops_neither_the_questions_nor_the_views(monkeypatch, engine):
     hub = Hub()
     run_day(hub, Model(**agree("btc")))
     first = found_at(NOW, seed=ord("b"))
@@ -222,6 +223,7 @@ def test_an_open_idea_stops_neither_the_questions_nor_the_views(monkeypatch):
 
     monkeypatch.setitem(sm.SOURCES, "btc", source)
     model = Model(**agree("btc"))
+    monkeypatch.setattr(sa, "ENGINE", engine)
     run_day(hub, model, NOW + DAY)
     one, two = bodies(hub)
     found = two["markets"]["btc"]
@@ -385,9 +387,9 @@ def test_a_new_engine_starts_a_new_record(monkeypatch):
     hub = Hub()
     run_day(hub, Model(**agree("btc")))
     monkeypatch.setattr(sa, "ENGINE", "another")
-    run_day(hub, Model(**agree("btc")), NOW + DAY)
+    run_day(hub, Model(**agree("eth")), NOW + DAY)
     records = bodies(hub)
-    assert [b["engine"] for b in records][1] == "another" and records[1]["markets"]["btc"]["outcome"] == "idea"
+    assert [b["engine"] for b in records][1] == "another" and records[1]["markets"]["eth"]["outcome"] == "idea"
 
 
 def test_a_new_model_does_not_start_a_new_record(monkeypatch):

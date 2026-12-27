@@ -669,6 +669,23 @@ def test_an_approval_given_shows_the_ideas_the_same_day(stored):
     assert lines == ["suggestion documents: 2 made"] and published(shown)["ideas"]
 
 
+def test_an_approval_given_again_after_a_failed_rebuild_shows_the_ideas(stored, monkeypatch):
+    run_docs(stored, SHOWN)
+    with monkeypatch.context() as broken:
+        broken.setattr(sh, "loaded", lambda *_: 1 / 0)
+        assert run_docs(stored, ON, LATER + 60)[0] == 1
+    assert published(run_docs(stored, SHOWN, LATER + 120)[2])["ideas"]
+
+
+def test_the_checked_time_waits_for_an_idea_too_new_to_check(two_days):
+    old = open_idea(two_days)
+    new = {**old, "id": "new", "made": LATER}
+    for ideas, checked in (([old], sh.stamp(whole_hour(LATER))), ([old, new], None)):
+        found = {"ideas": [{"id": i["id"], "seen": None} for i in ideas], "checked_at": None}
+        sd.check({"documents": {sd.IDEAS: {"analysts": found}}, "open": ideas}, Prices(hours_after(old, LATER)), LATER)
+        assert found["checked_at"] == checked
+
+
 def test_a_copy_from_before_this_version_still_publishes(stored, two_days):
     old = {"day": two_days[-1]["day"], "wanted": sorted(ON), "documents": {sd.IDEAS: {"markets": [1]}}}
     (dr.STATE / sd.STORED).write_bytes(dr.sealed(old, KEYS))
@@ -737,7 +754,7 @@ def test_prices_are_asked_once_an_hour_also_while_the_record_is_a_day_old(stored
     first, again = Prices(hours_after(open_idea(two_days), LATER + DAY)), Prices()
     assert run_docs(stored, SHOWN, LATER + DAY, first)[1] == ["suggestion documents: 2 made"]
     _, lines, shown = run_docs(stored, SHOWN, LATER + DAY + 60, again)
-    assert lines == ["suggestion documents: 2 made"] and first.asked and again.asked == []
+    assert lines == ["suggestion documents: nothing new"] and first.asked and again.asked == []
     assert published(shown)["checked_at"] == sh.stamp(whole_hour(LATER + DAY))
 
 

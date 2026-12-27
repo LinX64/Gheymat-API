@@ -223,7 +223,7 @@ def build(env, http, records: list[dict], claimed: list[str], clock, now: float)
     stopped = bool(own) and useless(track["ideas"], track["results"], own[0]["made"])
     skipped = skipped_for(key, stopped, news["no_data"], room)
     replies = asked_at_once(http, key, {} if skipped or wait < SHORTEST_ANSWER else calls, wait)
-    made, busy = clock(), sh.busy(track)
+    made, busy = clock(), sh.busy(sh.tracked(sh.ideas_of(records), candles, as_of, sh.settled_in(records)))
     markets = {code: market_day(code, one, news, replies, skipped or ("no time", None), made, code in busy) for code, one in ready.items()}
     if NEWS in replies:
         news = {**news, **{k: replies[NEWS][k] for k in ("reply", "usage", "stop", "cost")}}
