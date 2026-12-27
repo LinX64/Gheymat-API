@@ -275,7 +275,8 @@ def test_every_workflow_that_reads_state_gets_the_state_key():
         text = path.read_text()
         if ".feed-state" in text:
             readers.append(path.name)
-            assert text.count("GHEYMAT_PAYLOAD_KEY: ${{") == text.count(line) >= 1, path.name
+            stateless = text.count("run: python tools/live_documents.py\n")
+            assert text.count("GHEYMAT_PAYLOAD_KEY: ${{") - stateless == text.count(line) >= 1, path.name
         else:
             assert "GHEYMAT_STATE_KEY" not in text, path.name
     assert sorted(readers) == ["gheymat-latest.yml", "report.yml"]

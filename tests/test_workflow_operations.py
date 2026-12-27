@@ -62,6 +62,7 @@ def test_a_dispatch_without_inputs_starts_only_the_report():
     ("news-read", "true", {"news-read"}),
     ("news-compare", "true", {"compare"}),
     ("suggestion-record", "true", set()),
+    ("live-documents", "true", {"live-documents"}),
     ("telegram", "true", {"telegram"}),
     ("telegram", None, set()),
     ("telegram", "false", set()),
@@ -113,7 +114,7 @@ def test_master_only_jobs_stay_off_other_branches():
 
 
 def test_only_the_hand_records_can_be_started_from_a_feature_branch():
-    for job in ("day-record", "news-read"):
+    for job in ("day-record", "news-read", "live-documents"):
         inputs = {**defaults(), "job": job}
         assert started("workflow_dispatch", ref="refs/heads/feat/day-record", inputs=inputs) == {job}
 
@@ -140,6 +141,7 @@ def test_each_job_has_its_own_group_permissions_and_secrets():
         "compare": ("gheymat-news-eval", read, sorted([*state, "ANTHROPIC_API_KEY"])),
         "suggestion-record": ("gheymat-suggestion-record", [*read, ("actions", "read")],
                               ["ANTHROPIC_API_KEY", "GHEYMAT_PAYLOAD_KEY", "GHEYMAT_STATE_KEY", "GITHUB_TOKEN", "SUGGESTIONS_WITHDRAWN"]),
+        "live-documents": ("gheymat-live-documents", read, ["GHEYMAT_PAYLOAD_KEY"]),
         "telegram": ("telegram-channel", read, ["TELEGRAM_BOT_TOKEN"]),
         "test": ("deploy-api-pro-worker-test", read, []),
         "deploy": ("deploy-api-pro-worker", read, ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]),

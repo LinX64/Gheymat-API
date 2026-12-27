@@ -26,7 +26,7 @@ on:
         description: 'What to start'
         type: choice
         default: report
-        options: [report, day-record, news-read, news-compare, suggestion-record, telegram, deploy-api-pro-worker]
+        options: [report, day-record, news-read, news-compare, suggestion-record, live-documents, telegram, deploy-api-pro-worker]
       force_report:
         description: 'report: build the accuracy report even if today already has one (window must be closed)'
         type: boolean
@@ -385,6 +385,30 @@ jobs:
           retention-days: 90
           if-no-files-found: error
           include-hidden-files: true
+
+  live-documents:
+    name: Live documents
+    if: github.event_name == 'workflow_dispatch' && inputs.job == 'live-documents'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    concurrency:
+      group: gheymat-live-documents
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+
+      - name: Check the live documents
+        env:
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+        run: python tools/live_documents.py
 
   telegram:
     name: Telegram channel
