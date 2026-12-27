@@ -23,7 +23,9 @@ def stamp(hours):
 def documents():
     found = {name: {field: [] for field in fields} for name, fields in ld.FIELDS.items()}
     for name, fields in ld.ROW_FIELDS.items():
-        found[name].update(generated_at=stamp(2), markets=[{**dict.fromkeys(fields, "secret"), "id": "btc", "price_at": stamp(1)}])
+        found[name].update(generated_at=stamp(2), markets=[
+            {**dict.fromkeys(fields, "secret"), "id": group, "group": group, "kind": group, "price_at": stamp(1)}
+            for group in sorted(ld.GROUPS[name])])
     found[ld.BRIEF]["generatedAt"] = stamp(3)
     for name, source in ld.SOURCES.items():
         found[name] = source.build(json.loads(source.SOURCE.read_text(encoding="utf-8")))
@@ -31,9 +33,9 @@ def documents():
 
 
 class Feed:
-    def __init__(self, docs):
+    def __init__(self, docs, age=0.5):
         sealer = gheymat_seal.Sealer(PAYLOAD, OWNER)
-        self.answers = {f"{ld.endpoints.FEED}/v1/{sealer.opaque_path(name)}": sealer.seal(name, doc, issued=NOW - 1800)
+        self.answers = {f"{ld.endpoints.FEED}/v1/{sealer.opaque_path(name)}": sealer.seal(name, doc, issued=int(NOW - age * 3600))
                         for name, doc in docs.items()}
 
     def get(self, url, timeout):
@@ -47,15 +49,15 @@ def keys(monkeypatch):
     monkeypatch.setattr(verify_sealed, "PUBLIC_KEY_B64", gheymat_seal.b64(OWNER.public_key().public_bytes_raw()))
 
 
-def run(docs):
+def run(docs, age=0.5):
     lines = []
-    return ld.main(Feed(docs), NOW, lines.append), lines
+    return ld.main(Feed(docs, age), NOW, lines.append), lines
 
 
 def test_fresh_documents_pass_and_only_ages_are_printed():
     code, lines = run(documents())
     assert code == 0 and len(lines) == 5 and all(": ok (sealed 0.5 h ago" in line for line in lines)
-    assert "made 2.0 h ago; btc 1.0 h; analysts: absent" in lines[0]
+    assert "made 2.0 h ago; crypto 1.0 h; analysts: absent" in lines[0]
     assert "secret" not in "".join(lines) and not any(name in "".join(lines) for name in ("http", "/d/"))
 
 
@@ -68,7 +70,8 @@ def test_the_mode_of_the_analysts_is_named():
 @pytest.mark.parametrize("name,change,problem", [
     (ld.SUGGESTIONS, {"generated_at": stamp(27)}, "too old"),
     (ld.BRIEF, {"generatedAt": stamp(25)}, "too old"),
-    (ld.MARKETS, {"markets": []}, "no markets"),
+    (ld.MARKETS, {"markets": []}, "no energy, no forex, no metals"),
+    (ld.MARKETS, {"markets": [{"id": "gold", "group": "metals", "price_at": stamp(97)}]}, "gold price too old"),
     (ld.MARKETS, {"markets": [{"id": "gold", "price_at": stamp(1)}]}, "gold without credit"),
     (gheymat_messages.LOGICAL, {"messages": ["other"]}, "not the same as its source file"),
     (gheymat_clearing.LOGICAL, {"holidays": []}, "not the same as its source file"),
@@ -85,6 +88,12 @@ def test_a_missing_field_and_a_missing_document_are_named():
     del docs[ld.SUGGESTIONS]["record"], docs[ld.BRIEF]
     code, lines = run(docs)
     assert code == 1 and "no record" in lines[0] and "status 404" in lines[2]
+
+
+def test_a_seal_the_app_would_refuse_fails():
+    _, lines = run(documents(), age=25)
+    assert ["EnvelopeError" in line for line in lines] == [False, False, True, True, False]
+    assert all("EnvelopeError" in line for line in run(documents(), age=7 * 24 + 1)[1])
 
 
 def test_a_document_signed_by_someone_else_fails(monkeypatch):
