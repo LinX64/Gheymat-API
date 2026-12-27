@@ -1,0 +1,108 @@
+import json
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+import gheymat_clearing
+import gheymat_messages
+import gheymat_reader
+import gheymat_seal
+import live_documents as ld
+import verify_sealed
+
+NOW = 1_800_000_000
+PAYLOAD = bytes(range(32))
+OWNER = gheymat_seal.Ed25519PrivateKey.from_private_bytes(bytes(32))
+
+
+def stamp(hours):
+    return datetime.fromtimestamp(NOW - hours * 3600, UTC).isoformat()
+
+
+def documents():
+    found = {name: {field: [] for field in fields} for name, fields in ld.FIELDS.items()}
+    for name, fields in ld.ROW_FIELDS.items():
+        found[name].update(generated_at=stamp(2), markets=[
+            {**dict.fromkeys(fields, "secret"), "id": group, "group": group, "kind": group, "price_at": stamp(1)}
+            for group in sorted(ld.GROUPS[name])])
+    found[ld.BRIEF]["generatedAt"] = stamp(3)
+    for name, source in ld.SOURCES.items():
+        found[name] = source.build(json.loads(source.SOURCE.read_text(encoding="utf-8")))
+    return found
+
+
+class Feed:
+    def __init__(self, docs, age=0.5):
+        sealer = gheymat_seal.Sealer(PAYLOAD, OWNER)
+        self.answers = {f"{ld.endpoints.FEED}/v1/{sealer.opaque_path(name)}": sealer.seal(name, doc, issued=int(NOW - age * 3600))
+                        for name, doc in docs.items()}
+
+    def get(self, url, timeout):
+        found = self.answers.get(url)
+        return SimpleNamespace(status_code=200 if found else 404, json=lambda: found)
+
+
+@pytest.fixture(autouse=True)
+def keys(monkeypatch):
+    monkeypatch.setenv("GHEYMAT_PAYLOAD_KEY", gheymat_seal.b64(PAYLOAD))
+    monkeypatch.setattr(verify_sealed, "PUBLIC_KEY_B64", gheymat_seal.b64(OWNER.public_key().public_bytes_raw()))
+
+
+def run(docs, age=0.5):
+    lines = []
+    return ld.main(Feed(docs, age), NOW, lines.append), lines
+
+
+def test_fresh_documents_pass_and_only_ages_are_printed():
+    code, lines = run(documents())
+    assert code == 0 and len(lines) == 5 and all(": ok (sealed 0.5 h ago" in line for line in lines)
+    assert "made 2.0 h ago; crypto 1.0 h; analysts: absent" in lines[0]
+    assert "secret" not in "".join(lines) and not any(name in "".join(lines) for name in ("http", "/d/"))
+
+
+def test_the_mode_of_the_analysts_is_named():
+    docs = documents()
+    docs[ld.SUGGESTIONS]["analysts"] = {"mode": "gate"}
+    assert "analysts: gate" in run(docs)[1][0]
+
+
+@pytest.mark.parametrize("name,change,problem", [
+    (ld.SUGGESTIONS, {"generated_at": stamp(27)}, "too old"),
+    (ld.BRIEF, {"generatedAt": stamp(25)}, "too old"),
+    (ld.MARKETS, {"markets": []}, "no energy, no forex, no metals"),
+    (ld.MARKETS, {"markets": [{"id": "gold", "group": "metals", "price_at": stamp(97)}]}, "gold price too old"),
+    (ld.MARKETS, {"markets": [{"id": "gold", "price_at": stamp(1)}]}, "gold without credit"),
+    (gheymat_messages.LOGICAL, {"messages": ["other"]}, "not the same as its source file"),
+    (gheymat_clearing.LOGICAL, {"holidays": []}, "not the same as its source file"),
+])
+def test_a_problem_is_named_and_fails_the_check(name, change, problem):
+    docs = documents()
+    docs[name].update(change)
+    code, lines = run(docs)
+    assert code == 1 and [problem in line for line in lines].count(True) == 1
+
+
+def test_a_missing_field_and_a_missing_document_are_named():
+    docs = documents()
+    del docs[ld.SUGGESTIONS]["record"], docs[ld.BRIEF]
+    code, lines = run(docs)
+    assert code == 1 and "no record" in lines[0] and "status 404" in lines[2]
+
+
+def test_a_seal_the_app_would_refuse_fails():
+    _, lines = run(documents(), age=25)
+    assert ["EnvelopeError" in line for line in lines] == [False, False, True, True, False]
+    assert all("EnvelopeError" in line for line in run(documents(), age=7 * 24 + 1)[1])
+
+
+def test_a_document_signed_by_someone_else_fails(monkeypatch):
+    stranger = gheymat_seal.Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    monkeypatch.setattr(verify_sealed, "PUBLIC_KEY_B64", gheymat_seal.b64(stranger.public_key().public_bytes_raw()))
+    code, lines = run(documents())
+    assert code == 1 and all("EnvelopeError" in line for line in lines)
+
+
+def test_no_key_means_no_check(monkeypatch):
+    monkeypatch.delenv("GHEYMAT_PAYLOAD_KEY")
+    assert gheymat_reader.Reader.from_env() is None and run(documents()) == (1, ["live documents: no key"])
