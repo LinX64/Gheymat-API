@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.4.0 (2026-12-27)
+
+The server side of the Invest ideas, still hidden, and a public service status. Installed apps keep working and need no update.
+
+- The Invest suggestions document has a new part for two AI analysts, one for the chart and one for the news. It stays empty until it is approved, and the paid model is off. The daily record starts again with this version.
+- Each news outlet gets a fair share of the headlines, and an outlet can be limited to titles that name a coin.
+- A status Worker checks every public endpoint and serves the result for the status page.
+- A manual job tells whether the live Invest, brief, clearing and messages documents are fresh and complete. It prints ages and gaps only.
+
 ## 3.3.1 (2026-12-27)
 
 More reliable Invest and news documents, and more car specs. Installed apps keep working and need no update.
