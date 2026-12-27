@@ -75,8 +75,9 @@ def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
             problems.append("too old")
     problems += [f"no {name}" for name in sorted(FIELDS.get(logical, set()) - doc.keys())]
     if logical in ROW_FIELDS:
-        for known, new in zip((facts, problems), row_notes(logical, doc.get("markets", []), now)):
-            known += new
+        ages, gaps = row_notes(logical, doc.get("markets", []), now)
+        facts += ages
+        problems += gaps
     if logical == SUGGESTIONS:
         facts.append(f"analysts: {doc['analysts'].get('mode')}" if doc.get("analysts") else "analysts: absent")
     if logical in SOURCES:
