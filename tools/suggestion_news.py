@@ -29,9 +29,13 @@ MOVE = re.compile(
 AMOUNT = re.compile(r"[$€£] ?\d|\d ?k\b|\d ?(?:(?:[kmb]|thousand|million|billion|هزار|میلیون|میلیارد) ?)?(?:%|٪|\$|€|percent\b|per cent\b|dollars?\b|euros?\b|usd[tc]?\b|درصد|دلار|تومان|یورو)", re.IGNORECASE)
 
 
+def names_coin(title: str) -> bool:
+    return bool(COIN.search(title.translate(gheymat_news.PERSIAN_FIX)))
+
+
 def price_title(title: str) -> bool:
     flat = title.translate(gheymat_news.PERSIAN_FIX)
-    return bool(COIN.search(flat) and (MOVE.search(flat) or AMOUNT.search(flat)))
+    return bool(names_coin(title) and (MOVE.search(flat) or AMOUNT.search(flat)))
 
 
 def without_copies(items: list[dict]) -> list[dict]:
@@ -59,14 +63,20 @@ def headline(number: int, item: dict, now: float) -> dict:
             "url": item["url"], "at": int(at), "state_media": item["stateMedia"]}
 
 
+def fair_share(source: dict, items: list[dict]) -> list[dict]:
+    kept = [i for i in items if not price_title(i["title"]) and (not source["keywords_only"] or names_coin(i["title"]))]
+    return sorted(kept, key=lambda i: i["published"], reverse=True)[:source["max_items"]]
+
+
 def gather(env, make_http, now: float) -> dict:
     sources, _ = gheymat_news.parse_sources({"GHEYMAT_AI_SOURCES": env.get(SOURCES_ENV)})
-    answers = [got for got, _ in gheymat_news.fetch_all(make_http, sources, datetime.fromtimestamp(now, UTC), time.monotonic)
-               if got is not None]
+    found = gheymat_news.fetch_all(make_http, sources, datetime.fromtimestamp(now, UTC), time.monotonic)
+    answers = [(source, got) for source, (got, _) in zip(sources, found) if got is not None]
     since = now - AGREEMENT["headline_hours"] * HOUR
-    items = [item for got in answers for item in got if since <= item["published"].timestamp() <= now]
+    recent = [(source, [item for item in got if since <= item["published"].timestamp() <= now]) for source, got in answers]
+    items = [item for _, got in recent for item in got]
     newest = max((item["published"].timestamp() for item in items), default=0)
-    usable = [item for item in items if not price_title(item["title"])]
+    usable = [item for source, got in recent for item in fair_share(source, got)]
     return {"no_data": now - newest > AGREEMENT["newest_headline_hours"] * HOUR,
             "headlines": [headline(n, item, now) for n, item in enumerate(without_copies(usable), 1)],
-            "calendar": calendar(now), "dropped_price_titles": len(items) - len(usable), "sources_answered": len(answers)}
+            "calendar": calendar(now), "dropped_price_titles": sum(price_title(item["title"]) for item in items), "sources_answered": len(answers)}
