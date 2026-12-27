@@ -30,7 +30,7 @@ from suggestion_score import DAY, HOUR, first_hour, whole_hour
 KEYS = headline_log.state_keys({"GHEYMAT_STATE_KEY": ENV["GHEYMAT_STATE_KEY"]}, sh.INFO)
 PUBLISH = (Path(__file__).resolve().parents[1] / ".github/workflows/gheymat-latest.yml").read_text()
 ON = {"SUGGESTIONS_SHOW": "on", "SUGGESTION_FACTS_SHOW": "on"}
-MODE = {"SUGGESTIONS_MODE": "unproven:w1:2027-01-10"}
+MODE = {"SUGGESTIONS_MODE": "unproven:w2:owner:2027-01-10"}
 SHOWN = {**ON, **MODE}
 KEYS_6_2 = ["mode", "first_day", "checked_at", "verdicts", "ideas", "results", "sealed", "tracks", "random_days", "agreement",
             "engines_tried"]
@@ -451,9 +451,10 @@ def test_closed_ideas_of_every_engine_are_listed_with_their_engine(two_days):
         assert [r["closed_at"] for r in results] == sorted(r["closed_at"] for r in results)
 
 
-@pytest.mark.parametrize("mode", [None, "", "on", "gate", "unproven:w2:2027-01-10", "unproven:w1", "unproven:w1:",
-                                  "unproven:w1:2027-13-01", "unproven:w1:2027-01-10 ",
-                                  "unproven:w1:2099-01-01", "unproven:w1:2027-01-18"])
+@pytest.mark.parametrize("mode", [None, "", "on", "gate", "unproven:w1:owner:2027-01-10", "unproven:w2", "unproven:w2:owner",
+                                  "unproven:w2:owner:", "unproven:w2:2027-01-10", "unproven:w2:other:2027-01-10",
+                                  "unproven:w2:owner:2027-13-01", "unproven:w2:owner:2027-01-10 ",
+                                  "unproven:w2:owner:2099-01-01", "unproven:w2:owner:2027-01-18"])
 def test_without_approval_nothing_is_shown_but_the_rest_is_sent(two_days, mode):
     env = {} if mode is None else {"SUGGESTIONS_MODE": mode}
     for state in (None, STATE):
@@ -465,8 +466,9 @@ def test_without_approval_nothing_is_shown_but_the_rest_is_sent(two_days, mode):
         assert len(found["sealed"]) == 3 and len(found["tracks"]) == 3 and len(doc["markets"]) == 4
 
 
-def test_the_approval_counts_from_its_own_day(two_days):
-    today = {"SUGGESTIONS_MODE": f"unproven:w1:{sd.iso_day(LATER)}"}
+@pytest.mark.parametrize("reason", ["owner", "legal"])
+def test_the_approval_names_its_reason_and_counts_from_its_own_day(two_days, reason):
+    today = {"SUGGESTIONS_MODE": f"unproven:w2:{reason}:{sd.iso_day(LATER)}"}
     assert analysts(two_days, today)["ideas"] and not sd.approved(today, LATER - DAY)
 
 

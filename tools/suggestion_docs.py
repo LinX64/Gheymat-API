@@ -38,8 +38,8 @@ STEPS = {"1h": HOUR, "4h": 4 * HOUR, "1d": DAY}
 KIND = "crypto"
 FRESH_HOURS = 26
 EXAMPLE = {"account": 1000.0, "risk_percent": SCORE["risk_percent"], "stop_atr": 1.5}
-WORDING = "w1"
-APPROVAL = re.compile(rf"unproven:{WORDING}:(\d{{4}}-\d{{2}}-\d{{2}})")
+WORDING = "w2"
+APPROVAL = re.compile(rf"unproven:{WORDING}:(?:owner|legal):(\d{{4}}-\d{{2}}-\d{{2}})")
 CHECK_WAIT, CHECK_LIMIT = 3, 4
 NO_RANDOM_DAY = (0.0, 0.0)
 ANALYSTS, TRACKS = ("chart", "news"), ("chart", "news", "both")
@@ -57,8 +57,8 @@ HOW = [
      "fa": "هزینه‌ها کم می‌شود. اگر قیمت نادرستی ایده و هدف در یک ساعت لمس شوند، زیان حساب می‌شود."},
     {"en": "Most ideas end after five days without reaching either. Losses and withdrawn ideas stay in the record.",
      "fa": "بیشتر ایده‌ها پس از پنج روز و بدون رسیدن به هیچ‌کدام تمام می‌شوند. زیان‌ها و ایده‌های پس‌گرفته‌شده می‌مانند."},
-    {"en": "This is an AI idea, not advice. You can lose money.",
-     "fa": "این ایده هوش مصنوعی است، نه توصیه. ممکن است پول از دست بدهید."},
+    {"en": "Written by AI, not advice. No person checks it. You can lose all your money.",
+     "fa": "این را هوش مصنوعی نوشته است و توصیه نیست. کسی آن را بررسی نمی‌کند. ممکن است همه پولتان را از دست بدهید."},
 ]
 STOPPED = {"en": "The method did not work. No new ideas are made.", "fa": "این روش کار نکرد. ایده تازه‌ای ساخته نمی‌شود."}
 HOW_FREE = [
