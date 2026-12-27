@@ -26,7 +26,7 @@ def made() -> dict:
     sealer = gs.Sealer(KEY, signing, kid=1)
     passed = [*records[:-1], {**records[-1], "gate": PASSED}]
     unproven = two_day_records((DAY_ONE, DAY_TWO))
-    approved = {"SUGGESTIONS_MODE": f"unproven:{sd.WORDING}:{sd.iso_day(LATER)}",
+    approved = {"SUGGESTIONS_MODE": f"unproven:{sd.WORDING}:owner:{sd.iso_day(LATER)}",
                 "SUGGESTIONS_WITHDRAWN": unproven[-1]["markets"]["eth"]["idea"]["id"]}
     vectors = [{"name": name, "logical": sd.IDEAS, "issued": LATER,
                 "envelope": json.dumps(sealer.seal(sd.IDEAS, sd.ideas_doc(body, LATER, env), issued=LATER), separators=(",", ":"))}
