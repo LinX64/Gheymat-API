@@ -483,7 +483,7 @@ def test_without_a_model_key_the_day_is_free_and_still_shows_the_markets(key):
 def test_a_day_with_the_model_explains_the_model():
     hub = Hub()
     run_day(hub, Model())
-    env = {"SUGGESTIONS_SHOW": "on", "SUGGESTIONS_MODE": "unproven:w1:2027-01-10"}
+    env = {"SUGGESTIONS_SHOW": "on", "SUGGESTIONS_MODE": "unproven:w2:2027-01-10"}
     assert sd.documents(env, bodies(hub), NOW + HOUR)[sd.IDEAS]["how_it_works"] == sd.HOW
 
 
