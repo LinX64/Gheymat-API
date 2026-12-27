@@ -92,6 +92,19 @@ jobs:
           key: packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/wrangler/package-lock.json') }}
           restore-keys: packages-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Invest documents
+        if: steps.window.outputs.open == 'true'
+        continue-on-error: true
+        run: timeout 12 python tools/suggestion_docs.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
+          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
+          SUGGESTIONS_SHOW: ${{ vars.SUGGESTIONS_SHOW }}
+          SUGGESTION_FACTS_SHOW: ${{ vars.SUGGESTION_FACTS_SHOW }}
+          SUGGESTIONS_MODE: ${{ vars.SUGGESTIONS_MODE }}
+          SUGGESTIONS_WITHDRAWN: ${{ secrets.SUGGESTIONS_WITHDRAWN }}
+
       - name: Publish prices
         id: publish
         if: steps.window.outputs.open == 'true'
@@ -161,19 +174,6 @@ jobs:
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           GHEYMAT_STATE_DIR: .feed-state
-
-      - name: Invest documents
-        if: steps.window.outputs.open == 'true'
-        continue-on-error: true
-        run: timeout 12 python tools/suggestion_docs.py
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
-          GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
-          SUGGESTIONS_SHOW: ${{ vars.SUGGESTIONS_SHOW }}
-          SUGGESTION_FACTS_SHOW: ${{ vars.SUGGESTION_FACTS_SHOW }}
-          SUGGESTIONS_MODE: ${{ vars.SUGGESTIONS_MODE }}
-          SUGGESTIONS_WITHDRAWN: ${{ secrets.SUGGESTIONS_WITHDRAWN }}
 
       - name: Tidy feed state
         if: always() && steps.window.outputs.open == 'true'

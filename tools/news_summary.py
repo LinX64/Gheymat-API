@@ -59,6 +59,10 @@ MENTIONS = {code: re.compile("|".join(
     for code, terms in {"usd": ("dollar", "دلار"), "gram": ("gold", "طلا"), "eur": ("euro", "یورو")}.items()}
 
 
+class Rejected(Exception):
+    pass
+
+
 def read_state(state_dir, env=None) -> dict:
     if not state_dir:
         return {}
@@ -139,17 +143,19 @@ def build_point(raw, stories: list[dict]) -> dict | None:
     return point
 
 
-def build(obj, stories: list[dict], now: datetime) -> dict | None:
+def build(obj, stories: list[dict], now: datetime) -> dict:
     if not isinstance(obj, dict):
-        return None
+        raise Rejected("malformed")
     allowed = news.quantities(" ".join(s["title"] for s in stories))
     en, fa = line(obj.get("en"), "en", allowed), line(obj.get("fa"), "fa", allowed)
     raw = obj.get("points")
-    if en is None or fa is None or not isinstance(raw, list) or not 1 <= len(raw) <= MAX_POINTS:
-        return None
-    points = [build_point(p, stories) for p in raw]
-    if any(p is None for p in points):
-        return None
+    if en is None or fa is None:
+        raise Rejected("headline")
+    if not isinstance(raw, list):
+        raise Rejected("malformed")
+    points = [point for point in (build_point(p, stories) for p in raw) if point][:MAX_POINTS]
+    if not points:
+        raise Rejected("points")
     return {"generatedAt": news.iso(now), "storyCount": len(stories), "en": en, "fa": fa, "points": points}
 
 
@@ -166,7 +172,7 @@ def ask(http, key: str, stories: list[dict]):
     resp = http.post(news.API_URL, headers={"x-api-key": key, "anthropic-version": news.API_VERSION,
                                             "content-type": "application/json"}, json=body, timeout=(5, 20))
     if resp.status_code != 200:
-        return None
+        raise Rejected(f"http {int(resp.status_code)}")
     return news.reply_object(resp.json())
 
 
@@ -186,11 +192,11 @@ def update(state_dir, stories: list[dict], now: datetime, env, http=None, log=pr
     try:
         session = http or requests.Session()
         doc = build(news.call_bounded(lambda: ask(session, key, stories), CALL_SECONDS), stories, now)
+    except Rejected as reason:
+        log(f"news: summary rejected ({reason})")
+        return
     except Exception as e:
         log(f"news: summary failed ({type(e).__name__})")
-        return
-    if doc is None:
-        log("news: summary rejected")
         return
     write_state(state_dir, {**state, "stories": mark, "summary": doc}, env)
     log(f"news: summary published ({len(doc['points'])} points)")

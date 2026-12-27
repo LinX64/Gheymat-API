@@ -10,6 +10,7 @@ import pytest
 import requests
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from suggestion_samples import ENV, LATER, NOW, Hub, two_day_records
+from test_live_first import both, run_main
 
 import day_record as dr
 import make_invest_sample as sample
@@ -326,6 +327,50 @@ def test_an_empty_record_publishes_nothing(stored):
     assert run_docs(Hub(), ON) == (0, ["suggestion documents: 0 made"], {})
 
 
+def test_the_copy_is_made_without_a_restored_state_folder(stored):
+    dr.STATE.rmdir()
+    assert run_docs(stored, ON)[1] == ["suggestion documents: 2 made"]
+
+
+def test_the_record_is_not_read_again_until_it_changes_or_an_hour_passes(stored, monkeypatch):
+    run_docs(stored, ON, LATER + DAY)
+    loaded, reads = sh.loaded, []
+    monkeypatch.setattr(sh, "loaded", lambda *args: reads.append(1) or loaded(*args))
+    assert run_docs(stored, ON, LATER + DAY + HOUR - 1)[1] == ["suggestion documents: nothing new"]
+    assert not reads
+    assert run_docs(stored, ON, LATER + DAY + HOUR)[1] == ["suggestion documents: 2 made"]
+    stored.add(sh.ARTIFACT, NOW + DAY + HOUR, {"2027-01-20.bin": b"broken"})
+    assert run_docs(stored, ON, LATER + DAY + HOUR + 1)[0] == 1
+
+
+def test_a_new_approval_is_shown_without_waiting_an_hour(stored):
+    run_docs(stored, ON, LATER + DAY)
+    assert run_docs(stored, {**ON, **MODE}, LATER + DAY + 60)[1] == ["suggestion documents: 2 made"]
+    assert run_docs(stored, {**ON, **MODE}, LATER + DAY + 120)[1] == ["suggestion documents: nothing new"]
+
+
+def test_a_normal_price_build_writes_a_new_copy_only_once(stored, monkeypatch):
+    monkeypatch.setattr(sd, "time", SimpleNamespace(time=lambda: LATER))
+    sd.main({**ENV, **ON}, lambda _: None, LATER, stored)
+    out = Path("dist")
+
+    def build():
+        gheymat_snapshot.suggestion_step(out, ".feed-state", feed_publish._reader(out))
+        return {path.name: path.read_bytes() for path in (out / "d").iterdir()}
+
+    first = build()
+    assert len(first) == 2 and build() == first
+
+
+def test_a_price_build_without_history_publishes_the_copy(monkeypatch, tmp_path):
+    run_main(monkeypatch, tmp_path, both)
+    monkeypatch.setenv("GHEYMAT_STATE_DIR", str(tmp_path / "state"))
+    called = []
+    monkeypatch.setattr(sd, "publish", lambda out, state_dir, *_: called.append(state_dir))
+    assert gheymat_snapshot.main() == 0
+    assert called == [str(tmp_path / "state")]
+
+
 def test_a_broken_copy_never_stops_the_prices_and_is_replaced(stored, monkeypatch, capsys):
     (dr.STATE / sd.STORED).write_bytes(b"broken")
     gheymat_snapshot.invest_step(Path("dist"), ".feed-state")
@@ -348,11 +393,11 @@ def test_the_documents_belong_to_the_first_version_only():
     assert not names & set(verify_sealed.relative_logicals(["ai"], {"usd"}))
 
 
-def test_the_step_runs_after_the_prices_and_cannot_fail_the_run():
+def test_the_step_runs_before_the_prices_and_cannot_fail_the_run():
     step = PUBLISH.split("- name: Invest documents\n")[1].split("- name: ")[0]
     assert "continue-on-error: true\n" in step and "run: timeout 12 python tools/suggestion_docs.py\n" in step
     assert "ANTHROPIC" not in step and "SIGNING" not in step and all(f"{name}: ${{{{ vars.{name} }}}}\n" in step for name in sd.SWITCHES.values())
-    order = [PUBLISH.index(f"- name: {name}\n") for name in ("Publish prices", "Invest documents", "Save feed state")]
+    order = [PUBLISH.index(f"- name: {name}\n") for name in ("Restore feed state", "Invest documents", "Publish prices", "Save feed state")]
     assert order == sorted(order)
 
 

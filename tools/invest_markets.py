@@ -186,6 +186,19 @@ def metal_rows(load) -> list[dict]:
     return (mk.group_of(load(mk.MARKETS), "metals") or {}).get("rows", [])
 
 
+def restore_closes(state: dict, load) -> None:
+    if state.get("closes"):
+        return
+    found = {}
+    for row in (load(DOCUMENT) or {}).get("markets", []):
+        if row["id"] in mk.METALS:
+            daily = row.get("daily", {"t": [], "c": []})
+            stamps, prices = [*daily["t"], row["price_at"]], [*daily["c"], row["price"]]
+            found[row["id"]] = {stamp[:10]: price for stamp, price in zip(stamps, prices)}
+    if found:
+        state["closes"] = found
+
+
 def record_closes(state: dict, load, save, moment: datetime) -> None:
     rows = [row for row in metal_rows(load) if parsed(row["asOf"]) - moment <= CLOCK_SKEW]
     for row in rows:
@@ -305,6 +318,7 @@ def publish(out: Path, state_dir, load, write, sealer, env=None, session=None, n
     save = mk.saver(path, state)
     now = time.time() if now is None else now
     moment = datetime.fromtimestamp(now, UTC)
+    section("restore", lambda: restore_closes(state, load), None, log)
     section("closes", lambda: record_closes(state, load, save, moment), None, log)
     if env.get(SWITCH) != "on":
         for name in (DOCUMENT, *([sealer.opaque_path(DOCUMENT)] if sealer else [])):
