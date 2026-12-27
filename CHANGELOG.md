@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.1 (2026-12-28)
+
+The form of the approval switch for the AI ideas in Invest. Installed apps keep working and need no update.
+
+- The switch now names who approved the ideas, the owner or a legal check, and the wording version is `w2`.
+- The texts say that AI writes the ideas, that no person checks them and that you can lose all your money.
+
 ## 3.4.0 (2026-12-27)
 
 The server side of the Invest ideas, still hidden, and a public service status. Installed apps keep working and need no update.
