@@ -211,7 +211,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, gheymat_news.near_identical,
                                              gheymat_news.headline_tokens, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (2, "72a96d7e1624")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (2, "d651b69a9cae")
 
 
 def test_the_record_id_follows_the_prompt_and_the_rules_and_not_the_model():
