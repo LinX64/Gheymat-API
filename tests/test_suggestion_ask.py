@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import requests
-from suggestion_samples import NOW, Answer, both, message, none_reply, prepared, reason, reply_for
+from suggestion_samples import NOW, Answer, both, message, prepared, reason, view
 
 import endpoints
 import gheymat_news
@@ -12,11 +12,12 @@ import suggestion_ask as sa
 import suggestion_facts
 import suggestion_history
 import suggestion_market
+import suggestion_news
 import suggestion_record
 import suggestion_score
 from day_record import bands_at, next_day_returns
 from gheymat_forecast import quantile
-from suggestion_score import HOUR, RULES, whole_hour
+from suggestion_score import RULES
 
 FOUND, FACTS, DATA = prepared()
 MADE = NOW + 60
@@ -33,27 +34,45 @@ class Http:
         return self.answer
 
 
-def judged(reply, market="btc"):
-    return sa.checked(market, {"reply": reply, "stop": "end_turn"}, DATA, FACTS, MADE)
+IDS = set(DATA["facts"])
 
 
-def test_the_request_is_small_dated_and_has_no_answer_in_it():
-    news = [{"seen": NOW - i * HOUR, "category": "fx", "text": f"line {i}"} for i in range(60)][::-1]
-    data = sa.input_for("btc", FOUND, FACTS, [*news, {"seen": NOW + 1, "category": "fx", "text": "later"}], NOW)
-    assert len(data["headlines"]) == sa.NEWS_LINES and data["headlines"][-1] == [0, "fx", "line 0"]
-    assert data["market"] == "Bitcoin" and data["minutes_since_price"] == 15
-    assert {name: len(rows) for name, rows in data["candles"].items()} == sa.SHOWN
-    body = sa.request_body(data)
-    assert body["model"] == sa.MODEL and body["output_config"]["effort"] == sa.EFFORT
+def judged(reply, ids=IDS):
+    return sa.checked(reply, ids, sa.chart_numbers(DATA))
+
+
+def headlines(count, text="Regulator approves new custody rules"):
+    return [{"id": f"h{i}", "age": i, "text": f"{text} {i}"} for i in range(1, count + 1)]
+
+
+def test_the_chart_request_is_small_and_holds_no_headline():
+    assert set(DATA) == {"coin", "price", "minutes_since_price", "facts", "candles"}
+    assert DATA["coin"] == "Bitcoin" and DATA["minutes_since_price"] == 15
+    assert {name: len(rows) for name, rows in DATA["candles"].items()} == sa.SHOWN
+    body = sa.chart_request(DATA)
+    assert body["model"] == sa.MODEL == "claude-sonnet-5-6" and body["output_config"]["effort"] == "medium"
+    assert body["max_tokens"] == sa.CHART_TOKENS and sa.size_of(body) <= sa.CHART_BYTES
     assert not {"temperature", "tools", "thinking", "fallbacks"} & set(body)
-
-
-def test_long_headlines_are_cut_from_the_oldest():
-    lines = [[1, "fx", f"{i} " + "x" * 2000] for i in range(30)]
-    sent = json.loads(sa.request_body({**DATA, "headlines": lines})["messages"][0]["content"])["headlines"]
-    assert 0 < len(sent) < 30 and sent[-1] == lines[-1]
     with pytest.raises(ValueError):
-        sa.request_body({**DATA, "headlines": [], "more": "x" * sa.MAX_BYTES})
+        sa.chart_request({**DATA, "more": "x" * sa.CHART_BYTES})
+
+
+def test_the_facts_have_ids_and_no_missing_values():
+    facts = DATA["facts"]
+    assert {"1h.ema20", "4h.rsi14", "1d.volume_ratio", "atr_day", "usual_move.median", "biggest_move.change_percent"} <= set(facts)
+    assert all(value is not None for value in facts.values()) and facts["support.1"] == FACTS["levels"]["support"][0]["price"]
+    assert "expected_range.low" not in sa.fact_ids({**FACTS, "expected_range": None})
+
+
+def test_the_news_request_holds_no_price_and_cuts_the_oldest_headlines():
+    data = sa.news_input(headlines(40, "x" * 250), [["e1", "2027-01-13", "US inflation report (CPI)"]])
+    body = sa.news_request(data)
+    sent = json.loads(body["messages"][0]["content"])
+    assert set(sent) == {"coins", "headlines", "calendar"} and sent["coins"] == list(RULES["markets"])
+    assert body["max_tokens"] == sa.NEWS_TOKENS and sa.size_of(body) <= sa.NEWS_BYTES
+    assert 0 < len(sent["headlines"]) < 40 and sent["headlines"][0][0] == "h1" and sent["calendar"] == data["calendar"]
+    with pytest.raises(ValueError):
+        sa.news_request({**data, "headlines": [], "more": "x" * sa.NEWS_BYTES})
 
 
 def test_the_schema_is_strict_everywhere():
@@ -63,89 +82,92 @@ def test_the_schema_is_strict_everywhere():
                 assert node["additionalProperties"] is False and node["required"] == list(node["properties"])
             assert not {"minimum", "maximum", "minItems", "nullable"} & set(node)
             [visit(v) for v in node.values()]
-    visit(sa.SCHEMA)
+    visit(sa.CHART_SCHEMA)
+    visit(sa.NEWS_SCHEMA)
+    assert list(sa.NEWS_SCHEMA["properties"]) == list(RULES["markets"])
 
 
 def test_an_answer_is_read_with_its_cost():
-    http = Http(Answer(message(none_reply())))
-    answer = sa.ask(http, "key", {"a": 1}, 99)
-    assert answer["reply"]["direction"] == "none" and answer["cost"] == pytest.approx(9000 * 4e-6 + 5000 * 2e-5)
+    http = Http(Answer(message(view())))
+    answer = sa.ask(http, "key", {"a": 1}, 99, sa.CHART_WORST)
+    assert answer["reply"]["direction"] == "up" and answer["cost"] == pytest.approx(9000 * 2e-6 + 5000 * 1e-5)
     url, sent = http.calls[0]
     assert url == endpoints.AI_MESSAGES and sent["headers"]["x-api-key"] == "key" and not sent["allow_redirects"] and sent["timeout"] == (5, 99)
 
 
+def test_the_worst_prices_of_the_two_calls():
+    assert sa.CHART_WORST == pytest.approx(0.115) and sa.NEWS_WORST == pytest.approx(0.13)
+
+
 @pytest.mark.parametrize("answer, cost, stop", [
-    (requests.Timeout(), sa.WORST_USD, "Timeout"),
+    (requests.Timeout(), 0.115, "Timeout"),
     (Answer({}, 529), 0.0, "status 529"),
-    (Answer(ValueError()), sa.WORST_USD, "unreadable"),
-    (Answer([]), sa.WORST_USD, "unreadable"),
-    (Answer(message(none_reply(), stop_reason="refusal")), 0.136, "refusal"),
-    (Answer(message(none_reply(), stop_reason="max_tokens")), 0.136, "max_tokens"),
-    (Answer(message(none_reply(), stop_reason="schema_enforcement_failed")), 0.136, "schema_enforcement_failed"),
-    (Answer(message(none_reply(), model="another")), 0.136, "end_turn"),
-    (Answer(message(none_reply(), usage=None)), sa.WORST_USD, "end_turn"),
+    (Answer(ValueError()), 0.115, "unreadable"),
+    (Answer([]), 0.115, "unreadable"),
+    (Answer(message(view(), stop_reason="refusal")), 0.068, "refusal"),
+    (Answer(message(view(), stop_reason="max_tokens")), 0.068, "max_tokens"),
+    (Answer(message(view(), model="another")), 0.068, "end_turn"),
+    (Answer(message(view(), usage=None)), 0.115, "end_turn"),
 ])
-def test_a_refused_late_or_broken_answer_is_no_suggestion(answer, cost, stop):
-    got = sa.ask(Http(answer), "key", {}, 99)
+def test_a_refused_late_or_broken_answer_has_its_price(answer, cost, stop):
+    got = sa.ask(Http(answer), "key", {}, 99, sa.CHART_WORST)
     assert got["cost"] == pytest.approx(cost) and got["stop"] == stop
-    if stop != "end_turn" or got["reply"] is None:
-        assert sa.checked("btc", got, DATA, FACTS, MADE) == {"outcome": "no answer", "why": stop}
 
 
 @pytest.mark.parametrize("usage", [None, {}, {"input_tokens": 1}, {"input_tokens": "x", "output_tokens": 1}, 7])
 def test_an_unknown_cost_counts_as_the_worst(usage):
-    assert sa.cost_of(usage) == sa.WORST_USD
+    assert sa.cost_of(usage, 0.5) == 0.5
 
 
-@pytest.mark.parametrize("side", ["buy", "sell"])
-def test_a_good_answer_becomes_an_idea(side):
-    out = judged(reply_for(FACTS, side))
-    assert out["outcome"] == "idea" and out["said"] == "medium"
-    idea = out["idea"]
-    assert idea["side"] == side and idea["price"] == FACTS["price"] and idea["made"] == MADE
-    assert idea["until"] == whole_hour(MADE + 72 * HOUR)
-    assert len(out["reasons"]) == 2
-
-
-def test_none_is_a_normal_answer():
-    price, size = FACTS["price"], FACTS["atr_day"]
-    out = judged(none_reply(buy_above=price + size, sell_below=price - 9 * size))
-    assert out["outcome"] == "none" and "idea" not in out
-    assert out["buy_above"] == round(price + size, FACTS["decimals"]) and out["sell_below"] is None
-
-
-def at(steps):
-    return round(FACTS["price"] + steps * FACTS["atr_day"], FACTS["decimals"])
+@pytest.mark.parametrize("direction", ["up", "down", "nothing"])
+def test_a_good_answer_keeps_its_view(direction):
+    out = judged(view(direction))
+    assert out["direction"] == direction and out["strength"] == "clear" and set(out) == {"direction", "strength", "line", "reasons", "change"}
 
 
 @pytest.mark.parametrize("changes, why", [
-    ({"direction": "hold"}, "shape"), ({"confidence": None}, "shape"),
-    ({"targets": []}, "levels missing"), ({"targets": [at(3), at(4), at(5), at(5.5)]}, "levels missing"),
-    ({"entry_low": None}, "levels missing"), ({"targets": None}, "levels missing"), ({"invalidation": -5}, "levels missing"),
-    ({"valid_hours": 12}, "time"), ({"valid_hours": 121}, "time"), ({"valid_hours": None}, "time"),
-    ({"invalidation": at(0.5)}, "order"), ({"targets": [at(4), at(3)]}, "order"),
-    ({"entry_low": at(0.2), "entry_high": at(0.4), "invalidation": at(0.05)}, "price already past a level"),
-    ({"entry_low": at(-1.3), "entry_high": at(-1.2), "invalidation": at(-2.4)}, "entry too far"),
-    ({"entry_low": at(-0.7)}, "zone too wide"),
-    ({"invalidation": at(-0.45)}, "risk distance"), ({"invalidation": at(-3.4), "targets": [at(5.8)]}, "risk distance"),
-    ({"targets": [at(3), at(6.5)]}, "target too far"), ({"targets": [at(1.4)]}, "reward too small"),
-    ({"reasons": [reason()]}, "one-sided"), ({"reasons": [reason(against=True)]}, "one-sided"), ({"reasons": []}, "one-sided"),
-    ({"reasons": None}, "text"), ({"reasons": [reason()] * 6}, "text"), ({"reasons": ["x"]}, "text"),
-    ({"reasons": [reason(kind="moon")]}, "text"), ({"reasons": [reason(against="yes")]}, "text"),
-    ({"reasons": [reason(level=12.3456)]}, "text"), ({"reasons": [reason(short=both("x" * 29))]}, "text"),
-    ({"watch": both("Price can reach 987654")}, "text"), ({"watch": both("Watch it", "قیمت به ۹۸۷۶۵۴ می‌رسد")}, "text"),
-    ({"change": both("This is a guaranteed gain")}, "text"), ({"change": both("Fine", "سود تضمین شده است")}, "text"),
-    ({"change": both("Fine", "only Latin words")}, "text"), ({"change": "words"}, "text"),
+    ({"direction": "buy"}, "shape"), ({"strength": None}, "shape"), ({"reasons": None}, "reasons"),
+    ({"reasons": [reason()] * 3 + [reason(against=True)]}, "reasons"),
+    ({"reasons": [reason(ids=("9h.ema20",)), reason(against=True)]}, "text"), ({"reasons": [reason(ids=()), reason(against=True)]}, "text"),
+    ({"reasons": [reason(ids=("atr_day",) * 4), reason(against=True)]}, "text"), ({"reasons": [reason(inputs="atr_day")]}, "text"),
+    ({"reasons": ["x", reason(against=True)]}, "text"), ({"reasons": [reason(against="yes")]}, "text"),
+    ({"reasons": [reason(text=both("x" * 71))]}, "text"), ({"reasons": [reason()]}, "one-sided"),
+    ({"reasons": [reason(against=True)]}, "one-sided"), ({"reasons": []}, "one-sided"),
+    ({"line": both("x" * 41)}, "text"), ({"line": both("Price can reach 987654")}, "text"), ({"line": "words"}, "text"),
+    ({"change": both("Fine", "قیمت به ۹۸۷۶۵۴ می‌رسد")}, "text"), ({"change": both("This is a guaranteed gain")}, "text"),
+    ({"change": both("Fine", "سود تضمین شده است")}, "text"), ({"change": both("Fine", "only Latin words")}, "text"),
 ])
-def test_an_answer_that_breaks_a_rule_is_dropped(changes, why):
-    out = judged(reply_for(FACTS, **changes))
-    assert out == {"outcome": "dropped", "why": why}
+def test_an_answer_that_breaks_a_rule_fails(changes, why):
+    assert judged(view(**changes)) == {"failed": why}
 
 
-@pytest.mark.parametrize("changes", [{"entry_low": 987654.0}, {"buy_above": 987654.0}, {"targets": [987654.0]}, {"valid_hours": 987654}])
-def test_a_number_from_a_level_that_is_not_used_may_not_be_named(changes):
-    out = judged(none_reply(**changes, watch=both("Price will reach 987654 soon")))
-    assert out == {"outcome": "dropped", "why": "text"}
+def test_a_reply_that_is_no_object_fails():
+    assert judged(None) == {"failed": "shape"}
+
+
+def test_the_fixed_numbers_may_be_named_and_digits_of_ids_may_not():
+    assert judged(view(change=both("It falls below the 50-day average in five days")))["direction"] == "up"
+    data = {"price": 7.5, "minutes_since_price": 3, "facts": {"88h.ema99": 6.0}, "candles": {}}
+    assert sa.chart_numbers(data) == {"7.5", "3", "6"} | sa.FIXED_NUMBERS
+
+
+def test_the_age_of_a_headline_is_no_number_to_quote():
+    data = {"headlines": [["h9", 37, "Fund adds 8 assets"]], "calendar": [["e3", "2027-01-13", "US jobs report"]]}
+    assert sa.news_numbers(data) == {"8", "2027", "1", "13"} | sa.FIXED_NUMBERS
+
+
+@pytest.mark.parametrize("found, counts", [
+    (view("up", "clear"), True), (view("down", "strong"), True), (view("up", "weak"), False), (view("nothing", "strong"), False)])
+def test_only_a_clear_or_strong_direction_counts(found, counts):
+    assert sa.counted(found)["counts"] is counts
+
+
+def test_news_needs_two_outlets_for_the_view():
+    found = view(ids=("h1", "h2"))
+    assert sa.counted(found, {"h1": "A", "h2": "B"})["counts"] is True
+    assert sa.counted(found, {"h1": "A", "h2": "A"}) == {**found, "counts": False, "why": "one outlet"}
+    only_against = view(reasons=[reason(ids=("h1",)), reason(against=True, ids=("h2",))])
+    assert sa.counted(only_against, {"h1": "A", "h2": "B"})["why"] == "one outlet"
 
 
 @pytest.mark.parametrize("text", [
@@ -183,37 +205,15 @@ def test_ordinary_words_are_not_loose_numbers(text):
     assert not sa.loose_number(text)
 
 
-def test_the_age_of_a_headline_is_no_number_to_quote():
-    data = {"price": 5.5, "headlines": [[37, "gold", "Gold gains 4%"]]}
-    reply = {"reasons": [], "change": both("Up 4% now"), "watch": both("Watch 5.5")}
-    assert sa.words(reply, data, 2, [])
-    assert sa.words({**reply, "watch": both("Up 37%")}, data, 2, []) is None
-
-
 def test_changed_scoring_or_checks_need_a_new_version():
-    modules = (suggestion_facts, suggestion_history, suggestion_market, suggestion_record, suggestion_score, sa)
+    modules = (suggestion_facts, suggestion_history, suggestion_market, suggestion_news, suggestion_record, suggestion_score, sa)
     parts = [Path(m.__file__).read_text(encoding="utf-8") for m in modules]
-    parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, quantile, bands_at, next_day_returns)]
+    parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, gheymat_news.near_identical,
+                                             gheymat_news.headline_tokens, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (1, "e9707d0cb38c")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (2, "d651b69a9cae")
 
 
-def test_numbers_from_the_input_or_the_own_levels_may_be_used():
-    level = FACTS["levels"]["support"][0]["price"]
-    reply = reply_for(FACTS)
-    reply["reasons"][0] |= {"level": level, "detail": both(f"Price turned at {level} before")}
-    reply["watch"] = both(f"A close above {reply['entry_high']}")
-    out = judged(reply)
-    assert out["outcome"] == "idea" and out["reasons"][0]["level"] == level
-
-
-def test_a_new_market_needs_only_its_costs(monkeypatch):
-    monkeypatch.setitem(RULES["costs_by_market"], "made up", {"side": 0.2, "sell_per_day": 0.0})
-    assert judged(reply_for(FACTS), "made up") == {"outcome": "dropped", "why": "reward too small"}
-    monkeypatch.setitem(RULES["costs_by_market"], "made up", {"side": 0.0, "sell_per_day": 0.0})
-    assert judged(reply_for(FACTS), "made up")["idea"]["market"] == "made up"
-
-
-def test_the_record_id_follows_the_prompt_and_the_rules():
-    assert len(sa.ENGINE) == 12 and sa.ENGINE == sa.digest([sa.MODEL, sa.PROMPT_ID, sa.rules_id()])[:12]
+def test_the_record_id_follows_the_prompt_and_the_rules_and_not_the_model():
+    assert len(sa.ENGINE) == 12 and sa.ENGINE == sa.digest([sa.PROMPT_ID, sa.rules_id()])[:12]
     assert sa.digest({"a": 1, "b": 2}) == sa.digest({"b": 2, "a": 1})

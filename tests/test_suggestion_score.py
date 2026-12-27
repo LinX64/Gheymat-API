@@ -169,13 +169,11 @@ def test_holding_pays_two_sides_and_reports_its_worst_fall():
     assert ss.holding("x", hours(*flat(1)), START) is None
 
 
-def test_random_entries_keep_distance_and_duration():
-    same = ss.moved(idea(price=100.0), START + 5, 200.0, "buy")
+def test_random_entries_keep_side_distance_and_duration():
+    same = ss.moved(idea(price=100.0), START + 5, 200.0)
     assert same == {"market": "x", "side": "buy", "price": 200.0, "entry_low": 198.0, "entry_high": 202.0, "stop": 190.0,
                     "targets": [pytest.approx(222.0)], "made": START + 5, "until": START + 24 * H}
-    other = ss.moved(idea(price=100.0), START, 200.0, "sell")
-    assert other["entry_low"] == 198.0 and other["entry_high"] == 202.0
-    assert other["stop"] == pytest.approx(210.0) and other["targets"] == [pytest.approx(178.0)]
+    assert ss.moved(idea(**{**SELL, "price": 100.0}), START, 200.0)["side"] == "sell"
 
 
 def walk(days, seed=3, start=START, price=100.0):
@@ -194,14 +192,14 @@ def test_random_results_use_only_finished_slots_with_a_known_price():
     end = ss.end_of(candles)
     good = [START + 24 * H, START + 50 * H]
     value = ss.random_result(made, candles, good, end)
-    assert value != 0 and ss.random_result(made, candles, [START, *good, end - 23 * H], end) == value
-    assert ss.random_result(made, candles, [end - 24 * H], end) != 0
-    assert ss.random_result(made, candles, [], end) == 0.0
+    assert value[0] != 0 and 0 <= value[1] <= 1 and ss.random_result(made, candles, [START, *good, end - 23 * H], end) == value
+    assert ss.random_result(made, candles, [end - 24 * H], end)[0] != 0
+    assert ss.random_result(made, candles, [], end) == (0.0, 0.0)
 
 
 def test_random_entries_that_never_close_count_as_nothing():
     made = idea(made=START + H, until=START + 25 * H, price=102.0)
-    assert ss.random_result(made, hours(*flat(50, 102.0)), [START + H], START + 50 * H) == 0.0
+    assert ss.random_result(made, hours(*flat(50, 102.0)), [START + H], START + 50 * H) == (0.0, 0.0)
 
 
 def rows_of(values, start=START):
@@ -309,3 +307,29 @@ def test_a_worthless_method_rarely_passes():
 def test_the_rules_are_read_from_the_file_and_named_by_their_content():
     assert ss.RULES == json.loads(ss.RULES_FILE.read_text(encoding="utf-8")) and len(ss.rules_id()) == 12
     assert fmean(ss.GATE["look_days"]) == 730
+
+
+def test_an_always_buy_rule_in_a_rising_market_has_no_edge_over_random_days():
+    candles = hours(*[(100 * 1.001 ** i, 100 * 1.001 ** (i + 1), 100 * 1.001 ** i, 100 * 1.001 ** (i + 1)) for i in range(40 * 24)])
+    slots = [START + d * ss.DAY for d in range(1, 34)]
+    mine = []
+    for n, slot in enumerate(slots):
+        price = candles[slot - H][3]
+        made = idea(id=str(n), price=price, entry_low=price, entry_high=price * 1.002, stop=price * 0.9,
+                    targets=[price * 1.05], made=slot, until=slot + 120 * H)
+        mine.append(ss.score(made, candles)["r"] - ss.random_result(made, candles, slots, ss.end_of(candles))[0])
+    assert fmean(mine) == pytest.approx(0, abs=0.02)
+
+
+@pytest.mark.parametrize("count, value, stop", [(99, -1.0, False), (100, -1.0, True), (100, 1.0, False), (200, 0.0, True)])
+def test_the_method_is_dropped_at_a_checkpoint_that_shows_too_little(count, value, stop):
+    made, results = closed_rows(count, value, 100)
+    assert ss.useless(made, results, START) is stop
+
+
+def test_a_checkpoint_looks_at_the_first_closed_only():
+    made, results = closed_rows(200, 1.0, 100)
+    for found in sorted(zip(made, results), key=lambda p: (p[1]["closed_at"], p[0]["id"]))[100:]:
+        found[1]["r"] = -5.0
+    assert ss.useless(made, results, START) is True
+    assert ss.useless(made[:5], results[:5], START) is False

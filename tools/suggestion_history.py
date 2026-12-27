@@ -11,7 +11,7 @@ import requests
 import day_record as dr
 from suggestion_facts import atr, ema, rsi
 from suggestion_market import decimals
-from suggestion_score import DAY, HOUR, OPEN_STATES, RULES, SCORE, end_of, gate, score, summary, whole_hour
+from suggestion_score import DAY, HOUR, OPEN_STATES, RULES, SCORE, costs_of, end_of, fill_price, gate, score, summary, whole_hour
 
 INFO = b"suggestion-record"
 ARTIFACT, CLAIM = "suggestion-record", "suggestion-claim"
@@ -22,9 +22,8 @@ CLAIM_FILE = "claim.bin"
 CLAIM_FIELDS = frozenset({"day", "sha256"})
 OUT = Path(".suggestion-out")
 FIRST_HOURS = 48
-ASKED = ("idea", "none", "dropped", "no answer")
+ASKED = ("idea", "still_open", "disagree", "quiet", "no_room", "failed")
 BASELINES = ("trend", "bounce")
-ZONE_ATR, RISK_ATR, REWARD_ATR = 0.1, 1.5, 3.5
 RSI_LOW, RSI_HIGH = 35, 65
 PAST_DAYS = 200
 
@@ -130,9 +129,14 @@ def new_candles(hours: dict, known: dict, last_as_of: int) -> dict:
     return {t: c for t, c in hours.items() if t not in known and t > min(known) and t + HOUR > settled}
 
 
+def asked(body: dict) -> bool:
+    return any(found["outcome"] in ASKED for found in body["markets"].values())
+
+
 def current(records: list[dict], engine: str) -> list[dict]:
     first = next((i for i in range(len(records), 0, -1) if records[i - 1]["engine"] != engine), 0)
-    return records[first:]
+    start = next((i for i in range(first, len(records)) if asked(records[i])), len(records))
+    return records[start:]
 
 
 def settled_in(records: list[dict]) -> dict[str, dict]:
@@ -140,7 +144,7 @@ def settled_in(records: list[dict]) -> dict[str, dict]:
 
 
 def ideas_of(records: list[dict]) -> list[dict]:
-    return [{**found["idea"], "day": body["day"], "said": found["said"]}
+    return [{**found["idea"], "day": body["day"]}
             for body in records for found in body["markets"].values() if found["outcome"] == "idea"]
 
 
@@ -180,19 +184,26 @@ def side_of(name: str, closes: list[float], price: float) -> str | None:
     return "buy" if now < RSI_LOW else "sell" if now > RSI_HIGH else None
 
 
+def levels(market: str, side: str, price: float, size: float, made: float) -> dict | None:
+    rule, sign, digits = RULES["levels"], 1 if side == "buy" else -1, decimals(price)
+    idea = {"market": market, "side": side, "price": price, "entry_low": round(price - rule["zone_atr"] * size, digits),
+            "entry_high": round(price + rule["zone_atr"] * size, digits), "made": made,
+            "until": whole_hour(made + rule["hours"] * HOUR)}
+    fill, rate = fill_price(idea), costs_of(market)["side"]
+    stop, target = round(fill - sign * rule["stop_atr"] * size, digits), round(fill + sign * rule["target_atr"] * size, digits)
+    reward = abs(target - fill) - rate * (fill + target)
+    if reward < rule["min_reward_to_risk"] * (abs(fill - stop) + rate * (fill + stop)):
+        return None
+    return {**idea, "stop": stop, "targets": [target]}
+
+
 def simple_idea(name: str, market: str, days: dict, price: float, made: float) -> dict | None:
     rows = [days[t] for t in sorted(days)]
     side = side_of(name, [c[3] for c in rows], price)
     if side is None:
         return None
-    size, sign, digits = atr(rows), 1 if side == "buy" else -1, decimals(price)
-    low, high = price - ZONE_ATR * size, price + ZONE_ATR * size
-    fill = high if side == "buy" else low
-    stop, target = fill - sign * RISK_ATR * size, fill + sign * REWARD_ATR * size
-    return {"id": f"{name}-{market}-{int(made)}", "name": name, "market": market, "side": side, "price": price,
-            "entry_low": round(low, digits), "entry_high": round(high, digits), "stop": round(stop, digits),
-            "targets": [round(target, digits)], "made": made,
-            "until": whole_hour(made + RULES["limits"]["max_hours"] * HOUR)}
+    found = levels(market, side, price, atr(rows), made)
+    return found and {"id": f"{name}-{market}-{int(made)}", "name": name, **found}
 
 
 def past_test(name: str, market: str, found: dict) -> dict:

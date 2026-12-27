@@ -144,34 +144,30 @@ def holding(market: str, candles: dict, made: float) -> dict | None:
     return {"return_percent": 100 * (closes[-1] / closes[0] - 1 - 2 * costs_of(market)["side"]), "worst_fall_percent": 100 * worst}
 
 
-def moved(idea: dict, slot: float, price: float, side: str) -> dict:
-    same = side == idea["side"]
-
+def moved(idea: dict, slot: float, price: float) -> dict:
     def level(value: float) -> float:
-        x = value / idea["price"]
-        return price * (x if same else 2 - x)
+        return price * (value / idea["price"])
 
-    edges = sorted((level(idea["entry_low"]), level(idea["entry_high"])))
-    return {"market": idea["market"], "side": side, "price": price, "entry_low": edges[0], "entry_high": edges[1], "stop": level(idea["stop"]),
-            "targets": [level(idea["targets"][0])], "made": slot, "until": whole_hour(slot + idea["until"] - idea["made"])}
+    return {"market": idea["market"], "side": idea["side"], "price": price, "entry_low": level(idea["entry_low"]),
+            "entry_high": level(idea["entry_high"]), "stop": level(idea["stop"]), "targets": [level(idea["targets"][0])], "made": slot,
+            "until": whole_hour(slot + idea["until"] - idea["made"])}
 
 
-def random_result(idea: dict, candles: dict, slots: list[float], as_of: int) -> float:
+def random_result(idea: dict, candles: dict, slots: list[float], as_of: int) -> tuple[float, float]:
     span = idea["until"] - idea["made"]
     usable = [s for s in sorted(slots) if s + span <= as_of and whole_hour(s) - HOUR in candles]
     if not usable:
-        return 0.0
+        return 0.0, 0.0
     known: dict = {}
     gains = []
     for k in range(RULES["random"]["draws"]):
         u = int(hashlib.sha256(f"{idea['id']}:{k}".encode()).hexdigest(), 16)
-        slot, side = usable[u % len(usable)], "sell" if u // len(usable) % 2 else "buy"
-        if (slot, side) not in known:
-            price = candles[whole_hour(slot) - HOUR][3]
-            known[slot, side] = score(moved(idea, slot, price, side), candles, as_of)
-        if known[slot, side]["state"] == "closed":
-            gains.append(known[slot, side]["r"])
-    return fmean(gains) if gains else 0.0
+        slot = usable[u % len(usable)]
+        if slot not in known:
+            known[slot] = score(moved(idea, slot, candles[whole_hour(slot) - HOUR][3]), candles, as_of)
+        if known[slot]["state"] == "closed":
+            gains.append(known[slot]["r"])
+    return (fmean(gains), sum(g > 0 for g in gains) / len(gains)) if gains else (0.0, 0.0)
 
 
 def by_day(rows: list[tuple[dict, float]], start: int, days: int) -> tuple[list[float], list[int]]:
@@ -238,7 +234,7 @@ def gate(ideas: list[dict], results: list[dict], candles: dict, slots: dict, now
         moment = start + days * DAY
         if now < moment + SCORE["gap_hours"] * HOUR:
             break
-        edges = {i["id"]: random_result(i, known_at(candles[i["market"]], moment), slots[i["market"]], moment)
+        edges = {i["id"]: random_result(i, known_at(candles[i["market"]], moment), slots[i["market"]], moment)[0]
                  for i, r in done if r["closed_at"] <= moment}
         looks.append(look(done, edges, start, days))
     passed = any(found["passed"] for found in looks)
@@ -247,6 +243,19 @@ def gate(ideas: list[dict], results: list[dict], candles: dict, slots: dict, now
     return {"state": "passed" if passed else "failed" if over else "recording", "looks": looks,
             "paused": sum(last) < 0,
             "next_look": None if over else iso_day(start + GATE["look_days"][len(looks)] * DAY)}
+
+
+def useless(ideas: list[dict], results: list[dict], first: float) -> bool:
+    rule, start = RULES["checkpoints"], start_of_day(first)
+    rows = [(i, r["r"]) for i, r in in_order(ideas, results)]
+    for number in rule["closed"]:
+        if len(rows) < number:
+            break
+        seen = rows[:number]
+        limit = intervals(seen, start, int((max(i["made"] for i, _ in seen) - start) // DAY) + 1)["plain"]
+        if limit and limit[1] < rule["useful"]:
+            return True
+    return False
 
 
 def known_at(candles: dict, moment: int) -> dict:

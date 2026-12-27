@@ -102,6 +102,8 @@ jobs:
           GHEYMAT_STATE_KEY: ${{ secrets.GHEYMAT_STATE_KEY }}
           SUGGESTIONS_SHOW: ${{ vars.SUGGESTIONS_SHOW }}
           SUGGESTION_FACTS_SHOW: ${{ vars.SUGGESTION_FACTS_SHOW }}
+          SUGGESTIONS_MODE: ${{ vars.SUGGESTIONS_MODE }}
+          SUGGESTIONS_WITHDRAWN: ${{ secrets.SUGGESTIONS_WITHDRAWN }}
 
       - name: Publish prices
         id: publish
