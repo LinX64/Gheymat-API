@@ -199,6 +199,21 @@ def test_a_failed_news_call_fails_every_coin_and_a_bad_verdict_only_one():
     assert markets_of(bodies(hub)[1]) == {"btc": "failed", "eth": "quiet", "sol": "quiet", "xrp": "quiet"}
 
 
+def test_the_check_says_why_there_was_no_answer():
+    hub = Hub()
+    assert run_day(hub, Model(), check=True, claim=False)[1:] == []
+    run_day(hub, Model(news=requests.Timeout()))
+    lines = run_day(hub, Model(), claim=False, check=True)
+    assert lines[-1].endswith("; ".join(f"{code} failed, news Timeout" for code in ("btc", "eth", "sol", "xrp")))
+
+
+def test_the_check_never_tells_a_verdict():
+    hub = Hub()
+    run_day(hub, Model())
+    lines = run_day(hub, Model(), claim=False, check=True)
+    assert set(markets_of(bodies(hub)[0]).values()) != {"failed"} and len(lines) == 1
+
+
 def test_headlines_that_cannot_be_read_stop_the_questions(monkeypatch):
     def broken(*_):
         raise OSError

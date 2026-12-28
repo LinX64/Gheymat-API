@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.2 (2026-12-28)
+
+The daily check of the Invest ideas says why the AI gave no answer. Installed apps keep working and need no update.
+
+- For a coin without an answer, the log prints the failure code of the chart and news answers. It never prints a verdict or an answer text.
+- The prompt, the checks and the record do not change, so the track record continues.
+
 ## 3.4.1 (2026-12-28)
 
 The form of the approval switch for the AI ideas in Invest. Installed apps keep working and need no update.
