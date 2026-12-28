@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.4.3 (2026-12-28)
+
+One bad reason no longer loses the whole answer of the AI in Invest. Installed apps keep working and need no update.
+
+- A reason that breaks a text rule is dropped and the rest of the answer stays. An up or down view still needs a reason for it and one against it, and no text rule is looser.
+- The daily check names the text, the language and the rule that was broken. It never prints a verdict or an answer text.
+- The checks changed, so the track record of the ideas starts again with this version.
+
 ## 3.4.2 (2026-12-28)
 
 The daily check of the Invest ideas says why the AI gave no answer. Installed apps keep working and need no update.
