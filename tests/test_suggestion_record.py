@@ -208,7 +208,7 @@ def test_the_check_says_why_there_was_no_answer():
 
 
 def test_the_check_names_a_dropped_reason_and_no_verdict():
-    body = {"markets": {"btc": {"outcome": "idea", "chart": {"dropped": [{"why": "fa length 80"}]}, "news": UP},
+    body = {"markets": {"btc": {"outcome": "idea", "chart": {"dropped": [{"why": "fa length 80"}, {"why": "inputs"}]}, "news": UP},
                         "eth": {"outcome": "quiet", "chart": UP, "news": QUIET}}}
     assert sr.reasons(body) == "btc dropped, chart reason fa length 80"
 

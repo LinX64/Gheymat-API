@@ -240,7 +240,7 @@ def reasons(body: dict) -> str:
     found = []
     for code, one in sorted(body["markets"].items()):
         views = {name: one.get(name, {}) for name in ("chart", NEWS)}
-        broken = {name: view.get("failed") or ", ".join(sa.codes(view.get("dropped", []))) for name, view in views.items()}
+        broken = {name: view.get("failed") or "".join(sa.codes(view.get("dropped", [])[:1])) for name, view in views.items()}
         if one["outcome"] == "failed" or any(broken.values()):
             state = "failed" if one["outcome"] == "failed" else "dropped"
             found.append(", ".join([f"{code} {state}", *(f"{name} {why}" for name, why in broken.items() if why)]))

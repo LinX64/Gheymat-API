@@ -225,9 +225,10 @@ def reason_of(found, ids: set[str], allowed: set[str]) -> dict:
     if not isinstance(found, dict) or not isinstance(found.get("against"), bool):
         return {"why": "shape"}
     inputs, text = found.get("inputs"), text_of(found.get("text"), LENGTHS["text"], allowed)
-    if not isinstance(inputs, list) or not 1 <= len(inputs) <= MAX_INPUTS or not all(isinstance(i, str) and i in ids for i in inputs):
+    if not isinstance(inputs, list) or not inputs or not all(isinstance(i, str) and i in ids for i in inputs):
         return {"why": "inputs"}
-    return {"inputs": inputs, "against": found["against"], "why" if isinstance(text, str) else "text": text}
+    why = "inputs" if len(inputs) > MAX_INPUTS else text if isinstance(text, str) else None
+    return {"inputs": inputs, "against": found["against"], **({"why": why} if why else {"text": text})}
 
 
 def codes(dropped: list[dict]) -> list[str]:

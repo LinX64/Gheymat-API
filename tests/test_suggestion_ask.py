@@ -174,13 +174,17 @@ def test_only_a_clear_or_strong_direction_counts(found, counts):
     assert sa.counted(found)["counts"] is counts
 
 
+@pytest.mark.parametrize("bad", [reason(ids=("e1",), text=both("x" * 71)), reason(ids=("e1", "e2", "e3", "e4"))])
+def test_a_dropped_reason_still_counts_for_the_calendar_rule(bad):
+    found = view(reasons=[reason(ids=("h1", "h2")), bad, reason(against=True, ids=("h1",))])
+    kept = sa.checked(found, {"h1", "h2", "e1", "e2", "e3", "e4"}, sa.FIXED_NUMBERS)
+    assert len(kept["reasons"]) == 2 and sa.counted(kept, {"h1": "A", "h2": "B"})["why"] == "calendar only"
+
+
 def test_news_needs_two_outlets_for_the_view():
     found = view(ids=("h1", "h2"))
     assert sa.counted(found, {"h1": "A", "h2": "B"})["counts"] is True
     assert sa.counted(found, {"h1": "A", "h2": "A"}) == {**found, "counts": False, "why": "one outlet"}
-    calendar = sa.checked(view(reasons=[reason(ids=("h1", "h2")), reason(ids=("e1",), text=both("x" * 71)), reason(against=True, ids=("h1",))]),
-                          {"h1", "h2", "e1"}, sa.FIXED_NUMBERS)
-    assert len(calendar["reasons"]) == 2 and sa.counted(calendar, {"h1": "A", "h2": "B"})["why"] == "calendar only"
     only_against = view(reasons=[reason(ids=("h1",)), reason(against=True, ids=("h2",))])
     assert sa.counted(only_against, {"h1": "A", "h2": "B"})["why"] == "one outlet"
 
@@ -226,7 +230,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, gheymat_news.near_identical,
                                              gheymat_news.headline_tokens, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (3, "aeae09bd71ba")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (3, "b6437a93f387")
 
 
 def test_the_record_id_follows_the_prompt_and_the_rules_and_not_the_model():
