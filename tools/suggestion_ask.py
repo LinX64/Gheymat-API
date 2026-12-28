@@ -221,13 +221,17 @@ def text_of(value, limit: int, allowed: set[str]) -> dict | str:
     return out
 
 
-def reason_of(found, ids: set[str], allowed: set[str]) -> dict | str:
+def reason_of(found, ids: set[str], allowed: set[str]) -> dict:
     if not isinstance(found, dict) or not isinstance(found.get("against"), bool):
-        return "shape"
+        return {"why": "shape"}
     inputs, text = found.get("inputs"), text_of(found.get("text"), LENGTHS["text"], allowed)
     if not isinstance(inputs, list) or not 1 <= len(inputs) <= MAX_INPUTS or not all(isinstance(i, str) and i in ids for i in inputs):
-        return "inputs"
-    return text if isinstance(text, str) else {"inputs": inputs, "against": found["against"], "text": text}
+        return {"why": "inputs"}
+    return {"inputs": inputs, "against": found["against"], "why" if isinstance(text, str) else "text": text}
+
+
+def codes(dropped: list[dict]) -> list[str]:
+    return [f"reason {r['why']}" for r in dropped]
 
 
 def chart_numbers(data: dict) -> set[str]:
@@ -247,14 +251,14 @@ def checked(reply, ids: set[str], allowed: set[str]) -> dict:
     if not isinstance(raw, list) or len(raw) > MAX_REASONS:
         return {"failed": "reasons"}
     judged = [reason_of(r, ids, allowed) for r in raw]
-    reasons = [r for r in judged if isinstance(r, dict)]
-    dropped = [f"reason {r}" for r in judged if isinstance(r, str)]
+    reasons = [r for r in judged if "text" in r]
+    dropped = [r for r in judged if "why" in r]
     texts = {name: text_of(reply.get(name), LENGTHS[name], allowed) for name in ("line", "change")}
     broken = [f"{name} {text}" for name, text in texts.items() if isinstance(text, str)]
     if broken:
-        return {"failed": ", ".join(broken + dropped)}
+        return {"failed": ", ".join(broken + codes(dropped))}
     if reply["direction"] != "nothing" and {r["against"] for r in reasons} != {True, False}:
-        return {"failed": ", ".join(["one-sided", *dropped])}
+        return {"failed": ", ".join(["one-sided", *codes(dropped)])}
     return {"direction": reply["direction"], "strength": reply["strength"], **texts, "reasons": reasons,
             **({"dropped": dropped} if dropped else {})}
 
@@ -265,6 +269,7 @@ def counted(found: dict, outlets: dict[str, str] | None = None) -> dict:
         named = {outlets[i] for r in found["reasons"] if not r["against"] for i in r["inputs"] if i in outlets}
         if len(named) < AGREEMENT["min_outlets"]:
             return {**found, "counts": False, "why": "one outlet"}
-        if any(all(i.startswith("e") for i in r["inputs"]) for r in found["reasons"] if not r["against"]):
+        rested = [r for r in (*found["reasons"], *found.get("dropped", [])) if "inputs" in r]
+        if any(all(i.startswith("e") for i in r["inputs"]) for r in rested if not r["against"]):
             return {**found, "counts": False, "why": "calendar only"}
     return {**found, "counts": counts}

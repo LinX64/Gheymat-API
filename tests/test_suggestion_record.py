@@ -207,6 +207,12 @@ def test_the_check_says_why_there_was_no_answer():
     assert lines[-1].endswith("; ".join(f"{code} failed, news Timeout" for code in ("btc", "eth", "sol", "xrp")))
 
 
+def test_the_check_names_a_dropped_reason_and_no_verdict():
+    body = {"markets": {"btc": {"outcome": "idea", "chart": {"dropped": [{"why": "fa length 80"}]}, "news": UP},
+                        "eth": {"outcome": "quiet", "chart": UP, "news": QUIET}}}
+    assert sr.reasons(body) == "btc dropped, chart reason fa length 80"
+
+
 def test_the_check_never_tells_a_verdict():
     hub = Hub()
     run_day(hub, Model())

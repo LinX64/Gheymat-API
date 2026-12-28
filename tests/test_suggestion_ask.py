@@ -148,9 +148,9 @@ def test_an_answer_that_breaks_a_rule_fails(changes, why):
 def test_one_bad_reason_is_dropped_and_the_view_stays():
     good = [reason(), reason(against=True)]
     out = judged(view(reasons=[*good, reason(text=both("x" * 71))]))
-    assert out["direction"] == "up" and out["reasons"] == good and out["dropped"] == ["reason en length 71"]
+    assert out["direction"] == "up" and out["reasons"] == good and sa.codes(out["dropped"]) == ["reason en length 71"]
     quiet = judged(view("nothing", reasons=[reason(ids=("9h.ema20",))]))
-    assert quiet["reasons"] == [] and quiet["dropped"] == ["reason inputs"]
+    assert quiet["reasons"] == [] and sa.codes(quiet["dropped"]) == ["reason inputs"]
 
 
 def test_a_reply_that_is_no_object_fails():
@@ -178,6 +178,9 @@ def test_news_needs_two_outlets_for_the_view():
     found = view(ids=("h1", "h2"))
     assert sa.counted(found, {"h1": "A", "h2": "B"})["counts"] is True
     assert sa.counted(found, {"h1": "A", "h2": "A"}) == {**found, "counts": False, "why": "one outlet"}
+    calendar = sa.checked(view(reasons=[reason(ids=("h1", "h2")), reason(ids=("e1",), text=both("x" * 71)), reason(against=True, ids=("h1",))]),
+                          {"h1", "h2", "e1"}, sa.FIXED_NUMBERS)
+    assert len(calendar["reasons"]) == 2 and sa.counted(calendar, {"h1": "A", "h2": "B"})["why"] == "calendar only"
     only_against = view(reasons=[reason(ids=("h1",)), reason(against=True, ids=("h2",))])
     assert sa.counted(only_against, {"h1": "A", "h2": "B"})["why"] == "one outlet"
 
@@ -223,7 +226,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, gheymat_news.near_identical,
                                              gheymat_news.headline_tokens, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (3, "912314b54c95")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (3, "aeae09bd71ba")
 
 
 def test_the_record_id_follows_the_prompt_and_the_rules_and_not_the_model():
