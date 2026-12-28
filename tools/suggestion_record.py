@@ -237,9 +237,13 @@ def counts(body: dict) -> str:
 
 
 def reasons(body: dict) -> str:
-    found = [f"{code} {one['outcome']}" + "".join(f", {name} {one[name]['failed']}" for name in ("chart", NEWS)
-                                                 if "failed" in one.get(name, {}))
-             for code, one in sorted(body["markets"].items()) if one["outcome"] == "failed"]
+    found = []
+    for code, one in sorted(body["markets"].items()):
+        views = {name: one.get(name, {}) for name in ("chart", NEWS)}
+        broken = {name: view.get("failed") or "".join(sa.codes(view.get("dropped", [])[:1])) for name, view in views.items()}
+        if one["outcome"] == "failed" or any(broken.values()):
+            state = "failed" if one["outcome"] == "failed" else "dropped"
+            found.append(", ".join([f"{code} {state}", *(f"{name} {why}" for name, why in broken.items() if why)]))
     return "; ".join(found)
 
 

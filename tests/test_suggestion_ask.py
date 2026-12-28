@@ -128,17 +128,29 @@ def test_a_good_answer_keeps_its_view(direction):
 @pytest.mark.parametrize("changes, why", [
     ({"direction": "buy"}, "shape"), ({"strength": None}, "shape"), ({"reasons": None}, "reasons"),
     ({"reasons": [reason()] * 3 + [reason(against=True)]}, "reasons"),
-    ({"reasons": [reason(ids=("9h.ema20",)), reason(against=True)]}, "text"), ({"reasons": [reason(ids=()), reason(against=True)]}, "text"),
-    ({"reasons": [reason(ids=("atr_day",) * 4), reason(against=True)]}, "text"), ({"reasons": [reason(inputs="atr_day")]}, "text"),
-    ({"reasons": ["x", reason(against=True)]}, "text"), ({"reasons": [reason(against="yes")]}, "text"),
-    ({"reasons": [reason(text=both("x" * 71))]}, "text"), ({"reasons": [reason()]}, "one-sided"),
+    ({"reasons": [reason(ids=("9h.ema20",)), reason(against=True)]}, "one-sided, reason inputs"),
+    ({"reasons": [reason(ids=()), reason(against=True)]}, "one-sided, reason inputs"),
+    ({"reasons": [reason(ids=("atr_day",) * 4), reason(against=True)]}, "one-sided, reason inputs"),
+    ({"reasons": [reason(inputs="atr_day")]}, "one-sided, reason inputs"),
+    ({"reasons": ["x", reason(against=True)]}, "one-sided, reason shape"), ({"reasons": [reason(against="yes")]}, "one-sided, reason shape"),
+    ({"reasons": [reason(text=both("x" * 71))]}, "one-sided, reason en length 71"), ({"reasons": [reason()]}, "one-sided"),
     ({"reasons": [reason(against=True)]}, "one-sided"), ({"reasons": []}, "one-sided"),
-    ({"line": both("x" * 41)}, "text"), ({"line": both("Price can reach 987654")}, "text"), ({"line": "words"}, "text"),
-    ({"change": both("Fine", "قیمت به ۹۸۷۶۵۴ می‌رسد")}, "text"), ({"change": both("This is a guaranteed gain")}, "text"),
-    ({"change": both("Fine", "سود تضمین شده است")}, "text"), ({"change": both("Fine", "only Latin words")}, "text"),
+    ({"line": both("x" * 41)}, "line en length 41"), ({"line": both("Price can reach 987654")}, "line en number"),
+    ({"line": "words"}, "line shape"), ({"line": both("")}, "line en wording"),
+    ({"line": both("x" * 41), "reasons": ["x"], "change": "words"}, "line en length 41, change shape, reason shape"),
+    ({"change": both("Fine", "قیمت به ۹۸۷۶۵۴ می‌رسد")}, "change fa number"), ({"change": both("This is a guaranteed gain")}, "change en promise"),
+    ({"change": both("Fine", "سود تضمین شده است")}, "change fa promise"), ({"change": both("Fine", "only Latin words")}, "change fa wording"),
 ])
 def test_an_answer_that_breaks_a_rule_fails(changes, why):
     assert judged(view(**changes)) == {"failed": why}
+
+
+def test_one_bad_reason_is_dropped_and_the_view_stays():
+    good = [reason(), reason(against=True)]
+    out = judged(view(reasons=[*good, reason(text=both("x" * 71))]))
+    assert out["direction"] == "up" and out["reasons"] == good and sa.codes(out["dropped"]) == ["reason en length 71"]
+    quiet = judged(view("nothing", reasons=[reason(ids=("9h.ema20",))]))
+    assert quiet["reasons"] == [] and sa.codes(quiet["dropped"]) == ["reason inputs"]
 
 
 def test_a_reply_that_is_no_object_fails():
@@ -160,6 +172,13 @@ def test_the_age_of_a_headline_is_no_number_to_quote():
     (view("up", "clear"), True), (view("down", "strong"), True), (view("up", "weak"), False), (view("nothing", "strong"), False)])
 def test_only_a_clear_or_strong_direction_counts(found, counts):
     assert sa.counted(found)["counts"] is counts
+
+
+@pytest.mark.parametrize("bad", [reason(ids=("e1",), text=both("x" * 71)), reason(ids=("e1", "e2", "e3", "e4"))])
+def test_a_dropped_reason_still_counts_for_the_calendar_rule(bad):
+    found = view(reasons=[reason(ids=("h1", "h2")), bad, reason(against=True, ids=("h1",))])
+    kept = sa.checked(found, {"h1", "h2", "e1", "e2", "e3", "e4"}, sa.FIXED_NUMBERS)
+    assert len(kept["reasons"]) == 2 and sa.counted(kept, {"h1": "A", "h2": "B"})["why"] == "calendar only"
 
 
 def test_news_needs_two_outlets_for_the_view():
@@ -197,7 +216,7 @@ def test_careful_words_are_allowed(text):
     "Volume is twice its average"])
 def test_a_number_written_as_a_word_or_a_fraction_is_found(text):
     assert sa.loose_number(text)
-    assert sa.text_of(both(text), 140, {"1", "2", "20", "21", "100", "200000", "500"}) is None
+    assert sa.text_of(both(text), 140, {"1", "2", "20", "21", "100", "200000", "500"}) == "en number"
 
 
 @pytest.mark.parametrize("text", ["A double top formed", "A double-bottom may form", "Support held twice", "Tested twice as support", "After the halving", "A third test", "Sales of 2 billion", "۲ میلیارد دلار", "در برابر دلار", "قصد فروش", "سی روز"])
@@ -211,7 +230,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, gheymat_news.near_identical,
                                              gheymat_news.headline_tokens, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (2, "5936880fe897")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (3, "b6437a93f387")
 
 
 def test_the_record_id_follows_the_prompt_and_the_rules_and_not_the_model():
