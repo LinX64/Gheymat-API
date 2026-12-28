@@ -236,6 +236,13 @@ def counts(body: dict) -> str:
     return (f"markets {len(outcomes)}, without prices {outcomes.count('source problem')}, no answer {outcomes.count('failed')}")
 
 
+def reasons(body: dict) -> str:
+    found = [f"{code} {one['outcome']}" + "".join(f", {name} {one[name]['failed']}" for name in ("chart", NEWS)
+                                                 if "failed" in one.get(name, {}))
+             for code, one in sorted(body["markets"].items())]
+    return "; ".join(found)
+
+
 def claimed_with(hub: dr.GitHub, ident: str) -> list[dict]:
     for attempt in range(dr.TRIES):
         found = sh.claims(hub)
@@ -267,6 +274,8 @@ def record(env, log, clock, hub: dr.GitHub, http, check: bool) -> int:
     if check or not is_open:
         checked_day(env, keys, files, is_open)
         log(f"suggestion record: {today} open {is_open}, earlier files {len(files)}")
+        if records:
+            log(f"suggestion record: {records[-1]['day']} {reasons(records[-1])}")
         return 0
     body = build(env, http, records, [claim["day"] for claim in claimed], clock, now)
     before = hashlib.sha256(files[max(files)]).hexdigest() if files else None
