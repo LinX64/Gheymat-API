@@ -112,6 +112,8 @@ jobs:
 
       - name: Bundle the admin panel, account mail and status
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          WRANGLER_LOG: error
         run: |
           tools/wrangler/node_modules/.bin/wrangler deploy --dry-run -c admin/wrangler.toml
           tools/wrangler/node_modules/.bin/wrangler deploy --dry-run -c account-mail/wrangler.toml
@@ -153,6 +155,8 @@ jobs:
       - name: Bundle without install scripts
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         working-directory: api-pro-worker
+        env:
+          WRANGLER_LOG: error
         run: |
           npm ci --ignore-scripts
           npx --no-install wrangler deploy --dry-run
