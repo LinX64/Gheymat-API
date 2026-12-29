@@ -106,3 +106,12 @@ def test_a_document_signed_by_someone_else_fails(monkeypatch):
 def test_no_key_means_no_check(monkeypatch):
     monkeypatch.delenv("GHEYMAT_PAYLOAD_KEY")
     assert gheymat_reader.Reader.from_env() is None and run(documents()) == (1, ["live documents: no key"])
+
+
+def test_each_market_tells_its_series_length_and_a_missing_change_and_absent_markets_are_named():
+    docs = documents()
+    docs[ld.MARKETS]["markets"][0] |= {"daily": {"t": ["2026-01-05T00:00:00Z", "2026-01-06T00:00:00Z"], "c": [1, 2]}, "change_percent": 1}
+    code, lines = run(docs)
+    assert code == 0
+    assert "energy 1.0 h, 2 days since 2026-01-05;" in lines[1] and "forex 1.0 h, 0 days, no change" in lines[1]
+    assert "absent brent; absent copper" in lines[1] and "absent" not in lines[0]

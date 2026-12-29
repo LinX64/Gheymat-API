@@ -53,13 +53,21 @@ def group_of(row: dict) -> str | None:
     return row.get("group", row.get("kind"))
 
 
+def series_note(row: dict) -> str:
+    days = row.get("daily", {}).get("t", [])
+    since = f" since {days[0][:10]}" if days else ""
+    return f", {len(days)} days{since}{'' if 'change_percent' in row else ', no change'}"
+
+
 def row_notes(logical: str, rows: list[dict], now: float) -> tuple[list[str], list[str]]:
     facts, problems = [], [f"no {name}" for name in sorted(GROUPS[logical] - {group_of(row) for row in rows})]
+    if logical == MARKETS:
+        facts += [f"absent {name}" for name in sorted(invest_markets.DECIMALS.keys() - {row.get("id") for row in rows})]
     for row in rows:
         problems += [f"{row.get('id')} without {name}" for name in sorted(ROW_FIELDS[logical] - row.keys())]
         if "price_at" in row:
             age = hours(now, parsed(row["price_at"]).timestamp())
-            facts.append(f"{row.get('id')} {age} h")
+            facts.append(f"{row.get('id')} {age} h{series_note(row) if logical == MARKETS else ''}")
             if timedelta(hours=age) > PRICE_AGE.get(group_of(row), timedelta.max):
                 problems.append(f"{row.get('id')} price too old")
     return facts, problems
