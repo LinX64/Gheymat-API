@@ -18,7 +18,8 @@ from times import iso, parsed
 DOCUMENT, SWITCH = "v1/invest/markets", "INVEST_MARKETS_SHOW"
 STATE_FILE = "invest_markets_state.json"
 EVENTS_FILE = Path(__file__).resolve().parent / "invest_events.json"
-INTERVALS = {"gold": 900, "forex": 3600, "fear_greed": 3600}
+INTERVALS = {"gold": 900, "forex": 3600, "forex_all": 86400, "fear_greed": 3600}
+ALL_RATES_BYTES = 20_000_000
 FETCH_SECONDS = 5
 KEPT_DAYS = 400
 METAL_MAX_AGE = timedelta(days=4)
@@ -60,8 +61,8 @@ def fetch_gold(session) -> dict:
     return {"price": price, "asOf": iso(parsed(found["updatedAt"]))}
 
 
-def fetch_forex(session) -> list:
-    page = mk.download(session, endpoints.EURO_RATES)
+def fetch_forex(session, url: str = endpoints.EURO_RATES) -> list:
+    page = mk.download(session, url, ALL_RATES_BYTES)
     if "<!DOCTYPE" in page or "<!ENTITY" in page:
         raise ValueError("unexpected markup")
     days = {}
@@ -74,6 +75,14 @@ def fetch_forex(session) -> list:
     if len(days) < 2:
         raise ValueError("too few days")
     return sorted(days.items())
+
+
+def fetch_all_forex(session) -> list:
+    return fetch_forex(session, endpoints.EURO_RATES_ALL)
+
+
+def kept_days(old: list | None, new: list) -> list:
+    return [list(pair) for pair in sorted({**dict(old or []), **dict(new)}.items())[-KEPT_DAYS:]]
 
 
 def fetch_fear_greed(session) -> dict:
@@ -135,7 +144,8 @@ def stamped_gold(state: dict, quote: dict, now: float) -> dict:
 
 def refresh(session, state: dict, save, now: float, log) -> None:
     tried = state.setdefault("tried", {})
-    fetchers = {"gold": fetch_gold, "forex": fetch_forex, "fear_greed": fetch_fear_greed}
+    fetchers = {"gold": fetch_gold, "forex": fetch_forex, "fear_greed": fetch_fear_greed,
+                **({"forex_all": fetch_all_forex} if len(state.get("forex") or []) < KEPT_DAYS else {})}
     jobs = {name: (lambda fetch=fetch: fetch(session)) for name, fetch in fetchers.items()
             if not 0 <= now - tried.get(name, 0) < INTERVALS[name]}
     tried.update(dict.fromkeys(jobs, now))
@@ -143,6 +153,8 @@ def refresh(session, state: dict, save, now: float, log) -> None:
     for name, (value, error) in mk.run_all(jobs, time.monotonic() + FETCH_SECONDS).items():
         if error is None and name == "gold" and parsed(value["asOf"]) - datetime.fromtimestamp(now, UTC) > CLOCK_SKEW:
             log(f"invest markets: {name} unavailable (future quote)")
+        elif error is None and name in ("forex", "forex_all"):
+            state["forex"] = kept_days(state.get("forex"), value)
         elif error is None:
             state[name] = stamped_gold(state, value, now) if name == "gold" else value
         else:
@@ -216,7 +228,7 @@ def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
         price, at = state.get("seen", {}).get(row["code"], (None, None))
         if price == row["price"] and recent(at, moment, METAL_MAX_AGE):
             previous, points = closed(state.get("closes", {}).get(row["code"], {}), at)
-            found.append(market(row["code"], "metals", "spot", price, at, "metals", previous, points))
+            found.append(market(row["code"], "metals", "spot", price, at, "metals", previous or row.get("previous"), points))
     return found
 
 

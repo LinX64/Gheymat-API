@@ -112,14 +112,14 @@ def parse_cars(soup, second: str) -> list[dict]:
     return rows
 
 
-def download(session, url: str) -> str:
+def download(session, url: str, limit: int = MAX_PAGE_BYTES) -> str:
     response = session.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT, stream=True)
     try:
         response.raise_for_status()
         body = bytearray()
         for chunk in response.iter_content(65536):
             body += chunk
-            if len(body) > MAX_PAGE_BYTES:
+            if len(body) > limit:
                 raise ValueError("page too large")
     finally:
         response.close()
