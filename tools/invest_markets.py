@@ -43,6 +43,7 @@ CANDLE_SECONDS = {"1h": 3600, "1d": 86400}
 CANDLE_MAX_AGE = timedelta(days=4)
 CANDLE_GROUPS = {"copper": "metals", "brent": "energy", "wti": "energy", "natgas": "energy"}
 CANDLE_RANGES = {"copper": (1, 30), "brent": (5, 400), "wti": (5, 400), "natgas": (0.5, 50)}
+CANDLE_AGREEMENT = 0.05
 SHOWN_DAYS = 60
 CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD")
 PAIRS = {"eurusd": ("EUR", "USD"), "gbpusd": ("GBP", "USD"), "usdjpy": ("USD", "JPY"), "gbpjpy": ("GBP", "JPY")}
@@ -113,7 +114,8 @@ def fetch_candles(session, coin: str, frame: str, now: float) -> list:
     response = session.post(endpoints.MARKET_CANDLES, json=ask, timeout=mk.TIMEOUT)
     response.raise_for_status()
     rows = [[int(row["t"]) // 1000, *(float(row[key]) for key in "ohlcv")] for row in response.json()]
-    if not rows or not all(math.isfinite(value) and value > 0 for row in rows for value in row[1:5]):
+    if not rows or not all(math.isfinite(value) and value > 0 for row in rows for value in row[1:5]) \
+            or not all(math.isfinite(row[5]) and row[5] >= 0 for row in rows):
         raise ValueError("bad candles")
     return sorted(rows)[-CANDLE_COUNTS[frame]:]
 
@@ -179,7 +181,7 @@ def refresh(session, state: dict, save, now: float, log) -> None:
     missing = set()
     for name, (value, error) in mk.run_all(jobs, time.monotonic() + FETCH_SECONDS).items():
         if isinstance(name, tuple) and error is None:
-            state.setdefault("candles", {}).setdefault(name[0], {}).update({name[1]: value, "at": now})
+            state.setdefault("candles", {}).setdefault(name[0], {}).update({name[1]: value, f"{name[1]}_at": now})
         elif isinstance(name, tuple):
             missing.add(name[0])
         elif error is None and name == "gold" and parsed(value["asOf"]) - datetime.fromtimestamp(now, UTC) > CLOCK_SKEW:
@@ -236,7 +238,7 @@ def restore_closes(state: dict, load) -> None:
         return
     found = {}
     for row in (load(DOCUMENT) or {}).get("markets", []):
-        if row["id"] in mk.METALS:
+        if row["id"] in mk.METALS and row["credit"] != "candles" and "chart_credit" not in row:
             daily = row.get("daily", {"t": [], "c": []})
             stamps, prices = [*daily["t"], row["price_at"]], [*daily["c"], row["price"]]
             found[row["id"]] = {stamp[:10]: price for stamp, price in zip(stamps, prices)}
@@ -337,27 +339,30 @@ def stamp(seconds: float) -> str:
     return iso(datetime.fromtimestamp(seconds, UTC))
 
 
-def candles_of(state: dict, ident: str, moment: datetime) -> tuple[list, list, str | None]:
-    found = state.get("candles", {}).get(ident, {})
-    hours, days = found.get("1h") or [], found.get("1d") or []
+def hours_of(found: dict, moment: datetime) -> tuple[list, str | None]:
+    hours = found.get("1h") or []
     if not hours:
-        return [], [], None
-    at = stamp(min(found["at"], hours[-1][0] + CANDLE_SECONDS["1h"]))
-    if not recent(at, moment, CANDLE_MAX_AGE):
-        return [], [], None
-    today = hours[-1][0] // CANDLE_SECONDS["1d"] * CANDLE_SECONDS["1d"]
-    return hours, [row for row in days if row[0] < today], at
+        return [], None
+    at = stamp(min(found["1h_at"], hours[-1][0] + CANDLE_SECONDS["1h"]))
+    return (hours, at) if recent(at, moment, CANDLE_MAX_AGE) else ([], None)
 
 
-def candle_market(state: dict, ident: str, moment: datetime) -> dict | None:
-    hours, days, at = candles_of(state, ident, moment)
+def closed_days(found: dict, before: date) -> list:
+    done = found.get("1d_at", 0)
+    return [row for row in found.get("1d") or []
+            if row[0] + CANDLE_SECONDS["1d"] <= done and (day := date.fromisoformat(stamp(row[0])[:10])) < before and not shut(day)]
+
+
+def candle_market(found: dict, ident: str, moment: datetime) -> dict | None:
+    hours, at = hours_of(found, moment)
     low, high = CANDLE_RANGES[ident]
     if not hours or not low <= hours[-1][4] <= high:
         return None
-    yesterday = hours[-1][0] // CANDLE_SECONDS["1d"] * CANDLE_SECONDS["1d"] - CANDLE_SECONDS["1d"]
-    previous = days[-1][4] if days and days[-1][0] == yesterday else None
-    return market(ident, CANDLE_GROUPS[ident], "futures", hours[-1][4], at, "candles", previous,
-                  [(stamp(row[0])[:10], row[4]) for row in days])
+    today = parsed(at).date()
+    points = [(stamp(row[0])[:10], row[4]) for row in closed_days(found, today)]
+    last = open_day(today - timedelta(days=1)).isoformat()
+    previous = points[-1][1] if points and points[-1][0] == last else None
+    return market(ident, CANDLE_GROUPS[ident], "futures", hours[-1][4], at, "candles", previous, points)
 
 
 def frames_of(ident: str, hours: list, days: list) -> list[dict]:
@@ -367,18 +372,29 @@ def frames_of(ident: str, hours: list, days: list) -> list[dict]:
             for name, rows in (("1h", hours), ("1d", days[-SHOWN_DAYS:])) if rows]
 
 
+def daily_of(*rows: dict) -> dict:
+    points = sorted({t: c for row in rows for t, c in zip(*(row.get("daily") or {"t": [], "c": []}).values())}.items())[-KEPT_DAYS:]
+    return {"daily": {"t": [t for t, _ in points], "c": [c for _, c in points]}} if len(points) >= 2 else {}
+
+
+def charted(row: dict, older: dict, found: dict, hours: list, before: date) -> dict:
+    days = closed_days(found, before)
+    ours = {"daily": {"t": [f"{stamp(r[0])[:10]}T00:00:00Z" for r in days], "c": [round(r[4], DECIMALS[row["id"]]) for r in days]}}
+    kept = {key: value for key, value in row.items() if key != "daily"}
+    return {**kept, **daily_of(older, ours, row), "frames": frames_of(row["id"], hours, days)}
+
+
 def with_candles(markets: list[dict], state: dict, moment: datetime) -> list[dict]:
-    rows = {row["id"]: row for row in markets}
-    rows |= {ident: row for ident in CANDLE_GROUPS if (row := candle_market(state, ident, moment))}
-    found = []
+    rows, found = {row["id"]: row for row in markets}, []
     for ident in DECIMALS:
-        row = rows.get(ident)
-        hours, days, _ = candles_of(state, ident, moment) if row and ident in CANDLE_CODES else ([], [], None)
-        if row and hours:
-            longer = len(days) > len(row.get("daily", {}).get("t", []))
-            daily = {"t": [f"{stamp(r[0])[:10]}T00:00:00Z" for r in days], "c": [round(r[4], DECIMALS[ident]) for r in days]}
-            row = {**row, **({"daily": daily} if longer and len(days) >= 2 else {}), "frames": frames_of(ident, hours, days),
-                   **({} if row["credit"] == "candles" else {"chart_credit": "candles"})}
+        row, candles = rows.get(ident), state.get("candles", {}).get(ident, {})
+        hours, _ = hours_of(candles, moment)
+        fresh = candle_market(candles, ident, moment) if ident in CANDLE_GROUPS else None
+        if fresh and (row is None or parsed(row["price_at"]) < parsed(fresh["price_at"])):
+            row = {**charted(fresh, row or {}, candles, hours, parsed(fresh["price_at"]).date()),
+                   **({"chart_credit": row["credit"]} if row and "daily" in row else {})}
+        elif row and hours and ident not in CANDLE_GROUPS and abs(hours[-1][4] / row["price"] - 1) <= CANDLE_AGREEMENT:
+            row = {**charted(row, {}, candles, hours, session_day(row["price_at"])), "chart_credit": "candles"}
         if row:
             found.append(row)
     return found

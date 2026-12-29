@@ -368,7 +368,7 @@ def test_the_row_change_is_not_used_for_an_older_price_or_beside_saved_closes(st
     assert [m["id"] for m in found] == ["silver"] and "change_percent" not in found[0]
 
 
-CANDLE_PRICES = {"xyz:BRENTOIL": 88.0, "xyz:CL": 80.0, "xyz:NATGAS": 2.75, "xyz:COPPER": 5.5, "xyz:GOLD": 3600.0}
+CANDLE_PRICES = {"xyz:BRENTOIL": 88.0, "xyz:CL": 80.0, "xyz:NATGAS": 2.75, "xyz:COPPER": 5.5, "xyz:GOLD": 3600.0, "xyz:EUR": 1.06}
 
 
 def candles(coin, frame, start, end, last=None):
@@ -388,15 +388,18 @@ def test_candles_give_fresh_energy_and_copper_rows_and_frames_for_the_rest(tmp_p
     brent = found["brent"]
     assert (brent["kind"], brent["group"], brent["credit"], brent["price"]) == ("futures", "energy", "candles", 91.52)
     assert brent["price_at"] == "2026-12-23T18:00:00Z" and brent["change_percent"] == 0.97
-    assert brent["daily"]["t"][-1] == "2026-12-22T00:00:00Z" and len(brent["daily"]["c"]) == 4
+    assert brent["daily"]["t"] == [f"2026-12-{day}T00:00:00Z" for day in (17, 18, 21, 22)]
+    assert brent["daily"]["c"] == [90.0, 91.5, 89.76, 90.64] and brent["chart_credit"] == "energy"
     assert [(f["frame"], len(f["t"]), sorted(f)) for f in brent["frames"]] == [
-        ("1h", 5, ["c", "frame", "h", "l", "o", "t", "v"]), ("1d", 4, ["c", "frame", "h", "l", "o", "t", "v"])]
-    assert brent["frames"][0]["v"] == [12.5] * 5 and "chart_credit" not in brent
-    assert (found["copper"]["group"], found["copper"]["kind"]) == ("metals", "futures")
+        ("1h", 5, ["c", "frame", "h", "l", "o", "t", "v"]), ("1d", 2, ["c", "frame", "h", "l", "o", "t", "v"])]
+    assert brent["frames"][0]["v"] == [12.5] * 5
+    copper = found["copper"]
+    assert (copper["group"], copper["kind"], len(copper["daily"]["t"])) == ("metals", "futures", 2) and "chart_credit" not in copper
     gold = found["gold"]
     assert (gold["kind"], gold["credit"], gold["chart_credit"], gold["price"]) == ("spot", "metals", "candles", 3636.99)
-    assert len(gold["daily"]["t"]) == 4 and [f["frame"] for f in gold["frames"]] == ["1h", "1d"]
-    assert "frames" in found["eurusd"] and found["eurusd"]["kind"] == "forex" and "frames" not in found["gbpjpy"]
+    assert gold["daily"]["c"] == [3600.0, 3610.0] and [f["frame"] for f in gold["frames"]] == ["1h", "1d"]
+    assert "frames" in found["eurusd"] and found["eurusd"]["kind"] == "forex"
+    assert not any("frames" in found[name] or "chart_credit" in found[name] for name in ("silver", "gbpusd", "usdjpy", "gbpjpy"))
     assert "candles" in docs[im.DOCUMENT]["credits"]
 
 
@@ -417,7 +420,32 @@ def test_old_or_wild_candles_price_nothing(tmp_path):
     assert "copper" not in rows(docs) and "frames" not in rows(docs).get("brent", {})
     wild = feed()
     run(tmp_path, wild, Session(candles=lambda *ask: candles(*ask, last=900.0)), NOW + 6 * 86400)
-    assert "copper" not in rows(wild)
+    brent = rows(wild)["brent"]
+    assert "copper" not in rows(wild) and (brent["kind"], brent["price"], len(brent["daily"]["t"])) == ("spot", 91.5, 2)
+    assert "frames" not in brent and "chart_credit" not in brent and "candles" not in wild[im.DOCUMENT]["credits"]
+
+
+def test_a_day_counts_only_when_it_had_ended_at_the_fetch_and_weekends_never_count():
+    friday, hour = datetime(2026, 12, 18, tzinfo=UTC).timestamp(), 3600
+    days = [[friday + n * 86400, 1.0, 1.0, 1.0, 90.0 + n, 5.0] for n in range(4)]
+    monday = datetime(2026, 12, 21, 10, tzinfo=UTC)
+    found = {"1d": days, "1d_at": friday + 86400 + hour, "1h": [[monday.timestamp(), 1.0, 1.0, 1.0, 99.0, 5.0]],
+             "1h_at": monday.timestamp() + 60}
+    assert [row[4] for row in im.closed_days(found, monday.date())] == [90.0]
+    found["1d_at"] = monday.timestamp()
+    assert [row[4] for row in im.closed_days(found, monday.date())] == [90.0]
+    row = im.candle_market(found, "brent", monday)
+    assert (row["price"], row["change_percent"], row["price_at"]) == (99.0, 10.0, "2026-12-21T10:01:00Z")
+    assert im.candle_market({**found, "1d": days[1:]}, "brent", monday).get("change_percent") is None
+
+
+def test_a_newer_price_of_our_own_is_not_replaced_by_an_older_candle():
+    moment = datetime(2026, 12, 23, 18, tzinfo=UTC)
+    old = moment.timestamp() - 2 * 86400
+    state = {"candles": {"brent": {"1h": [[old, 1.0, 1.0, 1.0, 88.0, 5.0]], "1h_at": old + 60, "1d": [], "1d_at": old}}}
+    ours = {"id": "brent", "group": "energy", "kind": "spot", "price": 91.5, "price_at": "2026-12-23T00:00:00Z", "decimals": 2,
+            "credit": "energy"}
+    assert im.with_candles([ours], state, moment) == [ours]
 
 
 def test_a_bad_candle_is_refused():
