@@ -179,6 +179,47 @@ def test_old_headlines_are_no_data():
     assert model.asked == [] and set(markets_of(bodies(hub)[0]).values()) == {"no_data"}
 
 
+LONG = {"en": "x" * 41, "fa": "روند هنوز روشن نیست"}
+USAGE = 9000 * 2e-6 + 5000 * 1e-5
+
+
+def test_a_card_text_that_cannot_be_shown_is_asked_for_once_more():
+    hub = Hub()
+    model = Model(chart={"btc": [view(line=LONG), view()]}, news={"btc": news_view()})
+    run_day(hub, model)
+    body = bodies(hub)[0]
+    found = body["markets"]["btc"]
+    assert model.asked.count("btc") == 2 and found["outcome"] == "idea" and body["engine"] == sa.ENGINE
+    assert found["chart"]["reply"]["line"]["en"] != LONG["en"] and found["chart"]["other"]["reply"]["line"] == LONG
+    assert found["cost"] == pytest.approx(2 * USAGE) and body["cost"] == pytest.approx(6 * USAGE)
+
+
+def test_a_second_bad_answer_keeps_the_first_and_is_not_asked_a_third_time():
+    hub = Hub()
+    model = Model(chart={"btc": [view(line=LONG), view(change={"en": "x" * 141, "fa": LONG["fa"]})]})
+    run_day(hub, model)
+    found = bodies(hub)[0]["markets"]["btc"]
+    assert model.asked.count("btc") == 2 and found["outcome"] == "failed" and found["why"] == "line en length 41"
+    assert found["chart"]["other"]["reply"]["change"]["en"] == "x" * 141 and found["cost"] == pytest.approx(2 * USAGE)
+
+
+@pytest.mark.parametrize("chart, news", [
+    (view(line=LONG), {"btc": news_view(line=LONG)}),
+    (view(reasons=[]), {}),
+])
+def test_no_second_ask_when_it_cannot_help(chart, news):
+    hub, model = Hub(), Model(chart={"btc": chart}, news=news)
+    run_day(hub, model)
+    assert model.asked.count("btc") == 1 and bodies(hub)[0]["markets"]["btc"]["outcome"] == "failed"
+
+
+def test_no_second_ask_without_enough_time(monkeypatch):
+    monkeypatch.setattr(sr, "SECONDS", 100)
+    hub, model = Hub(), Model(chart={"btc": view(line=LONG)})
+    run_day(hub, model)
+    assert model.asked.count("btc") == 1 and bodies(hub)[0]["markets"]["btc"]["outcome"] == "failed"
+
+
 def test_with_two_headlines_only_the_chart_is_asked():
     feeds = {"one.example": [(1, "Regulator opens a new office")], "two.example": [(2, "Banks publish custody terms")]}
     hub, model = Hub(), Model(chart={"btc": view()}, feeds=feeds)

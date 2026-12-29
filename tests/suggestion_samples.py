@@ -7,6 +7,7 @@ import random
 import zipfile
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from itertools import chain, repeat
 
 import pytest
 
@@ -123,13 +124,14 @@ class Model:
                 code: self.news.get(code, view("nothing", "weak")) for code in sent["coins"]}
         else:
             reply = self.chart.get(name, view("nothing", "weak"))
+            reply = reply.pop(0) if isinstance(reply, list) else reply
         if isinstance(reply, Exception):
             raise reply
         return Answer(message(reply))
 
 
 def ticking(now):
-    times = iter([now, now, now + 90])
+    times = chain([now, now], repeat(now + 90))
     return lambda: next(times)
 
 
