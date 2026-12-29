@@ -48,3 +48,11 @@ Admin entry (`src/admin.ts`)
 - A change to a subscription whose key is linked goes to that account. A subscription without a live key answers `409 no_key`, except for taking a block, a limit or free access away.
 - Free access for an email without an account waits in `grant:<sha256 of the email>` with the email in its value, and moves to the account the first time that verified email opens the dashboard. A Durable Object per email hash hands it to one account only. It never replaces free access that has a higher plan or a later end, and a dated one is dropped after its end.
 - Free access lifts a late payment, never a block and never an ended key. A customer whose plan ended makes a new key in the dashboard.
+
+AI assistants (`POST /v1/mcp`, `src/mcp.ts`)
+- A Model Context Protocol endpoint (Streamable HTTP, stateless, JSON answers only) with three read-only tools: `get_prices` (optional `code`), `get_price_history` (`code`, `days` 1 to 365) and `get_forecast` (`code`). `MCP` in `wrangler.toml` turns it on; anything else answers `404 not_found`.
+- A tool call is served by the same code as the REST endpoint, with the caller's `Authorization: Bearer <key>` header: key state, IP list, daily limit and failed-key limit are the same, and one call costs one request. Without a valid key the tool answers an error with the REST error code and the link to the plans; it never serves data. `initialize`, `ping` and `tools/list` need no key.
+- Not offered: sessions, server-sent streams (`GET` answers 405), batches, sign-in through OAuth. A client must be able to send a fixed `Authorization` header.
+- Claude Code: `claude mcp add --transport http gheymat https://data.gheymatapp.com/v1/mcp --header "Authorization: Bearer <key>"`.
+- Cursor (`.cursor/mcp.json`): `{"mcpServers": {"gheymat": {"url": "https://data.gheymatapp.com/v1/mcp", "headers": {"Authorization": "Bearer <key>"}}}}`.
+- Not confirmed: claude.ai and ChatGPT connectors. Their settings pages ask for OAuth or no sign-in, so a server that needs a fixed key header may not be addable there.

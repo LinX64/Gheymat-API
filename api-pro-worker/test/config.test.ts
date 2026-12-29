@@ -69,6 +69,13 @@ describe("two-step", () => {
   });
 });
 
+describe("mcp", () => {
+  it("has its switch in the committed settings", () => {
+    const toml = readFileSync(join(__dirname, "..", "wrangler.toml"), "utf8");
+    expect(toml).toMatch(/^MCP = "(on|off)"$/m);
+  });
+});
+
 describe("fill-config", () => {
   const kv = "0123456789abcdef0123456789abcdef";
   const keys = `{"1":"${"A/+".repeat(14)}A=","2":"${"b".repeat(43)}="}`;
