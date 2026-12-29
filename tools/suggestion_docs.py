@@ -47,8 +47,10 @@ SIDES = {"up": "buy", "down": "sell"}
 STATES = {"idea": "idea", "still_open": "idea", "disagree": "disagree", "quiet": "quiet", "no_room": "quiet"}
 PRICED = ("entry_low", "entry_high", "targets")
 HOW = [
-    {"en": "Each morning the same AI model is asked twice, separately: once with only the price chart and once with only the news.",
-     "fa": "هر صبح از یک مدل هوش مصنوعی دو بار و جداگانه پرسیده می‌شود: یک بار فقط با نمودار قیمت و یک بار فقط با خبرها."},
+    {"en": "Each morning the same AI model is asked twice, separately: once with only the price chart and once with only the news. "
+           "If the chart answer has a card text that cannot be shown, the chart may be asked once more.",
+     "fa": "هر صبح از یک مدل هوش مصنوعی دو بار و جداگانه پرسیده می‌شود: یک بار فقط با نمودار قیمت و یک بار فقط با خبرها. "
+           "اگر متن کارت در پاسخ نمودار قابل نمایش نباشد، ممکن است نمودار یک بار دیگر پرسیده شود."},
     {"en": "An idea is made only when both give the same direction. Code sets the prices, never the AI.",
      "fa": "ایده فقط وقتی ساخته می‌شود که هر دو یک جهت بدهند. قیمت‌ها را برنامه تعیین می‌کند، نه هوش مصنوعی."},
     {"en": "Each idea is stored with a fixed hash before its result is known. Nothing is changed later.",
