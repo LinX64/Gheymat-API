@@ -27,6 +27,7 @@ from times import parsed
 WORST_DAY = len(sm.SOURCES) * sa.CHART_WORST + sa.NEWS_WORST
 NEWS = "news"
 SIDES = {"up": "buy", "down": "sell"}
+CARD_TEXTS = ("line ", "change ")
 NOT_ASKED = {"direction": "nothing", "strength": "weak", "line": None, "reasons": [], "change": None, "counts": False,
              "why": "few headlines"}
 SETTLE = 5
@@ -117,7 +118,7 @@ def answered(answer: dict, ids: set[str], allowed: set[str], outlets: dict | Non
 def chart_view(kept: dict, answer: dict) -> dict:
     data = kept["input"]
     return {**answered(answer, set(data["facts"]), sa.chart_numbers(data)), "usage": answer["usage"], "reply": answer["reply"],
-            "stop": answer["stop"], "answered_by": answer["model"]}
+            "stop": answer["stop"], "answered_by": answer["model"], **({"other": answer["other"]} if "other" in answer else {})}
 
 
 def news_view(code: str, news: dict, answer: dict | None) -> dict:
@@ -176,6 +177,17 @@ def asked_at_once(http, key: str, calls: dict, wait: float) -> dict:
     return at_once(one, list(calls))
 
 
+def unreadable(ready: dict, news: dict, replies: dict) -> list[str]:
+    return [code for code, one in ready.items()
+            if code in replies and (chart_view(one["kept"], replies[code]).get("failed") or "").startswith(CARD_TEXTS)
+            and "failed" not in news_view(code, news, replies.get(NEWS))]
+
+
+def with_second(kept: dict, first: dict, second: dict) -> dict:
+    used, other = (first, second) if "failed" in chart_view(kept, second) else (second, first)
+    return {**used, "cost": first["cost"] + second["cost"], "other": other}
+
+
 def simple_ideas(ready: dict[str, dict], tracks: dict[str, dict]) -> list[dict]:
     return [one["simple"][name] for name, track in tracks.items() for code, one in ready.items()
             if one.get("simple", {}).get(name) and code not in sh.busy(track)]
@@ -219,10 +231,18 @@ def build(env, http, records: list[dict], claimed: list[str], clock, now: float)
         calls[NEWS] = news_body
     key = env.get("ANTHROPIC_API_KEY")
     wait = min(LONGEST_ANSWER, SECONDS - (clock() - now))
-    room = sh.spent(records, claimed, today, WORST_DAY) + WORST_DAY <= CAP_USD
+    spent = sh.spent(records, claimed, today, WORST_DAY)
+    room = spent + WORST_DAY <= CAP_USD
     stopped = bool(own) and useless(track["ideas"], track["results"], own[0]["made"])
     skipped = skipped_for(key, stopped, news["no_data"], room)
     replies = asked_at_once(http, key, {} if skipped or wait < SHORTEST_ANSWER else calls, wait)
+    again = unreadable(ready, news, replies)
+    if again:
+        wait = min(LONGEST_ANSWER, SECONDS - (clock() - now))
+        cost = spent + sum(answer["cost"] for answer in replies.values()) + len(again) * sa.CHART_WORST
+        if wait >= SHORTEST_ANSWER and cost <= CAP_USD:
+            seconds = asked_at_once(http, key, {code: calls[code] for code in again}, wait)
+            replies |= {code: with_second(ready[code]["kept"], replies[code], second) for code, second in seconds.items()}
     made, busy = clock(), sh.busy(sh.tracked(sh.ideas_of(records), candles, as_of, sh.settled_in(records)))
     markets = {code: market_day(code, one, news, replies, skipped or ("no time", None), made, code in busy) for code, one in ready.items()}
     if NEWS in replies:
