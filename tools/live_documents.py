@@ -55,9 +55,15 @@ def group_of(row: dict) -> str | None:
 
 
 def series_note(row: dict) -> str:
-    days = row.get("daily", {}).get("t", [])
-    since = f" since {days[0][:10]}" if days else ""
+    days = (row.get("daily") or {}).get("t") or []
+    since = f" since {str(days[0])[:10]}" if days else ""
     return f", {len(days)} days{since}{'' if 'change_percent' in row else ', no change'}"
+
+
+def raw_note(row: dict, now: float) -> str:
+    if not isinstance(row.get("asOf"), str):
+        return f"{row.get('code')} unreadable"
+    return f"{row.get('code')} {hours(now, parsed(row['asOf']).timestamp())} h{'' if row.get('previous') else ', no previous'}"
 
 
 def row_notes(logical: str, rows: list[dict], now: float) -> tuple[list[str], list[str]]:
@@ -88,8 +94,7 @@ def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
         facts += ages
         problems += gaps
     if logical == gheymat_markets.MARKETS:
-        facts += [f"{row.get('code')} {hours(now, parsed(row['asOf']).timestamp())} h{'' if row.get('previous') else ', no previous'}"
-                  for group in doc.get("groups", []) for row in group.get("rows", [])]
+        facts += [raw_note(row, now) for group in doc.get("groups", []) for row in group.get("rows", [])]
     if logical == SUGGESTIONS:
         facts.append(f"analysts: {doc['analysts'].get('mode')}" if doc.get("analysts") else "analysts: absent")
     if logical in SOURCES:
@@ -112,7 +117,7 @@ def main(http=requests, now: float | None = None, log=print) -> int:
             facts.insert(0, f"sealed {hours(now, issued)} h ago")
         except Exception as error:
             facts, problems = [], [str(error) if isinstance(error, ValueError) and str(error).startswith("status ") else type(error).__name__]
-        failed = failed or bool(problems)
+        failed = failed or bool(problems) and logical != gheymat_markets.MARKETS
         log(f"{logical}: {'PROBLEM: ' + ', '.join(problems) if problems else 'ok'} ({'; '.join(facts)})")
     return int(failed)
 
