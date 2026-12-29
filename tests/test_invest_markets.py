@@ -40,9 +40,15 @@ class Reply:
 
 
 class Session:
-    def __init__(self, gold=GOLD, xml=XML, mood=MOOD, failing=()):
+    def __init__(self, gold=GOLD, xml=XML, mood=MOOD, failing=(), candles=None):
         self.replies = {"XAU": gold, "eurofxref": xml, "fng": mood}
-        self.failing, self.asked = failing, []
+        self.failing, self.asked, self.candles = failing, [], candles
+
+    def post(self, url, json, timeout):
+        if self.candles is None:
+            raise TimeoutError
+        ask = json["req"]
+        return Reply(self.candles(ask["coin"], ask["interval"], ask["startTime"] // 1000, ask["endTime"] // 1000))
 
     def get(self, url, **kwargs):
         part = next(p for p in self.replies if p in url)
@@ -360,3 +366,61 @@ def test_the_row_change_is_not_used_for_an_older_price_or_beside_saved_closes(st
     found = im.metal_markets(state, {mk.MARKETS: {"groups": [{"id": "metals", "rows": [row]}]}}.get,
                              datetime(2026, 12, 19, 11, tzinfo=UTC))
     assert [m["id"] for m in found] == ["silver"] and "change_percent" not in found[0]
+
+
+CANDLE_PRICES = {"xyz:BRENTOIL": 88.0, "xyz:CL": 80.0, "xyz:NATGAS": 2.75, "xyz:COPPER": 5.5, "xyz:GOLD": 3600.0}
+
+
+def candles(coin, frame, start, end, last=None):
+    step = im.CANDLE_SECONDS[frame]
+    price = CANDLE_PRICES.get(coin, 1.5)
+    times = range(end // step * step - 4 * step, end // step * step + 1, step)
+    return [{"t": t * 1000, "o": str(price), "h": str(price * 1.01), "l": str(price * 0.99),
+             "c": str(last if last and t == times[-1] else price * (1 + n / 100)), "v": "12.5", "n": 3}
+            for n, t in enumerate(times)]
+
+
+def test_candles_give_fresh_energy_and_copper_rows_and_frames_for_the_rest(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session(candles=candles))
+    found = rows(docs)
+    assert list(found) == ["gold", "silver", "copper", "brent", "wti", "natgas", "eurusd", "gbpusd", "usdjpy", "gbpjpy"]
+    brent = found["brent"]
+    assert (brent["kind"], brent["group"], brent["credit"], brent["price"]) == ("futures", "energy", "candles", 91.52)
+    assert brent["price_at"] == "2026-12-23T18:00:00Z" and brent["change_percent"] == 0.97
+    assert brent["daily"]["t"][-1] == "2026-12-22T00:00:00Z" and len(brent["daily"]["c"]) == 4
+    assert [(f["frame"], len(f["t"]), sorted(f)) for f in brent["frames"]] == [
+        ("1h", 5, ["c", "frame", "h", "l", "o", "t", "v"]), ("1d", 4, ["c", "frame", "h", "l", "o", "t", "v"])]
+    assert brent["frames"][0]["v"] == [12.5] * 5 and "chart_credit" not in brent
+    assert (found["copper"]["group"], found["copper"]["kind"]) == ("metals", "futures")
+    gold = found["gold"]
+    assert (gold["kind"], gold["credit"], gold["chart_credit"], gold["price"]) == ("spot", "metals", "candles", 3636.99)
+    assert len(gold["daily"]["t"]) == 4 and [f["frame"] for f in gold["frames"]] == ["1h", "1d"]
+    assert "frames" in found["eurusd"] and found["eurusd"]["kind"] == "forex" and "frames" not in found["gbpjpy"]
+    assert "candles" in docs[im.DOCUMENT]["credits"]
+
+
+def test_without_candles_the_document_is_as_before_and_the_log_says_so(tmp_path):
+    docs, lines = feed(), []
+    (tmp_path / mk.STATE_FILE).write_text(json.dumps({"series": {"brent": [["2026-12-17", 90.0], ["2026-12-18", 91.5]]}}))
+    im.publish(tmp_path / "out", tmp_path, docs.get, docs.__setitem__, None, {im.SWITCH: "on"}, Session(), NOW, lines.append)
+    found = rows(docs)
+    assert (found["brent"]["kind"], found["brent"]["credit"]) == ("spot", "energy") and "copper" not in found
+    assert not any("frames" in row or "chart_credit" in row for row in found.values())
+    assert "invest markets: candles unavailable for 11 markets" in lines and "candles" not in docs[im.DOCUMENT]["credits"]
+
+
+def test_old_or_wild_candles_price_nothing(tmp_path):
+    docs = feed()
+    run(tmp_path, docs, Session(candles=candles))
+    run(tmp_path, docs, Session(), NOW + 5 * 86400)
+    assert "copper" not in rows(docs) and "frames" not in rows(docs).get("brent", {})
+    wild = feed()
+    run(tmp_path, wild, Session(candles=lambda *ask: candles(*ask, last=900.0)), NOW + 6 * 86400)
+    assert "copper" not in rows(wild)
+
+
+def test_a_bad_candle_is_refused():
+    reply = Session(candles=lambda *ask: [{**candles(*ask)[0], "l": "0"}])
+    with pytest.raises(ValueError):
+        im.fetch_candles(reply, "xyz:GOLD", "1h", NOW)

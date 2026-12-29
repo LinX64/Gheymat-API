@@ -18,7 +18,7 @@ from times import iso, parsed
 DOCUMENT, SWITCH = "v1/invest/markets", "INVEST_MARKETS_SHOW"
 STATE_FILE = "invest_markets_state.json"
 EVENTS_FILE = Path(__file__).resolve().parent / "invest_events.json"
-INTERVALS = {"gold": 900, "forex": 3600, "forex_all": 86400, "fear_greed": 3600}
+INTERVALS = {"gold": 900, "forex": 3600, "forex_all": 86400, "fear_greed": 3600, "candles": 900}
 ALL_RATES_BYTES = 20_000_000
 FETCH_SECONDS = 5
 KEPT_DAYS = 400
@@ -35,6 +35,15 @@ GOLD_RANGE = (500, 20000)
 GOLD_AGREEMENT = 0.015
 DECIMALS = {"gold": 2, "silver": 3, "platinum": 2, "palladium": 2, "copper": 4, "brent": 2, "wti": 2, "natgas": 3,
             "eurusd": 4, "gbpusd": 4, "usdjpy": 2, "gbpjpy": 2}
+CANDLE_CODES = {"gold": "xyz:GOLD", "silver": "xyz:SILVER", "platinum": "xyz:PLATINUM", "palladium": "xyz:PALLADIUM",
+                "copper": "xyz:COPPER", "brent": "xyz:BRENTOIL", "wti": "xyz:CL", "natgas": "xyz:NATGAS",
+                "eurusd": "xyz:EUR", "gbpusd": "xyz:GBP", "usdjpy": "xyz:JPY"}
+CANDLE_COUNTS = {"1h": 168, "1d": KEPT_DAYS}
+CANDLE_SECONDS = {"1h": 3600, "1d": 86400}
+CANDLE_MAX_AGE = timedelta(days=4)
+CANDLE_GROUPS = {"copper": "metals", "brent": "energy", "wti": "energy", "natgas": "energy"}
+CANDLE_RANGES = {"copper": (1, 30), "brent": (5, 400), "wti": (5, 400), "natgas": (0.5, 50)}
+SHOWN_DAYS = 60
 CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD")
 PAIRS = {"eurusd": ("EUR", "USD"), "gbpusd": ("GBP", "USD"), "usdjpy": ("USD", "JPY"), "gbpjpy": ("GBP", "JPY")}
 CREDITS = {
@@ -47,6 +56,8 @@ CREDITS = {
     "fed": {"en": "US Federal Reserve", "fa": "بانک مرکزی آمریکا",
             "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
     "ecb": {"en": "European Central Bank", "fa": "بانک مرکزی اروپا", "url": "https://www.ecb.europa.eu/press/calendars/"},
+    "candles": {"en": "Hyperliquid (trade.xyz markets), contract prices", "fa": "هایپرلیکویید (بازارهای trade.xyz)، قیمت قرارداد",
+                "url": "https://trade.xyz/"},
     "bls": {"en": "US Bureau of Labor Statistics", "fa": "اداره آمار کار آمریکا", "url": "https://www.bls.gov/schedule/"},
 }
 
@@ -94,6 +105,17 @@ def fetch_fear_greed(session) -> dict:
         raise ValueError("bad index")
     at, earlier = (datetime.fromtimestamp(int(row["timestamp"]), UTC) for row in (today, before))
     return {"value": value, **({"yesterday": yesterday} if (at.date() - earlier.date()).days == 1 else {}), "at": iso(at)}
+
+
+def fetch_candles(session, coin: str, frame: str, now: float) -> list:
+    start = int(now) - CANDLE_COUNTS[frame] * CANDLE_SECONDS[frame]
+    ask = {"type": "candleSnapshot", "req": {"coin": coin, "interval": frame, "startTime": start * 1000, "endTime": int(now) * 1000}}
+    response = session.post(endpoints.MARKET_CANDLES, json=ask, timeout=mk.TIMEOUT)
+    response.raise_for_status()
+    rows = [[int(row["t"]) // 1000, *(float(row[key]) for key in "ohlcv")] for row in response.json()]
+    if not rows or not all(math.isfinite(value) and value > 0 for row in rows for value in row[1:5]):
+        raise ValueError("bad candles")
+    return sorted(rows)[-CANDLE_COUNTS[frame]:]
 
 
 def recent(stamp: str, moment: datetime, limit: timedelta) -> bool:
@@ -149,9 +171,18 @@ def refresh(session, state: dict, save, now: float, log) -> None:
     jobs = {name: (lambda fetch=fetch: fetch(session)) for name, fetch in fetchers.items()
             if not 0 <= now - tried.get(name, 0) < INTERVALS[name]}
     tried.update(dict.fromkeys(jobs, now))
+    if not 0 <= now - tried.get("candles", 0) < INTERVALS["candles"]:
+        tried["candles"] = now
+        jobs |= {(ident, frame): (lambda coin=coin, frame=frame: fetch_candles(session, coin, frame, now))
+                 for ident, coin in CANDLE_CODES.items() for frame in CANDLE_COUNTS}
     save()
+    missing = set()
     for name, (value, error) in mk.run_all(jobs, time.monotonic() + FETCH_SECONDS).items():
-        if error is None and name == "gold" and parsed(value["asOf"]) - datetime.fromtimestamp(now, UTC) > CLOCK_SKEW:
+        if isinstance(name, tuple) and error is None:
+            state.setdefault("candles", {}).setdefault(name[0], {}).update({name[1]: value, "at": now})
+        elif isinstance(name, tuple):
+            missing.add(name[0])
+        elif error is None and name == "gold" and parsed(value["asOf"]) - datetime.fromtimestamp(now, UTC) > CLOCK_SKEW:
             log(f"invest markets: {name} unavailable (future quote)")
         elif error is None and name in ("forex", "forex_all"):
             state["forex"] = kept_days(state.get("forex"), value)
@@ -159,6 +190,8 @@ def refresh(session, state: dict, save, now: float, log) -> None:
             state[name] = stamped_gold(state, value, now) if name == "gold" else value
         else:
             log(f"invest markets: {name} unavailable ({type(error).__name__})")
+    if missing:
+        log(f"invest markets: candles unavailable for {len(missing)} markets")
 
 
 def market(ident: str, group: str, kind: str, price: float, price_at: str, credit: str, previous: float | None,
@@ -300,6 +333,57 @@ def events(moment: datetime) -> list[dict]:
     return sorted(found, key=lambda e: e["at"])
 
 
+def day_of(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).date().isoformat()
+
+
+def candles_of(state: dict, ident: str, moment: datetime) -> tuple[list, list, str | None]:
+    found = state.get("candles", {}).get(ident, {})
+    hours, days = found.get("1h") or [], found.get("1d") or []
+    if not hours:
+        return [], [], None
+    at = iso(datetime.fromtimestamp(min(found["at"], hours[-1][0] + CANDLE_SECONDS["1h"]), UTC))
+    if not recent(at, moment, CANDLE_MAX_AGE):
+        return [], [], None
+    today = hours[-1][0] // CANDLE_SECONDS["1d"] * CANDLE_SECONDS["1d"]
+    return hours, [row for row in days if row[0] < today], at
+
+
+def candle_market(state: dict, ident: str, moment: datetime) -> dict | None:
+    hours, days, at = candles_of(state, ident, moment)
+    low, high = CANDLE_RANGES[ident]
+    if not hours or not low <= hours[-1][4] <= high:
+        return None
+    yesterday = hours[-1][0] // CANDLE_SECONDS["1d"] * CANDLE_SECONDS["1d"] - CANDLE_SECONDS["1d"]
+    previous = days[-1][4] if days and days[-1][0] == yesterday else None
+    return market(ident, CANDLE_GROUPS[ident], "futures", hours[-1][4], at, "candles", previous,
+                  [(day_of(row[0]), row[4]) for row in days])
+
+
+def frames_of(ident: str, hours: list, days: list) -> list[dict]:
+    places = DECIMALS[ident]
+    return [{"frame": name, "t": [iso(datetime.fromtimestamp(row[0], UTC)) for row in rows],
+             **{key: [round(row[i], 2 if key == "v" else places) for row in rows] for i, key in enumerate("ohlcv", 1)}}
+            for name, rows in (("1h", hours), ("1d", days[-SHOWN_DAYS:])) if rows]
+
+
+def with_candles(markets: list[dict], state: dict, moment: datetime) -> list[dict]:
+    rows = {row["id"]: row for row in markets}
+    rows |= {ident: row for ident in CANDLE_GROUPS if (row := candle_market(state, ident, moment))}
+    found = []
+    for ident in DECIMALS:
+        row = rows.get(ident)
+        hours, days, _ = candles_of(state, ident, moment) if row and ident in CANDLE_CODES else ([], [], None)
+        if row and hours:
+            longer = len(days) > len(row.get("daily", {}).get("t", []))
+            daily = {"t": [f"{day_of(r[0])}T00:00:00Z" for r in days], "c": [round(r[4], DECIMALS[ident]) for r in days]}
+            row = {**row, **({"daily": daily} if longer and len(days) >= 2 else {}), "frames": frames_of(ident, hours, days),
+                   **({} if row["credit"] == "candles" else {"chart_credit": "candles"})}
+        if row:
+            found.append(row)
+    return found
+
+
 def section(name: str, build, empty, log):
     try:
         return build()
@@ -314,9 +398,11 @@ def document(state: dict, series: dict, load, moment: datetime, log) -> dict:
                 "energy": lambda: energy_markets(series, load, moment),
                 "forex": lambda: forex_markets(state, moment)}
     markets = [row for name, build in builders.items() for row in section(name, build, [], log)]
+    markets = section("candles", lambda: with_candles(markets, state, moment), markets, log)
     mood = section("fear_greed", lambda: fear_greed(state, moment), None, log)
     calendar = section("events", lambda: events(moment), [], log)
     used = {row["credit"] for row in [*markets, *calendar, *([mood] if mood else [])]}
+    used |= {row["chart_credit"] for row in markets if "chart_credit" in row}
     strong = section("strength", lambda: strength(state, moment), [], log)
     return {"markets": markets, "currency_strength": strong,
             **({"currency_strength_at": published_at(state["forex"][-1][0])} if strong else {}),
