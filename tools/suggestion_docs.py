@@ -212,7 +212,7 @@ def sources_of(inputs: list[str], news: dict) -> list[dict]:
 def view_of(view: dict | None, news: dict | None = None) -> dict | None:
     if not view or "failed" in view:
         return None
-    if not view["counts"]:
+    if not view["counts"] and view["direction"] != "nothing":
         return {"direction": "nothing", "line": None, "reasons": [], "change": None}
     reasons = [{"against": r["against"], "text": r["text"],
                 **({} if news is None else {"sources": sources_of(r["inputs"], news)})} for r in view["reasons"]]
