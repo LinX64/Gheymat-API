@@ -57,7 +57,8 @@ def group_of(row: dict) -> str | None:
 def series_note(row: dict) -> str:
     days = (row.get("daily") or {}).get("t") or []
     since = f" since {str(days[0])[:10]}" if days else ""
-    return f", {len(days)} days{since}{'' if 'change_percent' in row else ', no change'}"
+    hourly = next((len(frame.get("t") or []) for frame in row.get("frames") or [] if frame.get("frame") == "1h"), 0)
+    return f", {len(days)} days{since}{f', {hourly} hours' if hourly else ''}{'' if 'change_percent' in row else ', no change'}"
 
 
 def raw_note(row: dict, now: float) -> str:
