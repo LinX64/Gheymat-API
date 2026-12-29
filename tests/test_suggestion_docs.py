@@ -10,7 +10,7 @@ import pytest
 import requests
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from suggestion_samples import ENV, LATER, NOW, Hub, two_day_records
-from suggestion_samples import both as texts
+from suggestion_samples import both as card_text
 from test_live_first import both, run_main
 
 import day_record as dr
@@ -418,18 +418,18 @@ def test_the_analysts_key_has_the_agreed_shape(two_days):
     sources = btc["news"]["reasons"][0]["sources"]
     assert [list(s) for s in sources] == [["name", "url", "at", "state_media"]] * 2
     assert {s["name"] for s in sources} == {"Outlet One", "Outlet Two"} and sources[0]["url"].startswith("https://")
-    assert xrp["chart"] == {"direction": "nothing", "line": texts("The view for five days"), "reasons": [],
-                            "change": texts("A close below the zone")}
+    assert xrp["chart"] == {"direction": "nothing", "line": card_text("The view for five days"), "reasons": [],
+                            "change": card_text("A close below the zone")}
     assert "strength" not in json.dumps(found)
 
 
 def test_a_neutral_view_says_why_and_a_weak_view_stays_hidden():
-    said = {"line": texts("Nothing clear"), "change": texts("A new fact"), "counts": False,
-            "reasons": [{"inputs": ["h1"], "against": False, "text": texts("Reports say little")}]}
+    said = {"line": card_text("Nothing clear"), "change": card_text("A new fact"), "counts": False,
+            "reasons": [{"inputs": ["h1"], "against": False, "text": card_text("Reports say little")}]}
     news = {"outlets": {"h1": "Outlet One"}, "links": {"h1": "https://one.example/a"}, "times": {"h1": NOW}, "state_media": []}
     neutral = sd.view_of({**said, "direction": "nothing"}, news)
     assert (neutral["direction"], neutral["line"], neutral["change"]) == ("nothing", said["line"], said["change"])
-    assert neutral["reasons"] == [{"against": False, "text": texts("Reports say little"),
+    assert neutral["reasons"] == [{"against": False, "text": card_text("Reports say little"),
                                    "sources": [{"name": "Outlet One", "url": "https://one.example/a", "at": sh.stamp(NOW),
                                                 "state_media": False}]}]
     assert sd.view_of({**said, "direction": "up"}, news) == {"direction": "nothing", "line": None, "reasons": [], "change": None}
