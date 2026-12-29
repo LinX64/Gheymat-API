@@ -333,8 +333,8 @@ def events(moment: datetime) -> list[dict]:
     return sorted(found, key=lambda e: e["at"])
 
 
-def day_of(seconds: float) -> str:
-    return datetime.fromtimestamp(seconds, UTC).date().isoformat()
+def stamp(seconds: float) -> str:
+    return iso(datetime.fromtimestamp(seconds, UTC))
 
 
 def candles_of(state: dict, ident: str, moment: datetime) -> tuple[list, list, str | None]:
@@ -342,7 +342,7 @@ def candles_of(state: dict, ident: str, moment: datetime) -> tuple[list, list, s
     hours, days = found.get("1h") or [], found.get("1d") or []
     if not hours:
         return [], [], None
-    at = iso(datetime.fromtimestamp(min(found["at"], hours[-1][0] + CANDLE_SECONDS["1h"]), UTC))
+    at = stamp(min(found["at"], hours[-1][0] + CANDLE_SECONDS["1h"]))
     if not recent(at, moment, CANDLE_MAX_AGE):
         return [], [], None
     today = hours[-1][0] // CANDLE_SECONDS["1d"] * CANDLE_SECONDS["1d"]
@@ -357,12 +357,12 @@ def candle_market(state: dict, ident: str, moment: datetime) -> dict | None:
     yesterday = hours[-1][0] // CANDLE_SECONDS["1d"] * CANDLE_SECONDS["1d"] - CANDLE_SECONDS["1d"]
     previous = days[-1][4] if days and days[-1][0] == yesterday else None
     return market(ident, CANDLE_GROUPS[ident], "futures", hours[-1][4], at, "candles", previous,
-                  [(day_of(row[0]), row[4]) for row in days])
+                  [(stamp(row[0])[:10], row[4]) for row in days])
 
 
 def frames_of(ident: str, hours: list, days: list) -> list[dict]:
     places = DECIMALS[ident]
-    return [{"frame": name, "t": [iso(datetime.fromtimestamp(row[0], UTC)) for row in rows],
+    return [{"frame": name, "t": [stamp(row[0]) for row in rows],
              **{key: [round(row[i], 2 if key == "v" else places) for row in rows] for i, key in enumerate("ohlcv", 1)}}
             for name, rows in (("1h", hours), ("1d", days[-SHOWN_DAYS:])) if rows]
 
@@ -376,7 +376,7 @@ def with_candles(markets: list[dict], state: dict, moment: datetime) -> list[dic
         hours, days, _ = candles_of(state, ident, moment) if row and ident in CANDLE_CODES else ([], [], None)
         if row and hours:
             longer = len(days) > len(row.get("daily", {}).get("t", []))
-            daily = {"t": [f"{day_of(r[0])}T00:00:00Z" for r in days], "c": [round(r[4], DECIMALS[ident]) for r in days]}
+            daily = {"t": [f"{stamp(r[0])[:10]}T00:00:00Z" for r in days], "c": [round(r[4], DECIMALS[ident]) for r in days]}
             row = {**row, **({"daily": daily} if longer and len(days) >= 2 else {}), "frames": frames_of(ident, hours, days),
                    **({} if row["credit"] == "candles" else {"chart_credit": "candles"})}
         if row:
