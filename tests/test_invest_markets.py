@@ -350,3 +350,13 @@ def test_a_metal_without_a_saved_close_takes_its_change_from_the_row(tmp_path):
     docs[mk.MARKETS]["groups"][1]["rows"][0]["previous"] = 40.0
     run(tmp_path, docs, Session())
     assert rows(docs)["silver"]["change_percent"] == 5.25 and "daily" not in rows(docs)["silver"]
+
+
+@pytest.mark.parametrize("state", [
+    {"seen": {"silver": [42.1, "2026-12-18T15:00:00Z"]}},
+    {"seen": {"silver": [42.1, "2026-12-19T10:00:00Z"]}, "closes": {"silver": {"2026-12-15": 40.0}}}])
+def test_the_row_change_is_not_used_for_an_older_price_or_beside_saved_closes(state):
+    row = {"code": "silver", "price": 42.1, "asOf": "2026-12-19T10:00:00Z", "previous": 40.0}
+    found = im.metal_markets(state, {mk.MARKETS: {"groups": [{"id": "metals", "rows": [row]}]}}.get,
+                             datetime(2026, 12, 19, 11, tzinfo=UTC))
+    assert [m["id"] for m in found] == ["silver"] and "change_percent" not in found[0]

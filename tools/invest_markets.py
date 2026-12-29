@@ -228,7 +228,9 @@ def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
         price, at = state.get("seen", {}).get(row["code"], (None, None))
         if price == row["price"] and recent(at, moment, METAL_MAX_AGE):
             previous, points = closed(state.get("closes", {}).get(row["code"], {}), at)
-            found.append(market(row["code"], "metals", "spot", price, at, "metals", previous or row.get("previous"), points))
+            if not points and row["asOf"][:10] == at[:10]:
+                previous = row.get("previous")
+            found.append(market(row["code"], "metals", "spot", price, at, "metals", previous, points))
     return found
 
 
