@@ -72,8 +72,6 @@ async function call(request: Request, env: Env, deps: Deps, serve: Serve, params
 export async function handleMcp(request: Request, env: Env, deps: Deps, serve: Serve): Promise<Response> {
   if (env.MCP !== "on") return fail(404, "not_found");
   if (request.method !== "POST") return fail(405, "method_not_allowed", HEADERS);
-  const version = request.headers.get("mcp-protocol-version");
-  if (version !== null && !VERSIONS.includes(version)) return refuse(null, -32600, "Unsupported protocol version", 400);
   const body = await readCapped(request, MAX_BODY);
   if (body === null) return refuse(null, -32600, "Request too large", 413);
   let message: Args;

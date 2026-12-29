@@ -76,16 +76,14 @@ describe("mcp tools", () => {
       expect(called.content[0].text).not.toContain("rates");
     }
   });
-  it("refuse a disabled key, stop at the daily limit and refuse an unknown protocol version", async () => {
-    const { env, deps, tool } = await setup();
+  it("refuse a disabled key and stop at the daily limit", async () => {
+    const { env, tool } = await setup();
     const off = await provision(env, "pro", "disabled");
     expect((await tool("get_prices", undefined, off.key)).content[0].text).toContain("disabled_key");
     const small = await provision(env, "starter");
     for (let n = 0; n < 3; n++) expect((await tool("get_prices", undefined, small.key)).isError).toBeUndefined();
     const over = await tool("get_prices", undefined, small.key);
     expect([over.isError, over.content[0].text]).toEqual([true, '{"error":"daily_limit"}']);
-    const old = api("/v1/mcp", small.key, { method: "POST", body: "{}", headers: { "mcp-protocol-version": "1999-01-01" } });
-    expect((await handle(old, env, deps)).status).toBe(400);
   });
   it("report unknown codes as tool errors and bad calls as invalid params", async () => {
     const { tool, rpc } = await setup();
