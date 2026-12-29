@@ -21,6 +21,7 @@ export interface Env {
   ACCOUNT_REQUIRED: string;
   FIREBASE_PROJECT: string;
   TWO_STEP: string;
+  MCP: string;
   MAIL: { send(email: string, code: string): Promise<{ ok: boolean }> };
 }
 

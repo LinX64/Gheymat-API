@@ -15,7 +15,8 @@
         {"id": "rate", "name": {"en": "Single rate", "fa": "یک نرخ", "de": "Einzelner Kurs", "tr": "Tek kur"}, "method": "GET", "path": "/v1/rates/{code}", "url": "https://data.gheymatapp.com/v1/rates/usd", "status": 401, "type": "json", "keyed": true},
         {"id": "history", "name": {"en": "History", "fa": "تاریخچه", "de": "Verlauf", "tr": "Geçmiş"}, "method": "GET", "path": "/v1/history/{code}", "url": "https://data.gheymatapp.com/v1/history/usd", "status": 401, "type": "json", "keyed": true},
         {"id": "forecast", "name": {"en": "Forecast", "fa": "پیش‌بینی", "de": "Prognose", "tr": "Tahmin"}, "method": "GET", "path": "/v1/forecast/{code}", "url": "https://data.gheymatapp.com/v1/forecast/usd", "status": 401, "type": "json", "keyed": true},
-        {"id": "spec", "name": {"en": "API description", "fa": "توضیحات API", "de": "API-Beschreibung", "tr": "API açıklaması"}, "method": "GET", "path": "/v1/openapi.json", "url": "https://data.gheymatapp.com/v1/openapi.json", "status": 200, "type": "json"}
+        {"id": "spec", "name": {"en": "API description", "fa": "توضیحات API", "de": "API-Beschreibung", "tr": "API açıklaması"}, "method": "GET", "path": "/v1/openapi.json", "url": "https://data.gheymatapp.com/v1/openapi.json", "status": 200, "type": "json"},
+        {"id": "mcp", "name": {"en": "AI assistants (MCP)", "fa": "دستیارهای هوش مصنوعی (MCP)", "de": "KI-Assistenten (MCP)", "tr": "Yapay zekâ asistanları (MCP)"}, "method": "POST", "path": "/v1/mcp", "url": "https://data.gheymatapp.com/v1/mcp", "status": 405, "type": "json"}
       ]
     },
     {

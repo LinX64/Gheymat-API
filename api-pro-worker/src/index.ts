@@ -10,6 +10,7 @@ import { fail, json, readCapped } from "./http";
 import { ipBucket, listAllows } from "./ip";
 import { lookupKey, meterOf, nextUtcMidnight, refuse, sha256Hex, type Tier, utcDay } from "./keys";
 import { callLimiter, RateLimiter } from "./limiter";
+import { handleMcp } from "./mcp";
 import spec from "../openapi.json";
 import { isoFromIssued, shapeForecast, shapeHistory, shapeRates } from "./shape";
 import { createCheckoutSession, expireSession, verifyWebhook } from "./stripe";
@@ -302,6 +303,7 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
   const rest = segments.slice(1);
   const path = rest.join("/");
   if (path === "openapi.json") return handleSpec(request, env);
+  if (path === "mcp") return handleMcp(request, env, deps, serveData);
   if (path === "checkout") return handleCheckout(request, env, deps);
   if (rest[0] === "account") return handleAccount(request, env, deps, path, allowedOrigin(request, env), request.headers.get("cf-connecting-ip"));
   if (path === "checkout/claim") return handleClaim(request, env);
