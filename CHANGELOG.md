@@ -5,9 +5,9 @@
 Invest shows more of what the AI found, and the markets document carries more. Installed apps keep working and need no update.
 
 - A chart answer whose card text cannot be shown may be asked once more with the same request. No check is looser. The worst day costs 1.05 dollars in place of 0.59, and the monthly cap is unchanged.
-- When an analyst itself sees nothing, its view carries its line, its reasons with their sources, and what would change its mind. A weak up or down view is still sent empty.
+- When an analyst itself sees nothing, its view carries its line, its reasons (news reasons with their sources) and what would change its mind. A weak up or down view is still sent empty.
 - Forex keeps up to 400 daily points in place of about 63.
-- A metal whose previous close was not saved still shows its change, taken from today's row.
+- A metal with no saved close yet still shows its change, taken from today's row.
 - The manual live check tells, per market, the length of its series, a missing change and absent markets.
 - The checks, the prompt and the rules did not change, so the track record of the ideas continues.
 - Library updates: wrangler 4.177.0, @noble/curves 2.5.2, @cloudflare/workers-types 5.20261223.1.
