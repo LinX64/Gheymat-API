@@ -10,6 +10,7 @@ import requests
 
 import endpoints
 import gheymat_clearing
+import gheymat_markets
 import gheymat_messages
 import gheymat_reader
 import gheymat_seal
@@ -86,6 +87,9 @@ def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
         ages, gaps = row_notes(logical, doc.get("markets", []), now)
         facts += ages
         problems += gaps
+    if logical == gheymat_markets.MARKETS:
+        facts += [f"{row.get('code')} {hours(now, parsed(row['asOf']).timestamp())} h{'' if row.get('previous') else ', no previous'}"
+                  for group in doc.get("groups", []) for row in group.get("rows", [])]
     if logical == SUGGESTIONS:
         facts.append(f"analysts: {doc['analysts'].get('mode')}" if doc.get("analysts") else "analysts: absent")
     if logical in SOURCES:
@@ -101,7 +105,7 @@ def main(http=requests, now: float | None = None, log=print) -> int:
         log("live documents: no key")
         return 1
     failed = False
-    for logical in (SUGGESTIONS, MARKETS, BRIEF, *SOURCES):
+    for logical in (SUGGESTIONS, MARKETS, BRIEF, *SOURCES, gheymat_markets.MARKETS):
         try:
             doc, issued = fetched(http, reader, logical, now)
             facts, problems = notes(logical, doc, now)
