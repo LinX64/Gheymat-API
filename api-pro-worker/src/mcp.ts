@@ -47,31 +47,33 @@ const reply = (id: unknown, result: unknown) => json(200, { jsonrpc: "2.0", id, 
 const refuse = (id: unknown, code: number, message: string, status = 200) =>
   json(status, { jsonrpc: "2.0", id: id ?? null, error: { code, message } }, HEADERS);
 
-function pathOf(name: unknown, args: Args): string | null {
-  const resource = typeof name === "string" ? RESOURCES[name] : undefined;
+function targetOf(name: unknown, args: Args): { segments: string[]; query: string } | null {
+  const resource = typeof name === "string" && Object.hasOwn(RESOURCES, name) ? RESOURCES[name] : undefined;
   const { code, days } = args;
   if (!resource || (code !== undefined && typeof code !== "string")) return null;
-  if (resource === "rates") return code === undefined ? "rates" : `rates/${encodeURIComponent(code)}`;
-  if (code === undefined || (days !== undefined && !Number.isInteger(days))) return null;
-  const path = `${resource}/${encodeURIComponent(code)}`;
-  return resource === "history" && days !== undefined ? `${path}?days=${days}` : path;
+  if (resource === "rates") return { segments: code === undefined ? [resource] : [resource, code], query: "" };
+  if (code === undefined || (days !== undefined && !(Number.isInteger(days) && (days as number) >= 1 && (days as number) <= 365))) return null;
+  return { segments: [resource, code], query: resource === "history" && days !== undefined ? `?days=${days}` : "" };
 }
 
 async function call(request: Request, env: Env, deps: Deps, serve: Serve, params: Args): Promise<unknown | null> {
   const args = params.arguments ?? {};
   if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
-  const path = pathOf(params.name, args as Args);
-  if (path === null) return null;
-  const inner = new Request(new URL(`/v1/${path}`, request.url), { headers: request.headers });
-  const res = await serve(inner, env, deps, path.split("?")[0].split("/").map(decodeURIComponent));
+  const target = targetOf(params.name, args as Args);
+  if (target === null) return null;
+  const inner = new Request(new URL(`/v1/${target.segments[0]}${target.query}`, request.url), { headers: request.headers });
+  const res = await serve(inner, env, deps, target.segments);
   const text = await res.text();
   if (res.ok) return { content: [{ type: "text", text }] };
-  return { content: [{ type: "text", text: `${text} Keys and plans: ${env.SITE_URL}/api` }], isError: true };
+  const plans = [401, 402, 403].includes(res.status) ? ` Keys and plans: ${env.SITE_URL}/api` : "";
+  return { content: [{ type: "text", text: `${text}${plans}` }], isError: true };
 }
 
 export async function handleMcp(request: Request, env: Env, deps: Deps, serve: Serve): Promise<Response> {
   if (env.MCP !== "on") return fail(404, "not_found");
   if (request.method !== "POST") return fail(405, "method_not_allowed", HEADERS);
+  const version = request.headers.get("mcp-protocol-version");
+  if (version !== null && !VERSIONS.includes(version)) return refuse(null, -32600, "Unsupported protocol version", 400);
   const body = await readCapped(request, MAX_BODY);
   if (body === null) return refuse(null, -32600, "Request too large", 413);
   let message: Args;

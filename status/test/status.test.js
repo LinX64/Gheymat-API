@@ -219,7 +219,7 @@ test("a service with an unchecked endpoint is unknown, one that is down is still
 });
 
 test("paused and unknown are not counted and do not lower the overall state", () => {
-  const quiet = every("ok", { "price-feed": "paused", rates: "unknown", rate: "unknown", history: "unknown", forecast: "unknown", spec: "unknown" });
+  const quiet = every("ok", { "price-feed": "paused", rates: "unknown", rate: "unknown", history: "unknown", forecast: "unknown", spec: "unknown", mcp: "unknown" });
   const state = run([quiet]);
   assert.deepEqual([service(state, "prices").state, service(state, "data-api").state], ["paused", "unknown"]);
   for (const id of ["prices", "data-api"]) assert.deepEqual([service(state, id).days, service(state, id).uptime], [[], null]);
@@ -369,7 +369,7 @@ test("the guard reads the routes that exist today", () => {
   assert.ok(specRoutes(spec).includes("data.gheymatapp.com/v1/forecast/{code}"));
   assert.deepEqual([...new Set(paidApiRoutes(paidApi))].toSorted(), [
     "data.gheymatapp.com/v1/account/*", "data.gheymatapp.com/v1/checkout", "data.gheymatapp.com/v1/checkout/*", "data.gheymatapp.com/v1/checkout/claim",
-    "data.gheymatapp.com/v1/forecast/*", "data.gheymatapp.com/v1/history/*", "data.gheymatapp.com/v1/openapi.json",
+    "data.gheymatapp.com/v1/forecast/*", "data.gheymatapp.com/v1/history/*", "data.gheymatapp.com/v1/mcp", "data.gheymatapp.com/v1/openapi.json",
     "data.gheymatapp.com/v1/rates/*", "data.gheymatapp.com/v1/stripe/webhook",
   ]);
   assert.ok(paidAccountRoutes(paidAccount).includes("data.gheymatapp.com/v1/account/billing"));
