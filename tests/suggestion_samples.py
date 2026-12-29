@@ -127,7 +127,7 @@ class Model:
             reply = reply.pop(0) if isinstance(reply, list) else reply
         if isinstance(reply, Exception):
             raise reply
-        return Answer(message(reply))
+        return reply if isinstance(reply, Answer) else Answer(message(reply))
 
 
 def ticking(now):

@@ -5,7 +5,7 @@ import re
 import pytest
 import requests
 from suggestion_samples import ENV as BASE
-from suggestion_samples import NOW, OWN, Hub, Model, agree, found_at, news_view, reason, ticking, view
+from suggestion_samples import NOW, OWN, Answer, Hub, Model, agree, found_at, message, news_view, reason, ticking, view
 
 import day_record as dr
 import headline_log
@@ -218,6 +218,27 @@ def test_no_second_ask_without_enough_time(monkeypatch):
     hub, model = Hub(), Model(chart={"btc": view(line=LONG)})
     run_day(hub, model)
     assert model.asked.count("btc") == 1 and bodies(hub)[0]["markets"]["btc"]["outcome"] == "failed"
+
+
+def test_an_answer_without_a_stop_reason_still_seals_the_day():
+    hub, model = Hub(), Model(chart={"btc": Answer(message(view(), stop_reason=None))})
+    run_day(hub, model)
+    assert model.asked.count("btc") == 1 and bodies(hub)[0]["markets"]["btc"]["outcome"] == "failed"
+
+
+def test_a_second_ask_that_errors_keeps_the_first_failure_and_both_costs():
+    hub, model = Hub(), Model(chart={"btc": [view(line=LONG), requests.Timeout()]})
+    run_day(hub, model)
+    found = bodies(hub)[0]["markets"]["btc"]
+    assert found["why"] == "line en length 41" and found["chart"]["other"]["reply"] is None
+    assert found["cost"] == pytest.approx(USAGE + sa.CHART_WORST)
+
+
+def test_no_second_ask_that_would_cross_the_monthly_cap(monkeypatch):
+    monkeypatch.setattr(sr, "CAP_USD", sr.WORST_DAY)
+    hub, model = Hub(), Model(chart={code: view(line=LONG) for code in sm.SOURCES})
+    run_day(hub, model)
+    assert sorted(model.asked) == sorted([*sm.SOURCES, "news"])
 
 
 def test_with_two_headlines_only_the_chart_is_asked():

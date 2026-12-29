@@ -179,7 +179,7 @@ def asked_at_once(http, key: str, calls: dict, wait: float) -> dict:
 
 def unreadable(ready: dict, news: dict, replies: dict) -> list[str]:
     return [code for code, one in ready.items()
-            if code in replies and chart_view(one["kept"], replies[code]).get("failed", "").startswith(CARD_TEXTS)
+            if code in replies and (chart_view(one["kept"], replies[code]).get("failed") or "").startswith(CARD_TEXTS)
             and "failed" not in news_view(code, news, replies.get(NEWS))]
 
 
