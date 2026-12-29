@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.5.0 (2026-12-29)
+
+World markets in Invest get fresh oil, gas and copper prices and candles. Installed apps keep working and need no update.
+
+- Brent, WTI, natural gas and copper are priced from hourly candles of a new free source. These rows say `futures`: they are contract prices that follow the market, not the official spot price. If the source is silent, older than 4 days or out of a plain range, the rows are as before.
+- Markets the source lists carry `frames` (`1h` up to 168 candles, `1d` up to 60) when its last price is within 5% of the row's own price. A second source behind a chart is named in the new optional `chart_credit`.
+- Daily series of metals and energy are filled with the source's weekday closes, up to 400 days.
+- The Worker bundle and deploy steps no longer print the Worker settings into the public log.
+- The live check prints the number of hourly candles per market.
+
 ## 3.4.4 (2026-12-29)
 
 Invest shows more of what the AI found, and the markets document carries more. Installed apps keep working and need no update.
