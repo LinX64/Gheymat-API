@@ -10,6 +10,7 @@ import requests
 
 import endpoints
 import gheymat_clearing
+import gheymat_markets
 import gheymat_messages
 import gheymat_reader
 import gheymat_seal
@@ -53,13 +54,27 @@ def group_of(row: dict) -> str | None:
     return row.get("group", row.get("kind"))
 
 
+def series_note(row: dict) -> str:
+    days = (row.get("daily") or {}).get("t") or []
+    since = f" since {str(days[0])[:10]}" if days else ""
+    return f", {len(days)} days{since}{'' if 'change_percent' in row else ', no change'}"
+
+
+def raw_note(row: dict, now: float) -> str:
+    if not isinstance(row.get("asOf"), str):
+        return f"{row.get('code')} unreadable"
+    return f"{row.get('code')} {hours(now, parsed(row['asOf']).timestamp())} h{'' if row.get('previous') else ', no previous'}"
+
+
 def row_notes(logical: str, rows: list[dict], now: float) -> tuple[list[str], list[str]]:
     facts, problems = [], [f"no {name}" for name in sorted(GROUPS[logical] - {group_of(row) for row in rows})]
+    if logical == MARKETS:
+        facts += [f"absent {name}" for name in sorted(invest_markets.DECIMALS.keys() - {row.get("id") for row in rows})]
     for row in rows:
         problems += [f"{row.get('id')} without {name}" for name in sorted(ROW_FIELDS[logical] - row.keys())]
         if "price_at" in row:
             age = hours(now, parsed(row["price_at"]).timestamp())
-            facts.append(f"{row.get('id')} {age} h")
+            facts.append(f"{row.get('id')} {age} h{series_note(row) if logical == MARKETS else ''}")
             if timedelta(hours=age) > PRICE_AGE.get(group_of(row), timedelta.max):
                 problems.append(f"{row.get('id')} price too old")
     return facts, problems
@@ -78,6 +93,8 @@ def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
         ages, gaps = row_notes(logical, doc.get("markets", []), now)
         facts += ages
         problems += gaps
+    if logical == gheymat_markets.MARKETS:
+        facts += [raw_note(row, now) for group in doc.get("groups", []) for row in group.get("rows", [])]
     if logical == SUGGESTIONS:
         facts.append(f"analysts: {doc['analysts'].get('mode')}" if doc.get("analysts") else "analysts: absent")
     if logical in SOURCES:
@@ -93,14 +110,14 @@ def main(http=requests, now: float | None = None, log=print) -> int:
         log("live documents: no key")
         return 1
     failed = False
-    for logical in (SUGGESTIONS, MARKETS, BRIEF, *SOURCES):
+    for logical in (SUGGESTIONS, MARKETS, BRIEF, *SOURCES, gheymat_markets.MARKETS):
         try:
             doc, issued = fetched(http, reader, logical, now)
             facts, problems = notes(logical, doc, now)
             facts.insert(0, f"sealed {hours(now, issued)} h ago")
         except Exception as error:
             facts, problems = [], [str(error) if isinstance(error, ValueError) and str(error).startswith("status ") else type(error).__name__]
-        failed = failed or bool(problems)
+        failed = failed or bool(problems) and logical != gheymat_markets.MARKETS
         log(f"{logical}: {'PROBLEM: ' + ', '.join(problems) if problems else 'ok'} ({'; '.join(facts)})")
     return int(failed)
 

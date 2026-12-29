@@ -326,3 +326,37 @@ def test_the_switch_off_removes_the_sealed_document(tmp_path):
 
 def test_the_site_check_claims_the_document():
     assert "invest/markets" in verify_sealed.relative_logicals(["core"], {"usd"})
+
+
+def test_forex_keeps_earlier_days_and_asks_for_the_long_history_once_a_day(tmp_path):
+    docs = feed()
+    first = Session()
+    run(tmp_path, docs, first)
+    assert first.asked.count("eurofxref") == 2
+    later = Session(xml=XML.replace(cube("2026-12-22", 1.0), cube("2026-12-19", 0.9)))
+    run(tmp_path, docs, later, NOW + 4000)
+    assert later.asked.count("eurofxref") == 1
+    assert rows(docs)["eurusd"]["daily"]["t"] == [f"2026-12-{day}T00:00:00Z" for day in (19, 22, 23)]
+
+
+def test_kept_forex_days_stop_at_the_limit():
+    days = [[f"2020-01-{day:02d}", {"USD": 1.0}] for day in range(1, 11)]
+    assert im.kept_days(days[:8], days[6:])[-1] == days[-1] and len(im.kept_days(days[:8], days[6:])) == 10
+    assert len(im.kept_days([["2019-01-01", {}]] * 1 + [[f"d{n:04d}", {}] for n in range(im.KEPT_DAYS)], [])) == im.KEPT_DAYS
+
+
+def test_a_metal_without_a_saved_close_takes_its_change_from_the_row(tmp_path):
+    docs = feed()
+    docs[mk.MARKETS]["groups"][1]["rows"][0]["previous"] = 40.0
+    run(tmp_path, docs, Session())
+    assert rows(docs)["silver"]["change_percent"] == 5.25 and "daily" not in rows(docs)["silver"]
+
+
+@pytest.mark.parametrize("state", [
+    {"seen": {"silver": [42.1, "2026-12-18T15:00:00Z"]}},
+    {"seen": {"silver": [42.1, "2026-12-19T10:00:00Z"]}, "closes": {"silver": {"2026-12-15": 40.0}}}])
+def test_the_row_change_is_not_used_for_an_older_price_or_beside_saved_closes(state):
+    row = {"code": "silver", "price": 42.1, "asOf": "2026-12-19T10:00:00Z", "previous": 40.0}
+    found = im.metal_markets(state, {mk.MARKETS: {"groups": [{"id": "metals", "rows": [row]}]}}.get,
+                             datetime(2026, 12, 19, 11, tzinfo=UTC))
+    assert [m["id"] for m in found] == ["silver"] and "change_percent" not in found[0]
