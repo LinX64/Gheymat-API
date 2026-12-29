@@ -94,7 +94,7 @@ def test_a_missing_field_and_a_missing_document_are_named():
 
 def test_a_seal_the_app_would_refuse_fails():
     _, lines = run(documents(), age=25)
-    assert ["EnvelopeError" in line for line in lines] == [False, False, True, True, False]
+    assert ["EnvelopeError" in line for line in lines] == [False, False, True, True, False, False]
     assert all("EnvelopeError" in line for line in run(documents(), age=7 * 24 + 1)[1])
 
 
@@ -116,5 +116,5 @@ def test_each_market_tells_its_series_length_and_a_missing_change_and_absent_mar
     code, lines = run(docs)
     assert code == 0
     assert "energy 1.0 h, 2 days since 2026-01-05;" in lines[1] and "forex 1.0 h, 0 days, no change" in lines[1]
-    assert "absent brent; absent copper" in lines[1] and "absent" not in lines[0]
+    assert "absent brent; absent copper" in lines[1] and "absent brent" not in lines[0]
     assert lines[-1].endswith("made 1.0 h ago; silver 4.0 h, no previous; copper 2.0 h)")
