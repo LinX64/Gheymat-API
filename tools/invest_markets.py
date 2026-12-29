@@ -61,8 +61,8 @@ def fetch_gold(session) -> dict:
     return {"price": price, "asOf": iso(parsed(found["updatedAt"]))}
 
 
-def fetch_forex(session, url: str = endpoints.EURO_RATES) -> list:
-    page = mk.download(session, url, ALL_RATES_BYTES)
+def fetch_forex(session, url: str = endpoints.EURO_RATES, limit: int | None = None) -> list:
+    page = mk.download(session, url, limit)
     if "<!DOCTYPE" in page or "<!ENTITY" in page:
         raise ValueError("unexpected markup")
     days = {}
@@ -78,7 +78,7 @@ def fetch_forex(session, url: str = endpoints.EURO_RATES) -> list:
 
 
 def fetch_all_forex(session) -> list:
-    return fetch_forex(session, endpoints.EURO_RATES_ALL)
+    return fetch_forex(session, endpoints.EURO_RATES_ALL, ALL_RATES_BYTES)
 
 
 def kept_days(old: list | None, new: list) -> list:
