@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.6.0 (2026-12-29)
+
+AI assistants can read prices from the paid API with an API key.
+
+- `POST /v1/mcp` is a Model Context Protocol endpoint with three read-only tools: current prices, daily history (1 to 365 days) and forecast. Claude Code and Cursor connect with the key as a Bearer header; the setup lines are in the Worker's README.
+- A tool call follows the same rules as the REST endpoints and costs one request of the daily limit. Without a valid key no data is served.
+- The status page shows the new endpoint.
+
 ## 3.5.0 (2026-12-29)
 
 World markets in Invest get fresh oil, gas and copper prices and candles. Installed apps keep working and need no update.
