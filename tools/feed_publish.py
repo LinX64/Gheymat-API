@@ -85,7 +85,7 @@ def write(path: Path, obj) -> None:
     except ValueError as e:
         if path.name == "latest":
             raise
-        print(f"document {path.name} skipped ({type(e).__name__})", file=sys.stderr)
+        print(f"document {path.parent.name}/{path.name} skipped ({type(e).__name__})", file=sys.stderr)
 
 
 def _write_document(path: Path, obj) -> None:

@@ -216,4 +216,4 @@ def test_history_ends_on_the_forecast_basis_after_an_invalid_latest_close(tmp_pa
 
 def test_a_skipped_document_is_named(tmp_path, capsys):
     feed_publish.write(tmp_path / "v1" / "markets", {"price": float("nan")})
-    assert capsys.readouterr().err == "document markets skipped (ValueError)\n"
+    assert capsys.readouterr().err == "document v1/markets skipped (ValueError)\n"

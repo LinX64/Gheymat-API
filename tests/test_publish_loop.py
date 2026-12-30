@@ -496,9 +496,9 @@ def test_news_refresh_outside_the_day_window_runs_the_slow_lane_first():
 
 def test_news_child_log_lines_are_echoed():
     loop, env = make(5)
-    env.outputs["news"] = "news: refreshed\nnoise line\n::warning::news: feed slow\nai: news kept 3\nother: x\n"
+    env.outputs["news"] = "news: refreshed\nnoise line\n::warning::news: feed slow\nai: news kept 3\ndocument v1/news skipped (ValueError)\nother: x\n"
     loop.serve()
-    for line in ("news: refreshed", "::warning::news: feed slow", "ai: news kept 3"):
+    for line in ("news: refreshed", "::warning::news: feed slow", "ai: news kept 3", "document v1/news skipped (ValueError)"):
         assert line in env.lines
     assert "noise line" not in env.lines and "other: x" not in env.lines
 
