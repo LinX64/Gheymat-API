@@ -267,7 +267,8 @@ async function serve(
   if (feed === null) return { status: 404, error: "unknown_code" };
   const shaped = resource === "history" ? shapeHistory(code as string, feed.doc, parseDays(days)) : shapeForecast(code as string, feed.doc);
   if (shaped === null) return { status: 503, error: "data_unavailable" };
-  return { body: { ...shaped, updatedAt: isoFromIssued(feed.issued), stale: isStale(feed.issued, now) } };
+  const icon = resource === "history" ? { icon: rate.icon } : {};
+  return { body: { ...shaped, ...icon, updatedAt: isoFromIssued(feed.issued), stale: isStale(feed.issued, now) } };
 }
 
 const SPEC_CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS", "access-control-max-age": "86400" };

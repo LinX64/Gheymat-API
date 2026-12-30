@@ -10,6 +10,7 @@ import feed_guard
 import feed_publish
 import feed_sources
 from test_live_first import INSTRUMENTS, NOW, clean_env, iso, mod, run_main
+from values import flag_icon
 
 CODES = ["usd", "eur", "gbp", "chf", "cad", "aud", "jpy"]
 KEY = base64.b64encode(b"k" * 32).decode("ascii")
@@ -36,6 +37,10 @@ def row(code, factor=1.0):
     else:
         out["price"] = float(level)
     return out
+
+
+def kept(published):
+    return published | {"icon": flag_icon(published["flag"])}
 
 
 def source(name, factors, codes=CODES):
@@ -107,7 +112,7 @@ def test_five_wild_codes_do_not_block_the_live_source(monkeypatch, tmp_path, mod
 @MODES
 def test_neither_near_the_last_value_keeps_the_previous_row(monkeypatch, tmp_path, mode):
     rates = publish(monkeypatch, tmp_path, {"usd": 100.0}, {"usd": 10.0}, mode=mode)
-    assert rates["usd"] == row("usd")
+    assert rates["usd"] == kept(row("usd"))
     assert list(rates) == [i["code"] for i in INSTRUMENTS if i["code"] in CODES]
 
 
@@ -139,7 +144,7 @@ def test_dropped_live_source_does_not_let_the_wild_primary_row_through(monkeypat
     moved = dict.fromkeys(CODES[1:6], 1.04)
     rates = publish(monkeypatch, tmp_path, moved, {"usd": 0.1})
     assert feed_sources._LIVE_RUN["kind"] == "diverge"
-    assert rates["usd"] == row("usd")
+    assert rates["usd"] == kept(row("usd"))
 
 
 @pytest.mark.parametrize("gap", [1.03, 1.06, 2.9])
@@ -190,9 +195,18 @@ def test_frozen_check_still_hashes_the_original_rows(monkeypatch):
 
 
 @MODES
+def test_rows_kept_from_an_older_publish_gain_their_icon(monkeypatch, tmp_path, mode):
+    codes = CODES + ["gram"]
+    wild = {"usd": 100.0, "gram": 100.0}
+    rates = publish(monkeypatch, tmp_path, wild, {"usd": 10.0, "gram": 10.0}, previous=codes, codes=codes, mode=mode)
+    assert rates["usd"] == kept(row("usd")) and rates["usd"]["icon"] == "/icons/flags/1/us.png"
+    assert rates["gram"] == kept(row("gram")) and rates["gram"]["icon"] is None
+
+
+@MODES
 def test_kept_rows_count_toward_the_publish_floor(monkeypatch, tmp_path, mode):
     rates = publish(monkeypatch, tmp_path, {"usd": 100.0}, {"usd": 10.0}, mode=mode, min_direct=len(CODES))
-    assert rates["usd"] == row("usd")
+    assert rates["usd"] == kept(row("usd"))
 
 
 @MODES
@@ -264,7 +278,7 @@ def test_single_source_code_moving_more_than_3x_is_held(monkeypatch, tmp_path, m
     codes = CODES + [code]
     rates = publish(monkeypatch, tmp_path, live, primary, previous=codes, mode=mode,
                     codes=codes if code == "btc" else CODES, primary_codes=CODES if code == "btc" else codes)
-    assert rates[code] == row(code)
+    assert rates[code] == kept(row(code))
 
 
 def guard_store(tmp_path):
@@ -473,7 +487,7 @@ def test_computed_row_more_than_3x_from_its_last_value_is_held(monkeypatch, tmp_
     (out / "latest").write_text(json.dumps(doc), encoding="utf-8")
     assert mod.main() == 0
     rates = {r["code"]: r for r in json.loads((out / "latest").read_text(encoding="utf-8"))["rates"]}
-    assert rates["pln"] == computed_row(published)
+    assert rates["pln"] == (computed_row(published) if published == 2.0 else kept(computed_row(published)))
 
 
 def ticker_btc(monkeypatch):
@@ -485,7 +499,7 @@ def test_ticker_fills_btc_only_when_no_direct_row_exists(monkeypatch, tmp_path, 
     ticker_btc(monkeypatch)
     rates = publish(monkeypatch, tmp_path, {}, {}, previous=CODES, mode=mode)
     assert rates["btc"]["price"] == 7.0 and rates["btc"]["usdPrice"] == 7.0
-    assert set(rates["btc"]) == set(row("btc")) | {"usdPrice"}
+    assert set(rates["btc"]) == set(row("btc")) | {"usdPrice", "icon"}
 
 
 @MODES

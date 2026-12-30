@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createSign, generateKeyPairSync } from "node:crypto";
+import { createSign, generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
 import worker, { Quota, resetTokenCache, sendCode, visitor } from "../index.js";
 import { mail } from "../template.js";
@@ -35,7 +35,7 @@ function quota() {
 }
 
 function env(extra) {
-  return { PROJECT_ID: "gheymat-6508d", ADDRESS_LIMIT: "5", VISITOR_LIMIT: "20", DAILY_LIMIT: "90", RESEND_API_KEY: "test", FIREBASE_SA_EMAIL: "sa@example.com", FIREBASE_SA_KEY: privateKey, QUOTA: quota(), ...extra };
+  return { PROJECT_ID: "gheymat-6508d", ADDRESS_LIMIT: "5", VISITOR_LIMIT: "20", DAILY_LIMIT: "90", MESSAGE_ACCOUNT_LIMIT: "5", MESSAGE_DAILY_LIMIT: "10", RESEND_API_KEY: "test", FIREBASE_SA_EMAIL: "sa@example.com", FIREBASE_SA_KEY: privateKey, QUOTA: quota(), ...extra };
 }
 
 function post(path, body, headers = {}) {
@@ -334,4 +334,175 @@ test("only an address and a six digit code are mailed", async () => {
     assert.deepEqual(await sendCode(env(), email, code), { ok: false });
   }
   assert.equal(world.calls.length, 0);
+});
+
+const PATH = "/v1/account/message";
+const ID = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
+
+function photo(bytes = 64) {
+  const data = Buffer.alloc(bytes, 7);
+  data.set([0xff, 0xd8, 0xff]);
+  return data.toString("base64");
+}
+
+function message(extra = {}, claims = {}) {
+  return { id: ID, idToken: idToken({ sub: "user-1", ...claims }), kind: "contact", topic: "alerts", message: "  My alert did not ring.\nSince <today> & yesterday.  ", lang: "en", appVersion: "3.0.0", images: [photo()], ...extra };
+}
+
+const send = (bindings, extra, claims) => run(post(PATH, message(extra, claims)), bindings);
+const answered = async (response) => [response.status, await response.json()];
+const quotas = (bindings) => bindings.QUOTA.objects.size;
+
+test("a message goes to support with its photos and the reply goes to the account", async () => {
+  const images = [photo(), photo(65), photo(66)];
+  const response = await send(env(), { images, to: "other@example.com", email: "other@example.com" });
+  assert.deepEqual(await answered(response), [200, { ok: true }]);
+  const [sent] = to("resend");
+  assert.equal(sent.body.from, "Gheymat AI <noreply@gheymatapp.com>");
+  assert.deepEqual(sent.body.to, ["support@gheymatapp.com"]);
+  assert.equal(sent.body.reply_to, "New@Example.com");
+  assert.equal(sent.body.subject, "Contact us, alerts, 3.0.0");
+  assert.deepEqual(sent.body.attachments, images.map((content, index) => ({ filename: `photo-${index + 1}.jpg`, content })));
+  assert.equal(sent.body.text, "My alert did not ring.\nSince <today> & yesterday.\n\n---\n\nKind: contact\nTopic: alerts\nLanguage: en\nApp version: 3.0.0\nFrom: New@Example.com\nAddress confirmed: no");
+  assert.ok(sent.body.html.includes(">My alert did not ring.\nSince &#60;today&#62; &#38; yesterday.</div>"));
+  assert.ok(sent.body.html.includes("Topic: alerts<br>Language: en"));
+  assert.ok(sent.headers["idempotency-key"]);
+  assert.equal(to("identitytoolkit").length, 0);
+});
+
+test("the mail says when the address was confirmed", async () => {
+  await send(env(), {}, { email_verified: true });
+  const [{ body }] = to("resend");
+  assert.ok(body.text.endsWith("From: New@Example.com\nAddress confirmed: yes"));
+  assert.ok(body.html.includes("From: New@Example.com<br>Address confirmed: yes"));
+});
+
+test("an idea without a topic has its own subject", async () => {
+  assert.equal((await send(env(), { kind: "idea", topic: undefined, appVersion: "3.0.0 (45)" })).status, 200);
+  const [{ body }] = to("resend");
+  assert.equal(body.subject, "Idea from the iPhone app, 3.0.0 (45)");
+  assert.ok(body.text.includes("Topic: none"));
+});
+
+test("a retry repeats the key and the mail, another message or account does not", async () => {
+  const bindings = env();
+  await send(bindings);
+  await send(bindings, { id: ID.toLowerCase() });
+  await send(bindings, { id: "00000000-0000-4000-8000-000000000000" });
+  await send(bindings, {}, { sub: "user-2" });
+  const [first, retry, other, stranger] = to("resend");
+  assert.equal(retry.headers["idempotency-key"], first.headers["idempotency-key"]);
+  assert.deepEqual(retry.body, first.body);
+  assert.notEqual(other.headers["idempotency-key"], first.headers["idempotency-key"]);
+  assert.notEqual(stranger.headers["idempotency-key"], first.headers["idempotency-key"]);
+  assert.match(first.headers["idempotency-key"], /^[\w-]{43}$/);
+});
+
+test("a message needs a signed-in account with an address", async () => {
+  const bindings = env();
+  const forged = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+  for (const token of [undefined, "a.b.c", idToken({ sub: "user-1" }, forged), idToken({ sub: "user-1", exp: 1 }), idToken({ sub: "user-1", email: undefined }), idToken(), idToken({ sub: "user-1", padding: "x".repeat(9000) })]) {
+    assert.deepEqual(await answered(await send(bindings, { idToken: token })), [401, { error: "token_invalid" }]);
+  }
+  assert.equal(quotas(bindings), 1);
+  assert.equal(to("resend").length, 0);
+});
+
+test("each bad field is refused with its name, uses no message quota and sends nothing", async () => {
+  const cases = {
+    id_invalid: [{ id: undefined }, { id: "1" }, { id: [ID] }, { id: `${ID}\n` }],
+    kind_invalid: [{ kind: "bug" }, { kind: undefined }],
+    topic_invalid: [{ topic: "other" }, { topic: "constructor" }, { topic: "alerts\r\nBcc: a@example.com" }],
+    message_invalid: [{ message: undefined }, { message: " \n " }, { message: "x".repeat(2001) }, { message: "😀".repeat(2001) }, { message: 1 }],
+    lang_invalid: [{ lang: undefined }, { lang: "x".repeat(9) }, { lang: "e\n" }],
+    app_version_invalid: [{ appVersion: undefined }, { appVersion: "1".repeat(33) }, { appVersion: "3.0.0\r\nBcc: a@example.com" }, { appVersion: "3.0.0\n" }],
+    images_invalid: [
+      { images: undefined },
+      { images: photo() },
+      { images: [] },
+      { images: [photo(), photo(), photo(), photo()] },
+      { images: [1] },
+      { images: [Buffer.from("not a photo").toString("base64")] },
+      { images: [`data:image/jpeg;base64,${photo()}`] },
+      { images: [`${photo(64).slice(0, 40)}\n\n\n\n${photo(64).slice(40)}`] },
+      { images: [`${photo(64).slice(0, 8)}!!!!${photo(64).slice(12)}`] },
+      { images: [`${photo(63).slice(0, 8)}====${photo(63).slice(12)}`] },
+      { images: [photo(64).slice(0, -1)] },
+      { images: [photo(), photo(700_001)] },
+    ],
+  };
+  const bindings = env({ VISITOR_LIMIT: "100" });
+  for (const [error, inputs] of Object.entries(cases)) {
+    for (const input of inputs) assert.deepEqual(await answered(await send(bindings, input)), [400, { error }], `${error} ${JSON.stringify(input).slice(0, 80)}`);
+  }
+  assert.equal(quotas(bindings), 1);
+  assert.equal(to("resend").length, 0);
+});
+
+test("the largest allowed message is accepted, also with escaped slashes", async () => {
+  const bytes = randomBytes(700_000);
+  bytes.set([0xff, 0xd8, 0xff]);
+  const picture = bytes.toString("base64");
+  const body = JSON.stringify(message({ message: "ی".repeat(2000), images: Array(3).fill(picture) })).replaceAll("/", "\\/");
+  assert.ok(body.length < 3_000_000);
+  assert.equal((await run(post(PATH, body, { "content-length": String(Buffer.byteLength(body)) }))).status, 200);
+  assert.equal(to("resend")[0].body.attachments[2].content, picture);
+});
+
+test("an emoji counts as one character, as in the app", async () => {
+  assert.equal((await send(env(), { message: "😀".repeat(2000) })).status, 200);
+});
+
+test("only this route takes a large body, and too large is refused before parsing", async () => {
+  const bindings = env();
+  const large = "x".repeat(3_000_001);
+  assert.deepEqual(await answered(await run(post(PATH, "{}", { "content-length": "3000001" }), bindings)), [413, { error: "too_large" }]);
+  for (const path of ["/v1/account/reset", "/v1/account/verify"]) {
+    assert.equal((await run(post(path, message(), { "content-length": "8193" }), bindings)).status, 413);
+    assert.equal((await run(post(path, message({ images: [photo(9000)] })), bindings)).status, 400);
+  }
+  assert.equal(quotas(bindings), 0);
+  assert.deepEqual(await answered(await run(post(PATH, large), bindings)), [413, { error: "too_large" }]);
+  assert.equal(quotas(bindings), 1);
+  assert.equal(world.calls.length, 0);
+});
+
+test("a visitor over the limit is refused before the message body is read", async () => {
+  assert.deepEqual(await answered(await run(post(PATH, "not json"), env({ VISITOR_LIMIT: "0" }))), [429, { error: "rate_limited" }]);
+});
+
+test("one account sends five messages a day", async () => {
+  const bindings = env({ MESSAGE_DAILY_LIMIT: "6" });
+  for (let round = 0; round < 5; round++) assert.equal((await send(bindings)).status, 200);
+  assert.deepEqual(await answered(await send(bindings)), [429, { error: "rate_limited" }]);
+  assert.equal((await send(bindings, {}, { sub: "user-2" })).status, 200);
+  assert.equal(to("resend").length, 6);
+});
+
+test("all accounts together send ten messages a day", async () => {
+  const bindings = env();
+  for (let round = 0; round < 10; round++) assert.equal((await send(bindings, {}, { sub: `user-${round % 3}` })).status, 200);
+  assert.deepEqual(await answered(await send(bindings, {}, { sub: "user-9" })), [429, { error: "rate_limited" }]);
+  assert.equal(to("resend").length, 10);
+});
+
+test("account mail still goes out when the message quota is used up", async () => {
+  const bindings = env({ MESSAGE_DAILY_LIMIT: "1", DAILY_LIMIT: "1" });
+  assert.equal((await send(bindings)).status, 200);
+  assert.equal((await send(bindings)).status, 429);
+  assert.equal((await run(post("/v1/account/reset", { email: "someone@example.com" }), bindings)).status, 200);
+  assert.equal(to("resend").length, 2);
+});
+
+test("the visitor limit also holds for messages", async () => {
+  assert.equal((await send(env({ VISITOR_LIMIT: "0" }))).status, 429);
+  assert.equal(to("resend").length, 0);
+});
+
+test("a message Resend refuses is reported to the app, and the log holds nothing of it", async () => {
+  for (const status of [409, 422, 500]) {
+    world.resend = () => json(status, { message: "new@example.com" });
+    assert.deepEqual(await answered(await send(env())), [502, { error: "send_failed" }]);
+  }
+  assert.deepEqual(world.logs, ["request_failed resend_409", "request_failed resend_422", "request_failed resend_500"]);
 });

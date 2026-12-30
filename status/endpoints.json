@@ -67,6 +67,7 @@
     {"route": "data.gheymatapp.com/v1/account/2fa/check", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
     {"route": "data.gheymatapp.com/v1/account/2fa/recover", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
     {"route": "data.gheymatapp.com/v1/account/2fa/off", "reason": "Action of a signed-in customer; the account service is checked through /v1/account."},
+    {"route": "api.gheymatapp.com/v1/account/message", "reason": "Action of a signed-in customer; the same service is checked through /v1/account/verify."},
     {"route": "admin.gheymatapp.com", "reason": "Internal tool, not used by customers."},
     {"route": "gheymatapp.com/live/status.json", "reason": "The status document itself."}
   ]

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from gheymat_seal import Sealer, load_published
+from values import flag_icon
 
 PRIVACY_HTML = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gheymat Privacy Policy</title>
 <style>body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;color:#111}
@@ -131,6 +132,8 @@ def load_previous(out: Path) -> tuple[dict | None, dict]:
     with contextlib.suppress(Exception):
         previous = load_published(out, "v1/latest", SEALER)
         last_rows = {r["code"]: r for r in previous["rates"]}
+        for r in last_rows.values():
+            r["icon"] = flag_icon(r.get("flag"))
     return previous, last_rows
 
 

@@ -116,6 +116,14 @@ def test_photos_are_copied_to_the_site_and_not_to_the_source(src, tmp_path):
     assert not (src / "photos").exists()
 
 
+def test_the_site_holds_the_numbered_folders_only(src, tmp_path):
+    out = tmp_path / "site"
+    asm.assemble(src, out, SEALER, log=lambda *_: None)
+    assert [p.name for p in (out / "icons" / "flags").iterdir()] == ["1"]
+    assert snapshot_tree(out / "icons" / "flags" / "1") == snapshot_tree(asm.flags.FOLDER / "1")
+    assert not (src / "icons").exists()
+
+
 def test_v2_docs_bind_to_their_logical_path(src, tmp_path):
     out = tmp_path / "site"
     asm.assemble(src, out, SEALER, log=lambda *_: None)
