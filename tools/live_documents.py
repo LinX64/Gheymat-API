@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from collections import Counter
 from datetime import timedelta
 
 import requests
@@ -81,6 +82,14 @@ def row_notes(logical: str, rows: list[dict], now: float) -> tuple[list[str], li
     return facts, problems
 
 
+def answer_notes(verdicts: list[dict]) -> tuple[str, list[str]]:
+    states = Counter(row["state"] for row in verdicts)
+    told = {name: sum(bool((row.get(name) or {}).get("line")) for row in verdicts) for name in ("chart", "news")}
+    fact = (f"answers {len(verdicts)}: {', '.join(f'{state} {count}' for state, count in sorted(states.items()))}; "
+            f"with a text: chart {told['chart']}, news {told['news']}")
+    return fact, [f"{states['failed']} coins without an answer"] if states["failed"] else [] if verdicts else ["no answers"]
+
+
 def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
     facts, problems = [], []
     stamp = doc.get("generated_at") or doc.get("generatedAt")
@@ -98,6 +107,10 @@ def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
         facts += [raw_note(row, now) for group in doc.get("groups", []) for row in group.get("rows", [])]
     if logical == SUGGESTIONS:
         facts.append(f"analysts: {doc['analysts'].get('mode')}" if doc.get("analysts") else "analysts: absent")
+        if (doc.get("analysts") or {}).get("mode") == "unproven":
+            fact, gaps = answer_notes(doc["analysts"]["verdicts"])
+            facts.append(fact)
+            problems += gaps
     if logical in SOURCES:
         source = SOURCES[logical]
         same = doc == source.build(json.loads(source.SOURCE.read_text(encoding="utf-8")))

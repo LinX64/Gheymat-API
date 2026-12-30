@@ -179,7 +179,7 @@ def test_old_headlines_are_no_data():
     assert model.asked == [] and set(markets_of(bodies(hub)[0]).values()) == {"no_data"}
 
 
-LONG = {"en": "x" * 41, "fa": "روند هنوز روشن نیست"}
+LONG = {"en": "x" * 61, "fa": "روند هنوز روشن نیست"}
 USAGE = 9000 * 2e-6 + 5000 * 1e-5
 
 
@@ -196,11 +196,11 @@ def test_a_card_text_that_cannot_be_shown_is_asked_for_once_more():
 
 def test_a_second_bad_answer_keeps_the_first_and_is_not_asked_a_third_time():
     hub = Hub()
-    model = Model(chart={"btc": [view(line=LONG), view(change={"en": "x" * 141, "fa": LONG["fa"]})]})
+    model = Model(chart={"btc": [view(line=LONG), view(change={"en": "x" * 211, "fa": LONG["fa"]})]})
     run_day(hub, model)
     found = bodies(hub)[0]["markets"]["btc"]
-    assert model.asked.count("btc") == 2 and found["outcome"] == "failed" and found["why"] == "line en length 41"
-    assert found["chart"]["other"]["reply"]["change"]["en"] == "x" * 141 and found["cost"] == pytest.approx(2 * USAGE)
+    assert model.asked.count("btc") == 2 and found["outcome"] == "failed" and found["why"] == "line en length 61"
+    assert found["chart"]["other"]["reply"]["change"]["en"] == "x" * 211 and found["cost"] == pytest.approx(2 * USAGE)
 
 
 @pytest.mark.parametrize("chart, news", [
@@ -230,7 +230,7 @@ def test_a_second_ask_that_errors_keeps_the_first_failure_and_both_costs():
     hub, model = Hub(), Model(chart={"btc": [view(line=LONG), requests.Timeout()]})
     run_day(hub, model)
     found = bodies(hub)[0]["markets"]["btc"]
-    assert found["why"] == "line en length 41" and found["chart"]["other"]["reply"] is None
+    assert found["why"] == "line en length 61" and found["chart"]["other"]["reply"] is None
     assert found["cost"] == pytest.approx(USAGE + sa.CHART_WORST)
 
 

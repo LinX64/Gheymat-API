@@ -19,10 +19,11 @@ NEWS_BYTES, NEWS_TOKENS = 12_000, 10_000
 CHART_WORST = CHART_BYTES * PRICES["cache_creation_input_tokens"] + CHART_TOKENS * PRICES["output_tokens"]
 NEWS_WORST = NEWS_BYTES * PRICES["cache_creation_input_tokens"] + NEWS_TOKENS * PRICES["output_tokens"]
 CONNECT = 5
-VERSION = 3
+VERSION = 4
 SHOWN = {"1h": 48, "4h": 42, "1d": 60}
-MAX_REASONS, MAX_INPUTS = 3, 3
+MAX_REASONS, MAX_INPUTS = 3, 8
 LENGTHS = {"line": 40, "text": 70, "change": 140}
+ACCEPTED = {"line": 60, "text": 105, "change": 210}
 FIXED_NUMBERS = frozenset({"1", "4", "5", "14", "20", "50"})
 DIRECTIONS, STRENGTHS = ("up", "down", "nothing"), ("weak", "clear", "strong")
 AGREEMENT = RULES["agreement"]
@@ -216,7 +217,7 @@ def text_of(value, limit: int, allowed: set[str]) -> dict | str:
             return f"{script} number"
         if promises(text):
             return f"{script} promise"
-        if gheymat_news.valid_summary(text, script, allowed) is None:
+        if gheymat_news.valid_summary(text, script, allowed, limit) is None:
             return f"{script} wording"
     return out
 
@@ -224,7 +225,7 @@ def text_of(value, limit: int, allowed: set[str]) -> dict | str:
 def reason_of(found, ids: set[str], allowed: set[str]) -> dict:
     if not isinstance(found, dict) or not isinstance(found.get("against"), bool):
         return {"why": "shape"}
-    inputs, text = found.get("inputs"), text_of(found.get("text"), LENGTHS["text"], allowed)
+    inputs, text = found.get("inputs"), text_of(found.get("text"), ACCEPTED["text"], allowed)
     if not isinstance(inputs, list) or not inputs or not all(isinstance(i, str) and i in ids for i in inputs):
         return {"why": "inputs"}
     why = "inputs" if len(inputs) > MAX_INPUTS else text if isinstance(text, str) else None
@@ -254,7 +255,7 @@ def checked(reply, ids: set[str], allowed: set[str]) -> dict:
     judged = [reason_of(r, ids, allowed) for r in raw]
     reasons = [r for r in judged if "text" in r]
     dropped = [r for r in judged if "why" in r]
-    texts = {name: text_of(reply.get(name), LENGTHS[name], allowed) for name in ("line", "change")}
+    texts = {name: text_of(reply.get(name), ACCEPTED[name], allowed) for name in ("line", "change")}
     broken = [f"{name} {text}" for name, text in texts.items() if isinstance(text, str)]
     if broken:
         return {"failed": ", ".join(broken + codes(dropped))}

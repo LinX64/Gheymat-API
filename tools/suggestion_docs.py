@@ -37,6 +37,8 @@ STORED, FIELDS = "invest.bin", frozenset({"day", "wanted", "documents"})
 STEPS = {"1h": HOUR, "4h": 4 * HOUR, "1d": DAY}
 KIND = "crypto"
 FRESH_HOURS = 26
+ANSWER_HOURS = 72
+LAYOUT = 2
 EXAMPLE = {"account": 1000.0, "risk_percent": SCORE["risk_percent"], "stop_atr": 1.5}
 WORDING = "w2"
 APPROVAL = re.compile(rf"unproven:{WORDING}:(?:owner|legal):(\d{{4}}-\d{{2}}-\d{{2}})")
@@ -159,6 +161,10 @@ def unpriced(row: dict) -> None:
     row["proof"] = {"hash": row["proof"]["hash"]}
 
 
+def named_gone(env) -> set[str]:
+    return set((env.get("SUGGESTIONS_WITHDRAWN") or "").replace(",", " ").split())
+
+
 def restrict(doc: dict, env, now: float, sealed_gone: frozenset = frozenset()) -> dict:
     found = doc.get("analysts")
     if not found:
@@ -166,7 +172,7 @@ def restrict(doc: dict, env, now: float, sealed_gone: frozenset = frozenset()) -
     if not approved(env, now):
         found.update(mode="gate", verdicts=[], ideas=[], results=[])
         doc["how_it_works"] = HOW_FREE
-    gone = sealed_gone | set((env.get("SUGGESTIONS_WITHDRAWN") or "").replace(",", " ").split())
+    gone = sealed_gone | named_gone(env)
     for idea in found["ideas"]:
         if idea["id"] in gone:
             unpriced(idea)
@@ -225,12 +231,25 @@ def state_of(found: dict, side: str | None) -> str:
     return STATES.get(found["outcome"], "failed")
 
 
-def verdicts(latest: dict, now: float, open_sides: dict[str, str]) -> list[dict]:
-    if not is_fresh(latest, now):
+def last_answer(every: list[dict], market: str, now: float, standing: set[str]) -> dict:
+    latest = every[-1]
+    if any(found.get("why") == "checkpoint" for found in latest["markets"].values()):
+        return latest
+    for body in reversed(every):
+        outcome = body["markets"].get(market, {}).get("outcome")
+        over = body is not latest and STATES.get(outcome) == "idea" and market not in standing
+        if outcome in STATES and not over and now - body["made"] <= ANSWER_HOURS * HOUR:
+            return body
+    return latest
+
+
+def verdicts(every: list[dict], now: float, open_sides: dict[str, str], standing: set[str]) -> list[dict]:
+    if not is_fresh(every[-1], now) or not any(map(sh.asked, every)):
         return []
-    return [{"market_id": market, "judged_at": sh.stamp(latest["made"]), "state": state_of(found, open_sides.get(market)),
-             "chart": view_of(found.get("chart")), "news": view_of(found.get("news"), latest.get("news", {}))}
-            for market, found in sorted(latest["markets"].items())]
+    told = {market: last_answer(every, market, now, standing) for market in sorted(every[-1]["markets"])}
+    return [{"market_id": market, "judged_at": sh.stamp(body["made"]), "state": state_of(found, open_sides.get(market)),
+             "chart": view_of(found.get("chart")), "news": view_of(found.get("news"), body.get("news", {}))}
+            for market, body in told.items() for found in [body["markets"][market]]]
 
 
 def proof_of(idea: dict) -> dict:
@@ -307,11 +326,12 @@ def chance_row(found: list[tuple[float, float]]) -> dict:
             "won_percent": round(100 * fmean(s for _, s in found), 1) if found else None}
 
 
-def analysts(every: list[dict], records: list[dict], random_days: dict, candles: dict, now: float) -> dict:
+def analysts(every: list[dict], records: list[dict], random_days: dict, candles: dict, now: float, gone: frozenset) -> dict:
     views, still = valid_views(records), open_ideas(every, now)
     compared_days = [days for days in random_days.values() if days != NO_RANDOM_DAY]
     return {"mode": "unproven", "first_day": next((iso_day(r["made"]) for r in every if sh.asked(r)), None),
-            "checked_at": None, "verdicts": verdicts(records[-1], now, {idea["market"]: idea["side"] for idea, _ in still}),
+            "checked_at": None, "verdicts": verdicts(every, now, {idea["market"]: idea["side"] for idea, _ in still},
+                                                     {idea["market"] for idea, _ in still if idea["id"] not in gone}),
             "ideas": [public_idea(*found) for found in still], "results": closed_ideas(every),
             "sealed": [{"at": sh.stamp(i["made"]), "hash": i["hash"]} for i in sh.ideas_of(every)],
             "tracks": [track_row(name, follow(every, track_ideas(views, name))) for name in TRACKS],
@@ -336,7 +356,7 @@ def ideas_doc(every: list[dict], now: float, env=None) -> dict:
             "result_stats": all_stats(records, track, candles), "compared_with": compared(every, records, track, random_days),
             "past_tests": [rounded({**p, "from": sh.stamp(p["from"]), "to": sh.stamp(p["to"])}) for p in latest["past"]],
             "earlier_records": earlier(every), "record": record_of(records, state),
-            "how_it_works": how_it_works(records), "analysts": analysts(every, records, random_days, candles, now),
+            "how_it_works": how_it_works(every), "analysts": analysts(every, records, random_days, candles, now, gone | named_gone(env or {})),
             "markets": [market_row(m, found) for m in sorted(candles) if (found := newest(every, m))]}
     return restrict(doc, env or {}, now, gone)
 
@@ -467,7 +487,7 @@ def rebuilt(env, hub, keys, before: dict, wanted: list[str], now: float) -> dict
     _, records = sh.loaded(hub, keys)
     made = documents(env, records, now)
     return {**carried(made, before), "day": max((r["day"] for r in records), default=None), "wanted": wanted,
-            "approved": approved(env, now), "documents": made,
+            "approved": approved(env, now), "layout": LAYOUT, "documents": made,
             "open": [idea for idea, _ in open_ideas(records, now)] if records else []}
 
 
@@ -505,13 +525,14 @@ def main(env=None, log=print, now=None, hub=None, http=requests) -> int:
         path.unlink()
         before = held(dr.STATE, keys)
     refresh(before, keys, env, http, now, log)
-    if (before["day"], before["wanted"], before.get("approved")) == (sh.day_of(now), wanted, approved(env, now)):
+    if (before["day"], before["wanted"], before.get("approved"), before.get("layout")) == (sh.day_of(now), wanted, approved(env, now), LAYOUT):
         log("suggestion documents: already made today")
         return 0
     try:
         hub = hub or dr.GitHub(env)
         newest_item = [i["id"] for i in sh.own_items(hub, sh.ARTIFACT)[-1:]]
-        if ((before.get("newest"), before["wanted"], before.get("approved")) == (newest_item, wanted, approved(env, now))
+        if ((before.get("newest"), before["wanted"], before.get("approved"), before.get("layout"))
+                == (newest_item, wanted, approved(env, now), LAYOUT)
                 and now - before.get("at", 0) < HOUR):
             log("suggestion documents: nothing new")
             return 0
