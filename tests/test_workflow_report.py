@@ -111,14 +111,16 @@ def test_all_actions_pinned_to_full_sha():
         assert re.search(r"@[0-9a-f]{40}$", line), line
 
 
-def test_the_day_is_claimed_before_any_long_work():
+def test_the_day_is_claimed_only_after_an_evaluated_report():
     body = job("report")
-    order = [body.index(f"- name: {n}") for n in ("Check today", "Mark the day", "Claim the day",
-                                                    "Python and dependencies", "Restore feed state", "Build report")]
+    order = [body.index(f"- name: {n}") for n in ("Check today", "Python and dependencies", "Restore feed state",
+                                                    "Build report", "Upload report", "Mark the day", "Claim the day")]
     assert order == sorted(order)
-    claim = body.split("- name: Claim the day")[1].split("- name: Python and dependencies")[0]
-    assert "steps.check.outputs.skip == 'false'" in claim and "steps.check.outputs.name" in claim
-    final = body.split("- name: Upload report")[1]
+    for name in ("Mark the day", "Claim the day"):
+        assert ("if: steps.run.outputs.evaluated == 'true' && steps.run.outputs.report != 'true'\n"
+                in step(body, name))
+    assert "steps.check.outputs.name" in step(body, "Claim the day")
+    final = step(body, "Upload report")
     assert "steps.run.outputs.report == 'true'" in final and "overwrite: true" in final
 
 

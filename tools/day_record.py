@@ -47,6 +47,7 @@ ARTIFACT = "day-record"
 MEMBER = re.compile(r"(\d{4}-\d{2}-\d{2})\.bin")
 API = "https://api.github.com/repos/"
 TRIES = 3
+KEEP_COPIES = 3
 DIST, STATE, OUT = Path("dist"), Path(".feed-state"), Path(".day-out")
 
 
@@ -307,20 +308,28 @@ def made_at(body: dict) -> datetime:
     return datetime.fromisoformat(body["made"])
 
 
+def enough(copies: list[dict[str, bytes]]) -> bool:
+    days = {match[1]: name for found in copies for name in found if (match := MEMBER.fullmatch(name))}
+    return len(copies) >= KEEP_COPIES and bool(days) and not missed(days, date.fromisoformat(max(days)))
+
+
 def stored_days(hub: GitHub, keys, artifact=ARTIFACT, required=REQUIRED) -> tuple[dict[str, bytes], list[dict], list[str]]:
     files: dict[str, bytes] = {}
     records: dict[str, dict] = {}
     problems: set[str] = set()
     items = hub.get("/actions/artifacts", name=artifact, per_page=100).json()["artifacts"]
-    for item in sorted(items, key=itemgetter("created_at")):
+    copies: list[dict[str, bytes]] = []
+    for item in sorted(items, key=itemgetter("created_at"), reverse=True):
+        if enough(copies):
+            break
         run = item["workflow_run"]
         if item["expired"] or run["head_repository_id"] != run["repository_id"]:
             continue
         try:
-            found = downloaded(hub, item["archive_download_url"])
+            copies.append(downloaded(hub, item["archive_download_url"]))
         except Exception as e:
             problems.add(f"download {item['id']} {type(e).__name__}")
-            continue
+    for found in reversed(copies):
         for name, raw in found.items():
             match = MEMBER.fullmatch(name)
             if not match:
