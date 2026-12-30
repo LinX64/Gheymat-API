@@ -32,6 +32,8 @@ STEP_SECONDS = 15
 FETCH_SECONDS = 9
 SEEN_DAYS = 180
 ENERGY_MAX_AGE = timedelta(days=30)
+METAL_MAX_AGE = timedelta(days=4)
+MAX_AGE = {"energy": ENERGY_MAX_AGE, "metals": METAL_MAX_AGE}
 ENERGY_DAYS = 400
 CAR_GROUPS = {"domestic": ("45", "factory", 80), "imported": ("46", "dealer", 100)}
 CAR_RANGES = {"domestic": (2 * 10 ** 9, 3 * 10 ** 10), "imported": (3 * 10 ** 9, 10 ** 11)}
@@ -449,6 +451,11 @@ def merged(old: dict | None, fresh: dict, order, check, log) -> list[dict]:
     return groups
 
 
+def within_age(groups: list[dict], now: datetime) -> list[dict]:
+    kept = [{**g, "rows": [r for r in g["rows"] if now - parsed(r["asOf"]) <= MAX_AGE[g["id"]]]} for g in groups]
+    return [g for g in kept if g["rows"]]
+
+
 def write_cars(write, old: dict | None, groups: list[dict], stamp: str) -> None:
     groups, photos = car_photos.attached(groups)
     groups, specs_credit = car_specs.attached(groups)
@@ -482,7 +489,7 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
         state["energy"] = official
         save()
     energy = newest_energy(official, contract_energy(load(INVEST_MARKETS)))
-    groups = [*([energy] if energy else []), *(group for group in groups if group["id"] != "energy")]
+    groups = within_age([*([energy] if energy else []), *(group for group in groups if group["id"] != "energy")], moment)
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
     if fresh.keys() & checks.keys():
