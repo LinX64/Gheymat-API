@@ -2,13 +2,17 @@
 
 ## Unreleased
 
+Photos in messages, for a coming iPhone version. The code is on `master` with 3.8.0, but the mail service is deployed by hand and is not deployed yet.
+
+- `POST /v1/account/message` of the mail service emails a signed-in person's message with 1 to 3 photos to support. It has its own daily limits.
+
+## 3.8.1 (2026-12-30)
+
 Oil and gas prices on the Markets page are hours old at most on trading days, no longer days. Installed apps need no update.
 
 - `v1/markets` takes `brent`, `wti` and `natgas` from the contract prices already used in Invest when all three are there and newer than the official daily prices; `credit` names the source in use. The shape is unchanged.
 
-Photos in messages, for a coming iPhone version. The code is on `master` with 3.8.0, but the mail service is deployed by hand and is not deployed yet.
-
-- `POST /v1/account/message` of the mail service emails a signed-in person's message with 1 to 3 photos to support. It has its own daily limits.
+- The live check at the end of each publish run also reads the Invest facts.
 
 ## 3.8.0 (2026-12-30)
 
