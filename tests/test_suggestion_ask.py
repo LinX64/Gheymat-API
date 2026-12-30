@@ -187,6 +187,12 @@ def test_a_dropped_reason_still_counts_for_the_calendar_rule(bad):
     assert len(kept["reasons"]) == 2 and sa.counted(kept, {"h1": "A", "h2": "B"})["why"] == "calendar only"
 
 
+def test_a_weak_news_view_needs_two_outlets_too():
+    found = view("up", "weak", ids=("h1", "h2"))
+    assert sa.counted(found, {"h1": "A", "h2": "B"}) == {**found, "counts": False}
+    assert sa.counted(found, {"h1": "A", "h2": "A"})["why"] == "one outlet"
+
+
 def test_news_needs_two_outlets_for_the_view():
     found = view(ids=("h1", "h2"))
     assert sa.counted(found, {"h1": "A", "h2": "B"})["counts"] is True
@@ -236,7 +242,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, gheymat_news.near_identical,
                                              gheymat_news.headline_tokens, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (4, "919e0b47e440")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (5, "24f3437ca12e")
 
 
 def test_the_record_id_follows_the_prompt_and_the_rules_and_not_the_model():
