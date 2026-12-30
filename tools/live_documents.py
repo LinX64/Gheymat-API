@@ -111,7 +111,10 @@ def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
         facts += [f"{name} {age} h" for name, age in ages.items()]
         problems += [f"no {name}" for name in sorted(suggestion_market.NAMES.keys() - ages.keys())]
     if logical == gheymat_markets.MARKETS:
-        facts += [raw_note(row, now) for group in doc.get("groups", []) for row in group.get("rows", [])]
+        rows = [row for group in doc.get("groups", []) for row in group.get("rows", [])]
+        facts += [raw_note(row, now) for row in rows]
+        facts += [f"absent {code}" for code in (*gheymat_markets.ENERGY, *gheymat_markets.METALS)
+                  if code not in {row["code"] for row in rows}]
     if logical == SUGGESTIONS:
         facts.append(f"analysts: {doc['analysts'].get('mode')}" if doc.get("analysts") else "analysts: absent")
         if (doc.get("analysts") or {}).get("mode") == "unproven":
