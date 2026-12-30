@@ -482,15 +482,15 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     jumps = state.setdefault("pending", {}).setdefault("metals", {})
     checks = {"energy": lambda new, old: checked_energy(new, old, moment),
               "metals": lambda new, old: checked_metals(new, old, jumps, moment, log)}
-    known = [group for group in (official_energy(state, markets), group_of(markets, "metals")) if group]
+    known = [group for group in (official_energy(state, markets), state.get("metals") or group_of(markets, "metals")) if group]
     groups = merged({"groups": known}, fresh, ("energy", "metals"), checks, log)
     official = group_of({"groups": groups}, "energy")
-    if official:
-        state["energy"] = official
+    if groups:
+        state.update({group["id"]: group for group in groups})
         save()
     energy = newest_energy(official, contract_energy(load(INVEST_MARKETS)))
     groups = within_age([*([energy] if energy else []), *(group for group in groups if group["id"] != "energy")], moment)
-    if groups and groups != (markets or {}).get("groups"):
+    if groups != (markets or {}).get("groups", []):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
     if fresh.keys() & checks.keys():
         log("markets: " + ", ".join(f"{len(g['rows'])} {g['id']}" for g in groups))

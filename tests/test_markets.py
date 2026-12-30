@@ -235,6 +235,26 @@ def test_a_missing_metal_keeps_its_last_row(tmp_path):
     assert [(r["code"], r["price"]) for r in rows[:2]] == [("silver", 42.1), ("platinum", 1290.0)]
 
 
+def test_a_metal_that_returns_after_it_was_dropped_still_has_to_confirm_a_jump(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    run(tmp_path, docs, Session(failing=("XAG", "XPT", "XPD", "HG")), NOW + 5 * 86400)
+    assert mk.group_of(docs[mk.MARKETS], "metals") is None
+    session = Session()
+    session.scale["XAG"] = 2
+    for day, shown in ((29, False), (30, False), (31, True)):
+        session.metal_time = f"2026-12-{day}T10:00:00Z"
+        run(tmp_path, docs, session, NOW + (day - 23) * 86400)
+        assert ("silver" in metal_rows(docs)) is shown
+
+
+def test_the_document_is_emptied_when_every_group_is_too_old(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    written = run(tmp_path, docs, Session(failing=("XAG", "XPT", "XPD", "HG", "seriesid")), NOW + 40 * 86400)
+    assert written[mk.MARKETS]["groups"] == []
+
+
 def test_a_page_over_the_byte_cap_is_refused(monkeypatch):
     monkeypatch.setattr(mk, "MAX_PAGE_BYTES", 100)
     with pytest.raises(ValueError, match="too large"):
