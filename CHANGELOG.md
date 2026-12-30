@@ -1,10 +1,24 @@
 # Changelog
 
-## Unreleased
+## 3.8.0 (unreleased)
 
-The iPhone app can send Contact us and ideas with photos.
+The price host serves round country flags as images. The iPhone app can send Contact us and ideas with photos. Installed apps keep working and need no update.
 
-- `POST /v1/account/message` of the mail service emails a signed-in person's message with 1 to 3 photos to support. It has its own daily limits. Installed apps keep working and need no update.
+- `/icons/flags/1/<cc>.png` serves 198 flags as 160 x 160 PNG files with a transparent corner, where `<cc>` is the two-letter code of the flag emoji. They are cached for a year; a changed drawing gets a new folder number.
+- Every rate carries `icon`, the address of its picture: a path in the feed, a full URL in the paid API (rates and history), and `null` for gold, coins and crypto, which have no picture yet.
+- The drawings are from Circle Flags (MIT licence).
+- `POST /v1/account/message` of the mail service emails a signed-in person's message with 1 to 3 photos to support. It has its own daily limits.
+
+## 3.7.0 (2026-12-30)
+
+Invest says every day which way the AI leans. Installed apps keep working and need no update.
+
+- The AI names a direction for each coin, also on an unclear day, and says so when the sign is weak. Until now it was told that no view is right on most days, so every coin showed "No view".
+- When the chart and the news lean the same way, the apps show "Both up" or "Both down". When they differ, they show "Disagree". A coin without news that matters can still show "No view".
+- A buy or sell idea with prices still needs two clear or strong answers. Weak signs never count in the track record.
+- News from a single outlet stays hidden, also when it is weak.
+- The questions changed, so the track record starts again with this version. The number of AI calls and the monthly cap are unchanged.
+- The check of the live documents is a step of the "Publish prices" job. A problem is a warning and no longer a failed run.
 
 ## 3.6.1 (2026-12-30)
 

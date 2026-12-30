@@ -170,7 +170,7 @@ export const LATEST = {
   source: "hidden-source",
   flags: ["static"],
   rates: [
-    { code: "usd", kind: "currency", unit: 1, quote: "toman", buy: 265000, sell: 265200, price: null, en: "US Dollar", fa: "دلار", flag: "us", source: "hidden-source", fetchedAt: "x", computed: false },
+    { code: "usd", kind: "currency", unit: 1, quote: "toman", buy: 265000, sell: 265200, price: null, en: "US Dollar", fa: "دلار", flag: "us", icon: "/icons/flags/1/us.png", source: "hidden-source", fetchedAt: "x", computed: false },
     { code: "btc", kind: "crypto", unit: 1, quote: "usd", buy: null, sell: null, price: 90000, usdPrice: 90000, tomanPrice: 23850000000, en: "Bitcoin", fa: "بیت", flag: "", computed: true },
   ],
 };

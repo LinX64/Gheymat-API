@@ -215,19 +215,24 @@ def sources_of(inputs: list[str], news: dict) -> list[dict]:
              "state_media": i in news["state_media"]} for i in inputs if i in news.get("outlets", {})]
 
 
-def view_of(view: dict | None, news: dict | None = None) -> dict | None:
+def view_of(view: dict | None, news: dict | None = None, weak: bool = True) -> dict | None:
     if not view or "failed" in view:
         return None
-    if not view["counts"] and view["direction"] != "nothing":
+    if view["direction"] != "nothing" and (view.get("why") or not (weak or view["counts"])):
         return {"direction": "nothing", "line": None, "reasons": [], "change": None}
     reasons = [{"against": r["against"], "text": r["text"],
                 **({} if news is None else {"sources": sources_of(r["inputs"], news)})} for r in view["reasons"]]
     return {"direction": view["direction"], "line": view["line"], "reasons": reasons, "change": view["change"]}
 
 
-def state_of(found: dict, side: str | None) -> str:
+def state_of(found: dict, side: str | None, weak: bool) -> str:
     if found["outcome"] == "still_open" and side and SIDES[found["chart"]["direction"]] != side:
         return "quiet"
+    if found["outcome"] == "quiet" and weak:
+        leans = {(view_of(found.get(name)) or {}).get("direction", "nothing") for name in ANALYSTS}
+        if leans == set(SIDES):
+            return "disagree"
+        return "quiet" if "nothing" in leans or side and SIDES[min(leans)] != side else "idea"
     return STATES.get(found["outcome"], "failed")
 
 
@@ -247,9 +252,10 @@ def verdicts(every: list[dict], now: float, open_sides: dict[str, str], standing
     if not is_fresh(every[-1], now) or not any(map(sh.asked, every)):
         return []
     told = {market: last_answer(every, market, now, standing) for market in sorted(every[-1]["markets"])}
-    return [{"market_id": market, "judged_at": sh.stamp(body["made"]), "state": state_of(found, open_sides.get(market)),
-             "chart": view_of(found.get("chart")), "news": view_of(found.get("news"), body.get("news", {}))}
-            for market, body in told.items() for found in [body["markets"][market]]]
+    return [{"market_id": market, "judged_at": sh.stamp(body["made"]),
+             "state": state_of(found, open_sides.get(market), weak and body is every[-1]),
+             "chart": view_of(found.get("chart"), weak=weak), "news": view_of(found.get("news"), body.get("news", {}), weak)}
+            for market, body in told.items() for found, weak in [(body["markets"][market], body["engine"] == ENGINE)]]
 
 
 def proof_of(idea: dict) -> dict:

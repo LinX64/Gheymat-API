@@ -1,4 +1,4 @@
-name: Publish
+name: Publish prices
 run-name: ${{ inputs.quiet && 'Publish prices (quiet)' || github.event_name == 'push' && 'Publish prices (after a release)' || 'Publish prices' }}
 
 on:
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish
+    name: Publish prices
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
@@ -203,6 +203,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh cache list --key feed-state- --sort created_at --order desc --limit 100 --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete
+
+      - name: Live documents
+        if: steps.window.outputs.open == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          timeout 10 python -u tools/live_documents.py || echo "::warning title=Live documents::Look at this step, a live document has a problem"
+        env:
+          GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
 
       - name: Instagram price story
         if: success() && steps.window.outputs.open == 'true'
