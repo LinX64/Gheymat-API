@@ -1761,3 +1761,9 @@ def test_failed_polls_give_one_counted_warning_with_type_names_only(monkeypatch,
 def test_clean_or_empty_polls_give_no_warning(monkeypatch, capsys):
     assert run_main_with_polls(monkeypatch, ["m1", None]) == ["m1", ""]
     assert capsys.readouterr().out == ""
+
+
+def test_a_command_over_its_time_limit_keeps_what_it_printed():
+    script = "import time; print('markets: started'); time.sleep(60)"
+    env = pl.Loop(pl.Env(), {}, lambda: "").child_env()
+    assert pl.Env().run([sys.executable, "-c", script], env=env, timeout=3) == (124, "markets: started\n")

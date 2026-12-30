@@ -212,3 +212,8 @@ def test_history_ends_on_the_forecast_basis_after_an_invalid_latest_close(tmp_pa
     doc, reason = fc.build_forecast("usd", gheymat_ai.points_from_series(series), TODAY, NOW)
     assert reason is None
     assert doc["basis"] == {"date": last["date"], "price": last["price"]}
+
+
+def test_a_skipped_document_is_named(tmp_path, capsys):
+    feed_publish.write(tmp_path / "v1" / "markets", {"price": float("nan")})
+    assert capsys.readouterr().err == "document markets skipped (ValueError)\n"

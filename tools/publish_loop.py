@@ -129,20 +129,20 @@ class Env:
             output, _ = process.communicate(timeout=timeout)
             return process.returncode, output or ""
         except subprocess.TimeoutExpired:
-            self.stop_group(process)
-            return 124, ""
+            return 124, self.stop_group(process)
 
     def stop_group(self, process):
         for signal_number in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(process.pid, signal_number)
             except OSError:
-                return
+                return ""
             try:
-                process.communicate(timeout=10)
-                return
+                output, _ = process.communicate(timeout=10)
+                return output or ""
             except subprocess.TimeoutExpired:
                 continue
+        return ""
 
     def rmtree(self, path):
         shutil.rmtree(path, ignore_errors=True)
@@ -415,6 +415,7 @@ class Loop:
 
     def child_env(self, *secrets, **extra):
         child = {name: value for name, value in self.environ.items() if name in secrets or name not in SECRETS}
+        child["PYTHONUNBUFFERED"] = "1"
         child.update(extra)
         return child
 
