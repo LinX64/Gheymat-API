@@ -218,7 +218,7 @@ def sources_of(inputs: list[str], news: dict) -> list[dict]:
 def view_of(view: dict | None, news: dict | None = None) -> dict | None:
     if not view or "failed" in view:
         return None
-    if not view["counts"] and view["direction"] != "nothing":
+    if view.get("why") and view["direction"] != "nothing":
         return {"direction": "nothing", "line": None, "reasons": [], "change": None}
     reasons = [{"against": r["against"], "text": r["text"],
                 **({} if news is None else {"sources": sources_of(r["inputs"], news)})} for r in view["reasons"]]
@@ -228,6 +228,9 @@ def view_of(view: dict | None, news: dict | None = None) -> dict | None:
 def state_of(found: dict, side: str | None) -> str:
     if found["outcome"] == "still_open" and side and SIDES[found["chart"]["direction"]] != side:
         return "quiet"
+    if found["outcome"] == "quiet":
+        leans = [(view_of(found.get(name)) or {}).get("direction", "nothing") for name in ANALYSTS]
+        return "quiet" if "nothing" in leans else "idea" if len(set(leans)) == 1 else "disagree"
     return STATES.get(found["outcome"], "failed")
 
 
