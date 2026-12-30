@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+The iPhone app can send Contact us and ideas with photos.
+
+- `POST /v1/account/message` of the mail service emails a signed-in person's message with 1 to 3 photos to support. It has its own daily limits. Installed apps keep working and need no update.
+
 ## 3.6.1 (2026-12-30)
 
 Every coin in Invest shows an answer of the AI. Installed apps keep working and need no update.
