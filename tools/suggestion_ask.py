@@ -19,7 +19,7 @@ NEWS_BYTES, NEWS_TOKENS = 12_000, 10_000
 CHART_WORST = CHART_BYTES * PRICES["cache_creation_input_tokens"] + CHART_TOKENS * PRICES["output_tokens"]
 NEWS_WORST = NEWS_BYTES * PRICES["cache_creation_input_tokens"] + NEWS_TOKENS * PRICES["output_tokens"]
 CONNECT = 5
-VERSION = 4
+VERSION = 5
 SHOWN = {"1h": 48, "4h": 42, "1d": 60}
 MAX_REASONS, MAX_INPUTS = 3, 8
 LENGTHS = {"line": 40, "text": 70, "change": 140}
@@ -59,9 +59,10 @@ CHART_SYSTEM = (
     "number was known at the decision time.\n"
     "Say where the price is more likely to be five days from now: up, down or nothing. Use only this input. Do not use "
     "anything you remember about this coin or about news.\n"
-    "On most days the right answer is nothing. A weak view does more harm than no view. Say up or down only when several "
-    "facts point the same way.\n"
-    "strength is weak, clear or strong. Give at most three reasons. In each reason, inputs holds the ids of the facts it "
+    "Always say which way the facts lean, up or down, also on an unclear day. Say nothing only when the facts for up and "
+    "for down are equal.\n"
+    "strength is weak when the facts are mixed, clear when several facts point the same way and strong when nearly all do. "
+    "When it is weak, line says that it is a weak sign. Give at most three reasons. In each reason, inputs holds the ids of the facts it "
     "rests on. For up or down give at least one reason for your view and one against it, the strongest you can find "
     "against it. change says what would change your mind. line sums up your view for a card.\n"
     "Do not name an entry, a stop or a target. Code sets them.\n" + WRITING)
@@ -75,9 +76,10 @@ NEWS_SYSTEM = (
     "false, so a view needs at least two different headlines about the same fact or cause. A headline that only reports "
     "a price move is not a reason. The calendar gives dates only: the results are not known, and a date alone is never a "
     "reason for up or down.\n"
-    "On most days the right answer is nothing. If nothing here matters for a coin, say nothing for it. Do not give all "
+    "When the news matters for a coin, say which way it leans, also when the sign is weak. If nothing here matters for a "
+    "coin, say nothing for it. Do not give all "
     "coins the same view unless the news really is about all of them.\n"
-    "strength is weak, clear or strong. Give at most three reasons per coin. In each reason, inputs holds the ids it "
+    "strength is weak, clear or strong. When it is weak, line says that it is a weak sign. Give at most three reasons per coin. In each reason, inputs holds the ids it "
     "rests on. For up or down give at least one reason for your view and one against it. change says what would change "
     "your mind. line sums up your view for a card. Write \"reports say\" for anything that is not officially confirmed.\n"
     + WRITING)
@@ -266,12 +268,12 @@ def checked(reply, ids: set[str], allowed: set[str]) -> dict:
 
 
 def counted(found: dict, outlets: dict[str, str] | None = None) -> dict:
-    counts = found["direction"] != "nothing" and found["strength"] in AGREEMENT["counts"]
-    if counts and outlets is not None:
+    leans = found["direction"] != "nothing"
+    if leans and outlets is not None:
         named = {outlets[i] for r in found["reasons"] if not r["against"] for i in r["inputs"] if i in outlets}
         if len(named) < AGREEMENT["min_outlets"]:
             return {**found, "counts": False, "why": "one outlet"}
         rested = [r for r in (*found["reasons"], *found.get("dropped", [])) if "inputs" in r]
         if any(all(i.startswith("e") for i in r["inputs"]) for r in rested if not r["against"]):
             return {**found, "counts": False, "why": "calendar only"}
-    return {**found, "counts": counts}
+    return {**found, "counts": leans and found["strength"] in AGREEMENT["counts"]}
