@@ -450,6 +450,33 @@ def test_two_weak_views_say_what_they_lean_to_without_an_idea(two_days, chart, n
     assert "xrp" not in {idea["market_id"] for idea in shown["ideas"]}
 
 
+def weak_pair(records, market, direction):
+    found = records[-1]["markets"][market]
+    found |= {"outcome": "quiet", **{name: {**found[name], "direction": direction, "counts": False} for name in ("chart", "news")}}
+    return records
+
+
+@pytest.mark.parametrize("direction, state", [("up", "idea"), ("down", "quiet")])
+def test_two_weak_views_against_an_open_idea_are_no_new_idea(two_days, direction, state):
+    records = weak_pair(later_day(two_days[:1]), "btc", direction)
+    assert "btc" in {idea["market_id"] for idea in analysts(records, now=records[-1]["made"] + HOUR)["ideas"]}
+    assert told(records, "btc")["state"] == state
+
+
+def test_an_older_weak_pair_is_shown_with_its_day_and_not_as_an_idea(two_days):
+    records = weak_pair(later_day(two_days), "xrp", "up")
+    assert told(records, "xrp")["state"] == "idea"
+    row = told(later_day(records, xrp="failed"), "xrp")
+    assert (row["state"], row["chart"]["direction"], row["judged_at"]) == ("quiet", "up", sh.stamp(records[-1]["made"]))
+
+
+def test_weak_views_of_an_older_engine_stay_hidden(two_days, monkeypatch):
+    records = weak_pair(later_day(two_days), "xrp", "up")
+    monkeypatch.setattr(sd, "ENGINE", "another")
+    row = told(records, "xrp")
+    assert (row["state"], row["chart"]["direction"], row["news"]["direction"]) == ("quiet", "nothing", "nothing")
+
+
 def test_an_open_buy_idea_has_its_prices_and_proof(two_days):
     sealed = open_idea(two_days)
     found = next(i for i in analysts(two_days)["ideas"] if i["market_id"] == "btc")
