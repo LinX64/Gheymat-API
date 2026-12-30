@@ -23,9 +23,13 @@ def attached(groups: list[dict]) -> tuple[list[dict], dict]:
             row = {key: value for key, value in source.items() if key != "photo"}
             slug = known["names"].get(row["name"]["fa"])
             if slug:
-                photo = known["photos"][slug]
-                used[slug] = {"path": f"/{PUBLIC}/{photo['file']}", **{key: photo[key] for key in CREDIT}}
-                row["photo"] = slug
+                photo, extra = known["photos"][slug], {}
+            else:
+                slug = f"drawing-{row.get('body')}"
+                slug = slug if slug in known["drawings"] else "drawing-suv"
+                photo, extra = known["drawings"][slug], {"drawing": True}
+            used[slug] = {"path": f"/{PUBLIC}/{photo['file']}", **{key: photo[key] for key in CREDIT}, **extra}
+            row["photo"] = slug
             rows.append(row)
         out.append({**group, "rows": rows})
     return out, used
