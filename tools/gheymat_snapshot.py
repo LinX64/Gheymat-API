@@ -92,15 +92,19 @@ def notify(out: Path) -> int:
     feed_publish.SEALER = gheymat_reader.Reader.from_env()
     state_dir = os.environ.get("GHEYMAT_STATE_DIR") or None
     snapshot = load_published(out, "v1/latest", feed_publish.SEALER)
-    with contextlib.suppress(Exception):
+    try:
         import live_notify
         live_notify.run(os.environ, state_dir, snapshot["rates"], load_daily(out),
                         gheymat_ai.default_today().isoformat(), snapshot["fetchedAt"],
                         load_doc=lambda logical: load_published(out, logical, feed_publish.SEALER))
-    with contextlib.suppress(Exception):
+    except Exception as e:
+        print(f"live-notify: failed ({type(e).__name__})")
+    try:
         import telegram_rates
         telegram_rates.run(os.environ, state_dir, snapshot["rates"], datetime.now(UTC),
                            observed_at=snapshot["fetchedAt"])
+    except Exception as e:
+        print(f"telegram-rates: failed ({type(e).__name__})")
     return 0
 
 

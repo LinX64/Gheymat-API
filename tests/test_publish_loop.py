@@ -496,9 +496,9 @@ def test_news_refresh_outside_the_day_window_runs_the_slow_lane_first():
 
 def test_news_child_log_lines_are_echoed():
     loop, env = make(5)
-    env.outputs["news"] = "news: refreshed\nnoise line\n::warning::news: feed slow\nai: news kept 3\nother: x\n"
+    env.outputs["news"] = "news: refreshed\nnoise line\n::warning::news: feed slow\nai: news kept 3\ndocument v1/news skipped (ValueError)\nother: x\n"
     loop.serve()
-    for line in ("news: refreshed", "::warning::news: feed slow", "ai: news kept 3"):
+    for line in ("news: refreshed", "::warning::news: feed slow", "ai: news kept 3", "document v1/news skipped (ValueError)"):
         assert line in env.lines
     assert "noise line" not in env.lines and "other: x" not in env.lines
 
@@ -1761,3 +1761,9 @@ def test_failed_polls_give_one_counted_warning_with_type_names_only(monkeypatch,
 def test_clean_or_empty_polls_give_no_warning(monkeypatch, capsys):
     assert run_main_with_polls(monkeypatch, ["m1", None]) == ["m1", ""]
     assert capsys.readouterr().out == ""
+
+
+def test_a_command_over_its_time_limit_keeps_what_it_printed():
+    script = "import time; print('markets: started'); time.sleep(60)"
+    env = pl.Loop(pl.Env(), {}, lambda: "").child_env()
+    assert pl.Env().run([sys.executable, "-c", script], env=env, timeout=3) == (124, "markets: started\n")
