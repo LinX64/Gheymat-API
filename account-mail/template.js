@@ -82,6 +82,18 @@ function actionLinks(kind, link) {
   return { en: `${SITE}/${page}`, fa: `${SITE}/fa/${page}` };
 }
 
+export function messageMail({ kind, topic, message, lang, appVersion, email, confirmed }) {
+  const subject = [kind === "idea" ? "Idea from the iPhone app" : "Contact us", topic, appVersion].filter(Boolean).join(", ");
+  const details = [["Kind", kind], ["Topic", topic ?? "none"], ["Language", lang], ["App version", appVersion], ["From", email], ["Address confirmed", confirmed ? "yes" : "no"]].map(([name, value]) => `${name}: ${value}`);
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="font-family:${LATIN};font-size:16px;line-height:26px">
+<div dir="auto" style="white-space:pre-wrap">${escapeHtml(message)}</div>
+<hr>
+<p>${details.map(escapeHtml).join("<br>")}</p>
+</body></html>`;
+  const text = `${message}\n\n---\n\n${details.join("\n")}`;
+  return { subject, html, text };
+}
+
 export function mail(kind, email, value) {
   const { subject, en, fa } = MAILS[kind];
   const links = kind === "code" ? {} : actionLinks(kind, value);

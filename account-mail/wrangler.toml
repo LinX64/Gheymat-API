@@ -12,6 +12,8 @@ PROJECT_ID = "gheymat-6508d"
 ADDRESS_LIMIT = "5"
 VISITOR_LIMIT = "20"
 DAILY_LIMIT = "90"
+MESSAGE_ACCOUNT_LIMIT = "5"
+MESSAGE_DAILY_LIMIT = "10"
 
 [[durable_objects.bindings]]
 name = "QUOTA"

@@ -2,11 +2,12 @@
 
 ## 3.8.0 (unreleased)
 
-The price host serves round country flags as images. Installed apps keep working and need no update.
+The price host serves round country flags as images. The iPhone app can send Contact us and ideas with photos. Installed apps keep working and need no update.
 
 - `/icons/flags/1/<cc>.png` serves 198 flags as 160 x 160 PNG files with a transparent corner, where `<cc>` is the two-letter code of the flag emoji. They are cached for a year; a changed drawing gets a new folder number.
 - Every rate carries `icon`, the address of its picture: a path in the feed, a full URL in the paid API (rates and history), and `null` for gold, coins and crypto, which have no picture yet.
 - The drawings are from Circle Flags (MIT licence).
+- `POST /v1/account/message` of the mail service emails a signed-in person's message with 1 to 3 photos to support. It has its own daily limits.
 
 ## 3.7.0 (2026-12-30)
 
