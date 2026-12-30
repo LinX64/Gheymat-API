@@ -21,6 +21,7 @@ from archive_store import write_atomic
 from times import TEHRAN, iso, parsed
 
 CARS, HISTORY, MARKETS = "v1/cars", "v1/cars-history", "v1/markets"
+INVEST_MARKETS = "v1/invest/markets"
 NAMES_FILE = Path(__file__).resolve().parent / "car_names.json"
 STATE_FILE = "markets_state.json"
 INTERVALS = {"domestic": 3600, "imported": 3600, "energy": 3600, "metals": 900}
@@ -247,6 +248,28 @@ def checked_energy(fresh: dict, old: dict | None, now: datetime) -> dict:
     return with_missing_rows(fresh, rows, before, ENERGY)
 
 
+def official_energy(state: dict, doc: dict | None) -> dict | None:
+    published = group_of(doc, "energy")
+    return state.get("energy") or (published if published and published["credit"] == CREDITS["energy"] else None)
+
+
+def contract_energy(doc: dict | None) -> dict | None:
+    priced = {row["id"]: row for row in (doc or {}).get("markets", []) if row["kind"] == "futures"}
+    if not ENERGY.keys() <= priced.keys():
+        return None
+    rows = []
+    for code, (_, en, fa, unit) in ENERGY.items():
+        row = priced[code]
+        previous = {"previous": row["daily"]["c"][-1]} if "change_percent" in row and "daily" in row else {}
+        rows.append({"code": code, "en": en, "fa": fa, "unit": unit, "quote": "usd", "price": row["price"], **previous,
+                     "asOf": row["price_at"]})
+    return {"id": "energy", "credit": doc["credits"]["candles"], "updatedAt": max(row["asOf"] for row in rows), "rows": rows}
+
+
+def newest_energy(official: dict | None, contracts: dict | None) -> dict | None:
+    return max((group for group in (official, contracts) if group), key=lambda group: group["updatedAt"], default=None)
+
+
 def confirmed(row: dict, pending: dict) -> bool:
     level, days = pending.get(row["code"], (row["price"], []))
     if far(row["price"], level, 1.1):
@@ -452,7 +475,11 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     jumps = state.setdefault("pending", {}).setdefault("metals", {})
     checks = {"energy": lambda new, old: checked_energy(new, old, moment),
               "metals": lambda new, old: checked_metals(new, old, jumps, moment, log)}
-    groups = merged(markets, fresh, ("energy", "metals"), checks, log)
+    known = [group for group in (official_energy(state, markets), group_of(markets, "metals")) if group]
+    groups = merged({"groups": known}, fresh, ("energy", "metals"), checks, log)
+    state["energy"] = group_of({"groups": groups}, "energy")
+    energy = newest_energy(state["energy"], contract_energy(load(INVEST_MARKETS)))
+    groups = [*([energy] if energy else []), *(group for group in groups if group["id"] != "energy")]
     if groups and groups != (markets or {}).get("groups"):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
     if fresh.keys() & checks.keys():

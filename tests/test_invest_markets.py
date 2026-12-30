@@ -64,7 +64,7 @@ def feed(metal_day="2026-12-23", ounce=3640.0):
         "v1/history/ounce": {"points": [{"date": "2026-12-21", "price": 3600.0}, {"date": "2026-12-22", "price": 3610.0},
                                         {"date": "2026-12-23", "price": 3640.0}]},
         mk.MARKETS: {"groups": [
-            {"id": "energy", "rows": [{"code": "brent", "price": 91.5, "asOf": "2026-12-18T00:00:00Z"}]},
+            {"id": "energy", "credit": mk.CREDITS["energy"], "rows": [{"code": "brent", "price": 91.5, "asOf": "2026-12-18T00:00:00Z"}]},
             {"id": "metals", "rows": [{"code": "silver", "price": 42.1, "asOf": f"{metal_day}T10:00:00Z"}]}]}}
 
 
@@ -401,6 +401,17 @@ def test_candles_give_fresh_energy_and_copper_rows_and_frames_for_the_rest(tmp_p
     assert "frames" in found["eurusd"] and found["eurusd"]["kind"] == "forex"
     assert not any("frames" in found[name] or "chart_credit" in found[name] for name in ("silver", "gbpusd", "usdjpy", "gbpjpy"))
     assert "candles" in docs[im.DOCUMENT]["credits"]
+
+
+def test_the_energy_history_stays_official_after_the_markets_document_takes_contract_prices(tmp_path):
+    docs = feed()
+    official = mk.group_of(docs[mk.MARKETS], "energy")
+    contracts = {"id": "energy", "credit": im.CREDITS["candles"], "rows": [{"code": "brent", "price": 88.0, "asOf": "2026-12-23T18:00:00Z"}]}
+    docs[mk.MARKETS]["groups"][0] = contracts
+    found = im.energy_markets({"energy": official, "series": {"brent": [["2026-12-17", 90.0], ["2026-12-18", 91.5]]}}, docs.get,
+                              datetime.fromtimestamp(NOW, UTC))
+    assert (found[0]["price"], found[0]["credit"], found[0]["daily"]["c"]) == (91.5, "energy", [90.0, 91.5])
+    assert im.energy_markets({}, docs.get, datetime.fromtimestamp(NOW, UTC)) == []
 
 
 def test_without_candles_the_document_is_as_before_and_the_log_says_so(tmp_path):

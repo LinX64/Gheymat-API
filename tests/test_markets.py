@@ -321,6 +321,41 @@ def test_old_energy_data_is_refused(tmp_path):
     assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["metals"]
 
 
+def contracts(at="2026-12-23T18:00:00Z", codes=("brent", "wti", "natgas")):
+    return {"credits": {"candles": {"en": "Contracts"}}, "markets": [
+        {"id": code, "kind": "futures", "price": 88.0, "price_at": at, "change_percent": 10.0, "daily": {"t": ["a", "b"], "c": [70.0, 80.0]}}
+        for code in codes]}
+
+
+def test_energy_takes_the_newer_contract_prices_and_returns_to_the_official_ones(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    official = mk.group_of(docs[mk.MARKETS], "energy")
+    docs[mk.INVEST_MARKETS] = contracts()
+    run(tmp_path, docs, Session(), NOW + 4000)
+    energy = mk.group_of(docs[mk.MARKETS], "energy")
+    assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["energy", "metals"]
+    assert energy["credit"] == {"en": "Contracts"} and energy["updatedAt"] == "2026-12-23T18:00:00Z"
+    assert energy["rows"][0] == {"code": "brent", "en": "Brent oil", "fa": "نفت برنت", "unit": "barrel", "quote": "usd",
+                                 "price": 88.0, "previous": 80.0, "asOf": "2026-12-23T18:00:00Z"}
+    del docs[mk.INVEST_MARKETS]
+    run(tmp_path, docs, Session(failing=("seriesid",)), NOW + 8000)
+    assert mk.group_of(docs[mk.MARKETS], "energy") == official
+
+
+@pytest.mark.parametrize("found", [contracts("2026-12-16T18:00:00Z"), contracts(codes=("brent", "wti"))])
+def test_older_or_incomplete_contract_prices_are_not_used(tmp_path, found):
+    docs = {mk.INVEST_MARKETS: found}
+    run(tmp_path, docs, Session())
+    assert mk.group_of(docs[mk.MARKETS], "energy")["credit"] == mk.CREDITS["energy"]
+
+
+def test_a_contract_price_without_a_change_has_no_previous():
+    doc = contracts()
+    del doc["markets"][0]["change_percent"]
+    assert ["previous" in row for row in mk.contract_energy(doc)["rows"]] == [False, True, True]
+
+
 def test_energy_older_than_the_published_day_is_refused(tmp_path):
     docs = {}
     run(tmp_path, docs, Session())
