@@ -7,6 +7,7 @@ from email.utils import format_datetime
 from collections.abc import Callable
 
 import car_photos
+import flags
 
 SCHEMA = 1
 STATUSES = ("current", "stable", "deprecated", "sunset")
@@ -87,7 +88,9 @@ def headers_text(registry: list[dict] | None = None) -> str:
                              "Strict-Transport-Security: max-age=31536000; includeSubDomains"]),
               _block("/d/*", doc_headers),
               _block(f"/{car_photos.PUBLIC}/*", ["Cache-Control: public, max-age=31536000, immutable",
-                                                "Content-Type: image/jpeg"])]
+                                                "Content-Type: image/jpeg"]),
+              _block(f"/{flags.PUBLIC}/*", ["Cache-Control: public, max-age=31536000, immutable",
+                                            "Content-Type: image/png"])]
     for v in registry:
         blocks.append(_block(f"/{v['id']}/d/*", doc_headers))
         notices = []
