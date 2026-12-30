@@ -154,20 +154,12 @@ def steps(job):
     return dict(zip(parts[1::2], parts[2::2]))
 
 
-def checks_started(event):
-    return {name for name, body in jobs(CHECKS).items()
-            if condition(body) is None or holds(condition(body), {"github.event_name": event})}
-
-
 def test_a_pull_request_starts_exactly_three_jobs_that_always_report():
     head = CHECKS.split("\njobs:\n")[0]
     assert "  pull_request:\n    branches: [develop, master]\n" in head
     assert "paths" not in head and "matrix" not in CHECKS
-    assert list(jobs(CHECKS)) == ["checks", "workers", "mutation", "codeql"]
-    for event in ("pull_request", "push"):
-        assert checks_started(event) == {"checks", "workers", "codeql"}
-    for event in ("schedule", "workflow_dispatch"):
-        assert checks_started(event) == {"checks", "workers", "mutation", "codeql"}
+    assert list(jobs(CHECKS)) == ["checks", "workers", "codeql"]
+    assert all(condition(body) is None for body in jobs(CHECKS).values())
     for name, body in jobs(CHECKS).items():
         assert not re.search(r"^    needs:", body, re.MULTILINE) and "\n    timeout-minutes: 5\n" in body
         assert name not in jobs(OPERATIONS)
@@ -183,11 +175,11 @@ def test_one_job_scans_every_language():
 
 def test_nothing_checked_before_was_dropped():
     commands = {
-        "checks": ["ruff check --output-format=concise tools tests", "--cov-fail-under=95", '/actionlint" -color'],
+        "checks": ["ruff check --output-format=concise tools tests", "--cov-fail-under=95", '/actionlint" -color',
+                   "run: python tests/mutation/mutate.py\n"],
         "workers": ["--test-coverage-lines=80 scheduler/test/*.test.js", "--test-coverage-lines=80 giveaway/test/*.test.js",
                     "tools/wrangler/node_modules/.bin/wrangler --version", "npm run typecheck", "run: npm test", "biome lint --error-on-warnings",
                     "npx --no-install wrangler deploy --dry-run"],
-        "mutation": ["python tests/mutation/mutate.py"],
     }
     for job, expected in commands.items():
         for command in expected:
@@ -195,7 +187,8 @@ def test_nothing_checked_before_was_dropped():
 
 
 @pytest.mark.parametrize("job,names", [
-    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows", "Mutation check of the merged lines"]),
+    ("checks", ["Lint", "Tests (line coverage of tools/, Python only)", "Lint workflows", "Mutation check of the merged lines",
+                "Full mutation check"]),
     ("workers", ["Scheduler tests", "Giveaway tests", "Node", "Install", "Lint JavaScript and TypeScript", "Typecheck",
                  "Paid API Worker tests", "Lowest covered file of the paid API Worker",
                  "Bundle without install scripts"]),
@@ -210,7 +203,10 @@ def test_mutation_runs_weekly_or_by_hand_on_every_target():
     head = CHECKS.split("\njobs:\n")[0]
     assert "cancel-in-progress: true" in head and "github.event.pull_request.number || github.sha }}" in head
     assert "    - cron: '17 2 * * 6'\n" in head and "  workflow_dispatch:\n" in head
-    assert "        run: python tests/mutation/mutate.py\n" in steps("mutation")["Mutation check"]
+    step = steps("checks")["Full mutation check"]
+    assert "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.tools.outcome" in step
+    assert "        run: python tests/mutation/mutate.py\n" in step
+    assert "(github.event_name == 'pull_request' || github.event_name == 'push') }}" in steps("checks")["Tests (line coverage of tools/, Python only)"]
 
 
 def test_a_merge_to_develop_checks_its_own_lines_inside_the_first_job():
