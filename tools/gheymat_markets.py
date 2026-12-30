@@ -457,9 +457,9 @@ def within_age(groups: list[dict], now: datetime) -> list[dict]:
 
 
 def write_cars(write, old: dict | None, groups: list[dict], stamp: str) -> None:
-    groups, photos = car_photos.attached(groups)
+    groups, photos = car_photos.attached(car_types.attached(groups))
     groups, specs_credit = car_specs.attached(groups)
-    groups, brands, popular = car_brands.attached(car_types.attached(groups))
+    groups, brands, popular = car_brands.attached(groups)
     fresh = {"specsCredit": specs_credit, "photos": photos, "brands": brands, "popularBrands": popular, "groups": groups}
     if groups and any((old or {}).get(key, type(value)()) != value for key, value in fresh.items()):
         shown = {key: value for key, value in fresh.items() if value or key != "specsCredit"}
