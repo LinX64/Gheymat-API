@@ -209,7 +209,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         run: |
-          timeout 10 python -u tools/live_documents.py || echo "::warning title=Live documents::A live document needs a look"
+          timeout 10 python -u tools/live_documents.py || echo "::warning title=Live documents::Look at this step, a live document has a problem"
         env:
           GHEYMAT_PAYLOAD_KEY: ${{ secrets.GHEYMAT_PAYLOAD_KEY }}
 
