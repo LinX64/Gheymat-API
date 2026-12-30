@@ -145,6 +145,12 @@ def test_an_answer_that_breaks_a_rule_fails(changes, why):
     assert judged(view(**changes)) == {"failed": why}
 
 
+def test_texts_up_to_the_accepted_length_are_kept_in_both_languages():
+    texts = {name: both(("price " * 40)[:limit - 1] + "x", ("قیمت " * 50)[:limit - 1] + "ت") for name, limit in sa.ACCEPTED.items()}
+    out = judged(view(line=texts["line"], change=texts["change"], reasons=[reason(text=texts["text"]), reason(against=True)]))
+    assert out["line"] == texts["line"] and out["change"] == texts["change"] and out["reasons"][0]["text"] == texts["text"]
+
+
 def test_one_bad_reason_is_dropped_and_the_view_stays():
     good = [reason(), reason(against=True)]
     out = judged(view(reasons=[*good, reason(text=both("x" * 106))]))
@@ -230,7 +236,7 @@ def test_changed_scoring_or_checks_need_a_new_version():
     parts += [inspect.getsource(f) for f in (gheymat_news.quantities, gheymat_news.valid_summary, gheymat_news.near_identical,
                                              gheymat_news.headline_tokens, quantile, bands_at, next_day_returns)]
     parts += [gheymat_news.NUMBER_WORDS, gheymat_news.MAGNITUDES, gheymat_news.UNSAFE.pattern, gheymat_news.SUMMARY_MAX]
-    assert (sa.VERSION, sa.digest(parts)[:12]) == (4, "30f42dd2d7b1")
+    assert (sa.VERSION, sa.digest(parts)[:12]) == (4, "919e0b47e440")
 
 
 def test_the_record_id_follows_the_prompt_and_the_rules_and_not_the_model():

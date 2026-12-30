@@ -217,7 +217,7 @@ def text_of(value, limit: int, allowed: set[str]) -> dict | str:
             return f"{script} number"
         if promises(text):
             return f"{script} promise"
-        if gheymat_news.valid_summary(text, script, allowed) is None:
+        if gheymat_news.valid_summary(text, script, allowed, limit) is None:
             return f"{script} wording"
     return out
 

@@ -135,15 +135,21 @@ def answered(state, chart=None, news=None):
     return {"market_id": "btc", "state": state, "chart": chart and {"line": chart}, "news": news and {"line": news}}
 
 
-def test_answers_are_counted_and_an_answer_without_a_text_is_a_problem():
+def test_answers_are_counted_and_only_a_coin_without_one_is_a_problem():
     line = {"en": "a", "fa": "b"}
     docs = documents()
-    docs[ld.SUGGESTIONS]["analysts"] = {"mode": "unproven", "verdicts": [answered("quiet", line, line), answered("failed")]}
+    docs[ld.SUGGESTIONS]["analysts"] = {"mode": "unproven", "verdicts": [answered("quiet", line, line), answered("quiet"), answered("failed")]}
     code, lines = run(docs)
     assert code == 1
-    assert "1 answers without a text" in lines[0]
-    assert "answers 2: failed 1, quiet 1; with a text: chart 1, news 1" in lines[0]
-    assert "btc" not in lines[0].split("answers 2")[1]
+    assert "1 coins without an answer" in lines[0]
+    assert "answers 3: failed 1, quiet 2; with a text: chart 1, news 1" in lines[0]
+    assert "btc" not in lines[0].split("answers 3")[1]
+
+
+def test_a_quiet_answer_without_a_text_is_no_problem():
+    docs = documents()
+    docs[ld.SUGGESTIONS]["analysts"] = {"mode": "unproven", "verdicts": [answered("quiet")]}
+    assert "without an answer" not in run(docs)[1][0]
 
 
 def test_no_answers_at_all_is_a_problem():

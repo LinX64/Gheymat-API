@@ -816,20 +816,33 @@ def test_an_older_idea_is_shown_again_only_while_it_is_open(two_days):
     records = later_day(two_days[:1], btc="failed", eth="failed")
     now = records[-1]["made"] + HOUR
     assert two_days[0]["markets"]["btc"]["outcome"] == two_days[0]["markets"]["eth"]["outcome"] == "idea"
-    assert sd.last_answer(records, "btc", now, {"btc": "buy"}) is records[0]
-    assert sd.last_answer(records, "eth", now, {"btc": "buy"}) is records[1]
+    assert sd.last_answer(records, "btc", now, {"btc"}) is records[0]
+    assert sd.last_answer(records, "eth", now, {"btc"}) is records[1]
+
+
+@pytest.mark.parametrize("where", ["variable", "record"])
+def test_a_withdrawn_idea_does_not_come_back_as_the_last_answer(two_days, where):
+    records = later_day(two_days[:1], btc="failed")
+    ident = two_days[0]["markets"]["btc"]["idea"]["id"]
+    if where == "record":
+        records[-1]["withdrawn"] = [ident]
+    env = {**MODE, "SUGGESTIONS_WITHDRAWN": ident} if where == "variable" else MODE
+    now = records[-1]["made"] + HOUR
+    assert told(records, "btc", now)["state"] == ("idea" if where == "variable" else "failed")
+    assert next(row for row in analysts(records, env, now)["verdicts"] if row["market_id"] == "btc")["state"] == "failed"
 
 
 def test_a_stopped_method_shows_no_older_answer(two_days):
-    records = later_day(later_day(two_days), xrp="off")
+    records = later_day(later_day(two_days), xrp="off", btc="failed")
     records[-1]["markets"]["xrp"]["why"] = "checkpoint"
-    assert told(records, "xrp")["state"] == "failed"
+    assert told(records, "xrp")["state"] == told(records, "btc")["state"] == "failed"
 
 
 def test_a_new_engine_keeps_the_answers_of_the_day(two_days, monkeypatch):
     before = analysts(two_days)["verdicts"]
     monkeypatch.setattr(sd, "ENGINE", "another")
     assert before and analysts(two_days)["verdicts"] == before
+    assert sd.ideas_doc(two_days, LATER, MODE)["how_it_works"] == sd.HOW
 
 
 def test_a_new_layout_makes_the_document_again_the_same_day(stored, monkeypatch):

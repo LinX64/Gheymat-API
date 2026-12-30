@@ -87,8 +87,7 @@ def answer_notes(verdicts: list[dict]) -> tuple[str, list[str]]:
     told = {name: sum(bool((row.get(name) or {}).get("line")) for row in verdicts) for name in ("chart", "news")}
     fact = (f"answers {len(verdicts)}: {', '.join(f'{state} {count}' for state, count in sorted(states.items()))}; "
             f"with a text: chart {told['chart']}, news {told['news']}")
-    empty = sum(not any((row.get(name) or {}).get("line") for name in told) for row in verdicts)
-    return fact, [f"{empty} answers without a text"] if empty else [] if verdicts else ["no answers"]
+    return fact, [f"{states['failed']} coins without an answer"] if states["failed"] else [] if verdicts else ["no answers"]
 
 
 def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
