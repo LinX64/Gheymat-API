@@ -291,7 +291,7 @@ def test_a_hansha_run_after_a_bonbast_only_run_ticks_every_code_whose_own_stamp_
 
 
 SNAPSHOT_KEYS = {"seq", "fetchedAt", "sourceModified", "source", "flags", "rates"}
-RATE_KEYS = {"code", "kind", "unit", "quote", "buy", "sell", "price", "en", "fa", "flag", "computed", "buyRaw", "sellRaw"}
+RATE_KEYS = {"code", "kind", "unit", "quote", "buy", "sell", "price", "en", "fa", "flag", "icon", "computed", "buyRaw", "sellRaw"}
 
 
 def _run_main(tmp_path, monkeypatch, prices):

@@ -4,6 +4,10 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
+const ICON_HOST = "https://api.gheymatapp.com";
+const ICON_PATH = /^\/icons\/flags\/1\/[a-z]{2}\.png$/;
+const iconUrl = (v: unknown): string | null => (typeof v === "string" && ICON_PATH.test(v) ? `${ICON_HOST}${v}` : null);
+
 export function isoFromIssued(issued: number): string {
   return new Date(issued * 1000).toISOString().replace(".000Z", "Z");
 }
@@ -25,6 +29,7 @@ export function shapeRate(raw: unknown, updatedAt: string): Obj | null {
     computed: raw.computed === true,
     en: str(raw.en),
     fa: str(raw.fa),
+    icon: iconUrl(raw.icon),
     updatedAt,
   };
 }
