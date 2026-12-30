@@ -66,6 +66,7 @@
                       "computed": false,
                       "en": "US Dollar",
                       "fa": "دلار آمریکا",
+                      "icon": "https://api.gheymatapp.com/icons/flags/1/us.png",
                       "updatedAt": "2026-01-15T08:00:00Z"
                     },
                     {
@@ -81,6 +82,7 @@
                       "computed": false,
                       "en": "Bitcoin",
                       "fa": "بیت‌کوین",
+                      "icon": null,
                       "updatedAt": "2026-01-15T08:00:00Z"
                     }
                   ]
@@ -149,6 +151,7 @@
                     "computed": false,
                     "en": "US Dollar",
                     "fa": "دلار آمریکا",
+                    "icon": "https://api.gheymatapp.com/icons/flags/1/us.png",
                     "updatedAt": "2026-01-15T08:00:00Z"
                   }
                 }
@@ -231,6 +234,7 @@
                       "price": 100150
                     }
                   ],
+                  "icon": "https://api.gheymatapp.com/icons/flags/1/us.png",
                   "updatedAt": "2026-01-15T08:00:00Z",
                   "stale": false
                 }
@@ -2716,6 +2720,7 @@
           "computed",
           "en",
           "fa",
+          "icon",
           "updatedAt"
         ],
         "properties": {
@@ -2833,6 +2838,17 @@
               "دلار آمریکا"
             ]
           },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Full URL of the flag picture of the row. Null when the row has no country flag.",
+            "examples": [
+              "https://api.gheymatapp.com/icons/flags/1/us.png"
+            ]
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time",
@@ -2927,6 +2943,7 @@
           "code",
           "days",
           "points",
+          "icon",
           "updatedAt",
           "stale"
         ],
@@ -2945,6 +2962,17 @@
             "items": {
               "$ref": "#/components/schemas/HistoryPoint"
             }
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Full URL of the flag picture of the code. Null when the code has no country flag.",
+            "examples": [
+              "https://api.gheymatapp.com/icons/flags/1/us.png"
+            ]
           },
           "updatedAt": {
             "type": "string",

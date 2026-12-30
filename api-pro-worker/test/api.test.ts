@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyDaily, peekDaily } from "../src/daily";
 import { handle } from "../src/index";
+import { shapeRate } from "../src/shape";
 import { FORECAST, HISTORY, ISSUED, LATEST, NOW, api, feedFetch, makeDeps, makeEnv, provision, seal, stubFetch } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -70,11 +71,29 @@ describe("data endpoints", () => {
     expect(body.updatedAt).toBe(new Date(ISSUED * 1000).toISOString().replace(".000Z", "Z"));
     expect(body.stale).toBe(false);
     expect(Object.keys(body.rates[0])).toEqual([
-      "code", "kind", "unit", "quote", "buy", "sell", "price", "usdPrice", "tomanPrice", "computed", "en", "fa", "updatedAt",
+      "code", "kind", "unit", "quote", "buy", "sell", "price", "usdPrice", "tomanPrice", "computed", "en", "fa", "icon", "updatedAt",
     ]);
     expect(body.rates[1].computed).toBe(true);
     for (const f of FORBIDDEN) expect(keysOf(body).has(f)).toBe(false);
     expect(JSON.stringify(body)).not.toContain("hidden-source");
+  });
+  it("gives each rate and its history the full icon URL, or null", async () => {
+    const { env, deps, key } = await setup();
+    const read = async (path: string) => (await (await handle(api(path, key), env, deps)).json()) as any;
+    const us = "https://api.gheymatapp.com/icons/flags/1/us.png";
+    expect((await read("/v1/rates")).rates.map((r: { icon: unknown }) => r.icon)).toEqual([us, null]);
+    expect((await read("/v1/rates/usd")).rate.icon).toBe(us);
+    expect((await read("/v1/history/usd")).icon).toBe(us);
+    expect(await read("/v1/forecast/usd")).not.toHaveProperty("icon");
+  });
+  it("passes on only a flag path of the feed", () => {
+    const icon = (value: unknown) => shapeRate({ code: "usd", icon: value }, "x")?.icon;
+    expect(icon("/icons/flags/1/eu.png")).toBe("https://api.gheymatapp.com/icons/flags/1/eu.png");
+    for (const bad of [
+      undefined, null, 7, "", "us.png", "//evil.example/us.png", "https://evil.example/icons/flags/1/us.png",
+      "/icons/flags/1/US.png", "/icons/flags/1/usa.png", "/icons/flags/2/us.png", "/icons/flags/1/../us.png",
+      "/icons/flags/1/us.png?x=1", "/icons/flags/1/us.png\n", "x/icons/flags/1/us.png", ["/icons/flags/1/us.png"],
+    ]) expect([bad, icon(bad)]).toEqual([bad, null]);
   });
   it("single rate and unknown code", async () => {
     const { env, deps, key } = await setup();

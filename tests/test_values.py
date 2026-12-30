@@ -26,7 +26,19 @@ def test_rate_row_has_every_field_in_the_published_order():
     ins = {"code": "sol", "kind": "crypto", "unit": 1, "quote": "usd", "en": "Solana", "fa": "سولانا", "flag": "S",
            "bonbast_key": None}
     row = values.rate_row(ins, price=150.0)
-    assert list(row) == ["code", "kind", "unit", "quote", "buy", "sell", "price", "en", "fa", "flag", "computed",
-                         "buyRaw", "sellRaw"]
+    assert list(row) == ["code", "kind", "unit", "quote", "buy", "sell", "price", "en", "fa", "flag", "icon",
+                         "computed", "buyRaw", "sellRaw"]
     assert row["price"] == 150.0 and row["computed"] is False
     assert [row[k] for k in ("buy", "sell", "buyRaw", "sellRaw")] == [None] * 4
+
+
+@pytest.mark.parametrize("flag,icon", [
+    ("\U0001F1FA\U0001F1F8", "/icons/flags/1/us.png"), ("\U0001F1EA\U0001F1FA", "/icons/flags/1/eu.png"),
+    ("\U0001F1E6\U0001F1FF", "/icons/flags/1/az.png"), ("\U0001F947", None), ("\U0001F3F3\ufe0f", None),
+    ("us", None), ("\U0001F1FA", None), ("\U0001F1FA\U0001F1F8\U0001F1FA", None), ("", None), (None, None), (7, None),
+    ("\U0001F1FA\U0001F200", None),
+])
+def test_only_a_country_flag_has_an_icon(flag, icon):
+    assert values.flag_icon(flag) == icon
+    ins = {"code": "x", "kind": "currency", "unit": 1, "quote": "toman", "en": "X", "fa": "x", "flag": flag}
+    assert values.rate_row(ins)["icon"] == icon
