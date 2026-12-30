@@ -129,3 +129,24 @@ def test_the_raw_rows_never_fail_the_check_and_odd_rows_keep_the_other_facts():
     del docs[ld.gheymat_markets.MARKETS]
     code, lines = run(docs)
     assert code == 0 and lines[-1].startswith("v1/markets: PROBLEM: status 404")
+
+
+def answered(state, chart=None, news=None):
+    return {"market_id": "btc", "state": state, "chart": chart and {"line": chart}, "news": news and {"line": news}}
+
+
+def test_answers_are_counted_and_an_answer_without_a_text_is_a_problem():
+    line = {"en": "a", "fa": "b"}
+    docs = documents()
+    docs[ld.SUGGESTIONS]["analysts"] = {"mode": "unproven", "verdicts": [answered("quiet", line, line), answered("failed")]}
+    code, lines = run(docs)
+    assert code == 1
+    assert "1 answers without a text" in lines[0]
+    assert "answers 2: failed 1, quiet 1; with a text: chart 1, news 1" in lines[0]
+    assert "btc" not in lines[0].split("answers 2")[1]
+
+
+def test_no_answers_at_all_is_a_problem():
+    docs = documents()
+    docs[ld.SUGGESTIONS]["analysts"] = {"mode": "unproven", "verdicts": []}
+    assert "PROBLEM: no answers" in run(docs)[1][0]
