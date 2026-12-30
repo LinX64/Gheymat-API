@@ -27,6 +27,8 @@ def documents():
             {**dict.fromkeys(fields, "secret"), "id": group, "group": group, "kind": group, "price_at": stamp(1)}
             for group in sorted(ld.GROUPS[name])])
     found[ld.BRIEF]["generatedAt"] = stamp(3)
+    found[ld.FACTS] = {"generated_at": stamp(2), "markets": [
+        {"market_id": name, "price": "secret", "price_at": stamp(2)} for name in ("btc", "eth", "sol", "xrp")]}
     found[ld.gheymat_markets.MARKETS] = {"generatedAt": stamp(1), "groups": [{"id": "metals", "rows": [
         {"code": "silver", "price": "secret", "asOf": stamp(4)}, {"code": "copper", "price": "secret", "previous": 5, "asOf": stamp(2)}]}]}
     for name, source in ld.SOURCES.items():
@@ -58,8 +60,9 @@ def run(docs, age=0.5):
 
 def test_fresh_documents_pass_and_only_ages_are_printed():
     code, lines = run(documents())
-    assert code == 0 and len(lines) == 6 and all(": ok (sealed 0.5 h ago" in line for line in lines)
+    assert code == 0 and len(lines) == 7 and all(": ok (sealed 0.5 h ago" in line for line in lines)
     assert "made 2.0 h ago; crypto 1.0 h; analysts: absent" in lines[0]
+    assert "v1/invest/facts: ok (sealed 0.5 h ago; made 2.0 h ago; btc 2.0 h; eth 2.0 h; sol 2.0 h; xrp 2.0 h)" in lines
     assert "secret" not in "".join(lines) and not any(name in "".join(lines) for name in ("http", "/d/"))
 
 
@@ -72,6 +75,8 @@ def test_the_mode_of_the_analysts_is_named():
 @pytest.mark.parametrize("name,change,problem", [
     (ld.SUGGESTIONS, {"generated_at": stamp(27)}, "too old"),
     (ld.BRIEF, {"generatedAt": stamp(25)}, "too old"),
+    (ld.FACTS, {"generated_at": stamp(27)}, "too old"),
+    (ld.FACTS, {"markets": []}, "no btc, no eth, no sol, no xrp"),
     (ld.MARKETS, {"markets": []}, "no energy, no forex, no metals"),
     (ld.MARKETS, {"markets": [{"id": "gold", "group": "metals", "price_at": stamp(97)}]}, "gold price too old"),
     (ld.MARKETS, {"markets": [{"id": "gold", "price_at": stamp(1)}]}, "gold without credit"),
@@ -94,7 +99,7 @@ def test_a_missing_field_and_a_missing_document_are_named():
 
 def test_a_seal_the_app_would_refuse_fails():
     _, lines = run(documents(), age=25)
-    assert ["EnvelopeError" in line for line in lines] == [False, False, True, True, False, False]
+    assert ["EnvelopeError" in line for line in lines] == [False, False, True, True, False, False, False]
     assert all("EnvelopeError" in line for line in run(documents(), age=7 * 24 + 1)[1])
 
 
