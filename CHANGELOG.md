@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.8.0 (unreleased)
+
+The price host serves round country flags as images. Installed apps keep working and need no update.
+
+- `/icons/flags/1/<cc>.png` serves 198 flags as 160 x 160 PNG files with a transparent corner, where `<cc>` is the two-letter code of the flag emoji. They are cached for a year; a changed drawing gets a new folder number.
+- The drawings are from Circle Flags (MIT licence).
+
 ## 3.6.1 (2026-12-30)
 
 Every coin in Invest shows an answer of the AI. Installed apps keep working and need no update.
