@@ -15,7 +15,7 @@ import endpoints
 import gheymat_markets as mk
 from times import iso, parsed
 
-DOCUMENT, SWITCH = "v1/invest/markets", "INVEST_MARKETS_SHOW"
+DOCUMENT, SWITCH = mk.INVEST_MARKETS, "INVEST_MARKETS_SHOW"
 STATE_FILE = "invest_markets_state.json"
 EVENTS_FILE = Path(__file__).resolve().parent / "invest_events.json"
 INTERVALS = {"gold": 900, "forex": 3600, "forex_all": 86400, "fear_greed": 3600, "candles": 900}
@@ -269,9 +269,10 @@ def metal_markets(state: dict, load, moment: datetime) -> list[dict]:
     return found
 
 
-def energy_markets(series: dict, load, moment: datetime) -> list[dict]:
+def energy_markets(official: dict, load, moment: datetime) -> list[dict]:
     found = []
-    for row in (mk.group_of(load(mk.MARKETS), "energy") or {}).get("rows", []):
+    series = official.get("series", {})
+    for row in (mk.official_energy(official, load(mk.MARKETS)) or {}).get("rows", []):
         if not recent(row["asOf"], moment, ENERGY_MAX_AGE):
             continue
         points = [p for p in series.get(row["code"], []) if p[0] <= row["asOf"][:10]][-KEPT_DAYS:]
@@ -408,10 +409,10 @@ def section(name: str, build, empty, log):
         return empty
 
 
-def document(state: dict, series: dict, load, moment: datetime, log) -> dict:
+def document(state: dict, official: dict, load, moment: datetime, log) -> dict:
     builders = {"gold": lambda: gold_market(state, load, moment),
                 "metals": lambda: metal_markets(state, load, moment),
-                "energy": lambda: energy_markets(series, load, moment),
+                "energy": lambda: energy_markets(official, load, moment),
                 "forex": lambda: forex_markets(state, moment)}
     markets = [row for name, build in builders.items() for row in section(name, build, [], log)]
     markets = section("candles", lambda: with_candles(markets, state, moment), markets, log)
@@ -440,10 +441,10 @@ def publish(out: Path, state_dir, load, write, sealer, env=None, session=None, n
         for name in (DOCUMENT, *([sealer.opaque_path(DOCUMENT)] if sealer else [])):
             (out / name).unlink(missing_ok=True)
         return
-    series = mk.read_state(Path(state_dir) / mk.STATE_FILE if state_dir else None).get("series", {})
+    official = mk.read_state(Path(state_dir) / mk.STATE_FILE if state_dir else None)
 
     refresh(session or requests.Session(), state, save, now, log)
-    body = document(state, series, load, moment, log)
+    body = document(state, official, load, moment, log)
     save()
     old = load(DOCUMENT) or {}
     if body != {key: value for key, value in old.items() if key != "generated_at"}:

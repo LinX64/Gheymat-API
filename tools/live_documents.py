@@ -16,11 +16,13 @@ import gheymat_messages
 import gheymat_reader
 import gheymat_seal
 import invest_markets
+import suggestion_market
 from times import parsed
 
 HOUR = 3600
 SUGGESTIONS, MARKETS, BRIEF = "v1/invest/suggestions", "v1/invest/markets", "v1/ai/brief"
-MAX_HOURS = {SUGGESTIONS: 26, BRIEF: 24}
+FACTS = "v1/invest/facts"
+MAX_HOURS = {SUGGESTIONS: 26, FACTS: 26, BRIEF: 24}
 SEAL_DAYS = {BRIEF: 1, gheymat_clearing.LOGICAL: 1}
 PRICE_AGE = {"metals": invest_markets.METAL_MAX_AGE, "energy": invest_markets.ENERGY_MAX_AGE, "forex": invest_markets.FOREX_MAX_AGE,
              "crypto": timedelta(hours=28)}
@@ -30,6 +32,7 @@ FIELDS = {
                   "result_stats", "compared_with", "past_tests", "earlier_records", "record", "how_it_works", "markets"},
     MARKETS: {"generated_at", "markets", "currency_strength", "events", "credits"},
     BRIEF: {"generatedAt", "en", "fa", "cards"},
+    FACTS: {"generated_at", "markets"},
 }
 ROW_FIELDS = {
     SUGGESTIONS: {"id", "name_key", "kind", "price", "price_at", "decimals", "change_percent", "frames"},
@@ -103,6 +106,10 @@ def notes(logical: str, doc: dict, now: float) -> tuple[list[str], list[str]]:
         ages, gaps = row_notes(logical, doc.get("markets", []), now)
         facts += ages
         problems += gaps
+    if logical == FACTS:
+        ages = {row["market_id"]: hours(now, parsed(row["price_at"]).timestamp()) for row in doc.get("markets", [])}
+        facts += [f"{name} {age} h" for name, age in ages.items()]
+        problems += [f"no {name}" for name in sorted(suggestion_market.NAMES.keys() - ages.keys())]
     if logical == gheymat_markets.MARKETS:
         facts += [raw_note(row, now) for group in doc.get("groups", []) for row in group.get("rows", [])]
     if logical == SUGGESTIONS:
@@ -124,7 +131,7 @@ def main(http=requests, now: float | None = None, log=print) -> int:
         log("live documents: no key")
         return 1
     failed = False
-    for logical in (SUGGESTIONS, MARKETS, BRIEF, *SOURCES, gheymat_markets.MARKETS):
+    for logical in (SUGGESTIONS, MARKETS, BRIEF, *SOURCES, FACTS, gheymat_markets.MARKETS):
         try:
             doc, issued = fetched(http, reader, logical, now)
             facts, problems = notes(logical, doc, now)
