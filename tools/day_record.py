@@ -47,6 +47,7 @@ ARTIFACT = "day-record"
 MEMBER = re.compile(r"(\d{4}-\d{2}-\d{2})\.bin")
 API = "https://api.github.com/repos/"
 TRIES = 3
+KEEP_COPIES = 3
 DIST, STATE, OUT = Path("dist"), Path(".feed-state"), Path(".day-out")
 
 
@@ -312,15 +313,18 @@ def stored_days(hub: GitHub, keys, artifact=ARTIFACT, required=REQUIRED) -> tupl
     records: dict[str, dict] = {}
     problems: set[str] = set()
     items = hub.get("/actions/artifacts", name=artifact, per_page=100).json()["artifacts"]
-    for item in sorted(items, key=itemgetter("created_at")):
+    copies: list[dict[str, bytes]] = []
+    for item in sorted(items, key=itemgetter("created_at"), reverse=True):
+        if len(copies) == KEEP_COPIES:
+            break
         run = item["workflow_run"]
         if item["expired"] or run["head_repository_id"] != run["repository_id"]:
             continue
         try:
-            found = downloaded(hub, item["archive_download_url"])
+            copies.append(downloaded(hub, item["archive_download_url"]))
         except Exception as e:
             problems.add(f"download {item['id']} {type(e).__name__}")
-            continue
+    for found in reversed(copies):
         for name, raw in found.items():
             match = MEMBER.fullmatch(name)
             if not match:

@@ -381,6 +381,25 @@ def test_stored_days_prefer_the_copy_made_first():
     assert hub.asked == [{"name": "day-record", "per_page": 100}]
 
 
+def test_only_the_newest_three_readable_downloads_are_used():
+    copies = [{f"2026-06-0{n}.bin": copy_of(n)} for n in range(1, 6)]
+    assert sorted(dr.stored_days(Hub(*copies), KEYS)[0]) == ["2026-06-03", "2026-06-04", "2026-06-05"]
+
+
+def test_a_failed_download_is_replaced_by_an_older_copy(monkeypatch):
+    real = dr.downloaded
+
+    def broken(hub, url):
+        if url == "4":
+            raise ValueError
+        return real(hub, url)
+
+    monkeypatch.setattr(dr, "downloaded", broken)
+    copies = [{f"2026-06-0{n}.bin": copy_of(n)} for n in range(1, 6)]
+    files, _, problems = dr.stored_days(Hub(*copies), KEYS)
+    assert sorted(files) == ["2026-06-02", "2026-06-03", "2026-06-04"] and problems == ["download 4 ValueError"]
+
+
 def test_expired_and_foreign_files_are_ignored():
     hub = Hub({"2026-06-01.bin": copy_of(1)}, {"2026-06-02.bin": copy_of(1)}, expired=(0,), foreign=(1,))
     assert dr.stored_days(hub, KEYS) == ({}, [], [])
