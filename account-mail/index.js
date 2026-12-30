@@ -1,17 +1,26 @@
-import { mail } from "./template.js";
+import { mail, messageMail } from "./template.js";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const SCOPE = "https://www.googleapis.com/auth/identitytoolkit";
 const RESEND_URL = "https://api.resend.com/emails";
 const FROM = "Gheymat AI <noreply@gheymatapp.com>";
-const REPLY_TO = "support@gheymatapp.com";
+const SUPPORT = "support@gheymatapp.com";
 const EMAIL = /^(?=.{6,120}$)[^\s@<>"',;:\\()[\]]{1,64}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,63}$/;
 const MAX_BODY = 8192;
+const MAX_MESSAGE_BODY = 3_000_000;
+const MAX_MESSAGE = 2000;
+const MAX_PHOTOS = 3;
+const MAX_PHOTO_BYTES = 700_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LANG = /^[A-Za-z0-9_-]{1,8}$/;
+const APP_VERSION = /^[A-Za-z0-9 ._()+-]{1,32}$/;
+const KINDS = ["contact", "idea"];
+const TOPICS = ["prices", "alerts", "pro", "account", "widgets", "app"];
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
 const DAY_MS = 86_400_000;
 const REPLY_FLOOR_MS = 1500;
 const TIMEOUT_MS = 4000;
-const DELIVERY_TIMEOUT_MS = { reset: 15_000, verify: 6000, code: 6000 };
+const DELIVERY_TIMEOUT_MS = { reset: 15_000, verify: 6000, code: 6000, message: 30_000 };
 const CODE = /^\d{6}$/;
 const KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const KEYS_TTL_MS = 3_600_000;
@@ -106,7 +115,7 @@ function parseToken(token) {
 }
 
 async function tokenClaims(env, token, now) {
-  const parsed = typeof token === "string" ? parseToken(token) : null;
+  const parsed = typeof token === "string" && token.length <= MAX_BODY ? parseToken(token) : null;
   if (parsed?.header.alg !== "RS256") return null;
   const { claims } = parsed;
   if (claims.aud !== env.PROJECT_ID || claims.iss !== `https://securetoken.google.com/${env.PROJECT_ID}` || !(claims.exp * 1000 > now)) return null;
@@ -117,15 +126,19 @@ async function tokenClaims(env, token, now) {
   return valid ? claims : null;
 }
 
-async function deliver(env, kind, email, value) {
-  const { subject, html, text } = mail(kind, email, value);
+async function resend(env, payload, timeout, headers) {
   const response = await fetch(RESEND_URL, {
     method: "POST",
-    headers: { "content-type": "application/json", "user-agent": "gheymat-account-mail/1.0", authorization: `Bearer ${env.RESEND_API_KEY}` },
-    body: JSON.stringify({ from: FROM, to: [email], reply_to: REPLY_TO, subject, html, text }),
-    signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS[kind]),
+    headers: { "content-type": "application/json", "user-agent": "gheymat-account-mail/1.0", authorization: `Bearer ${env.RESEND_API_KEY}`, ...headers },
+    body: JSON.stringify({ from: FROM, ...payload }),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new Error(`resend_${response.status}`);
+}
+
+async function deliver(env, kind, email, value) {
+  const { subject, html, text } = mail(kind, email, value);
+  await resend(env, { to: [email], reply_to: SUPPORT, subject, html, text }, DELIVERY_TIMEOUT_MS[kind]);
 }
 
 async function digest(value) {
@@ -203,6 +216,51 @@ async function verify({ env, input }) {
   return reply(200, { ok: true });
 }
 
+const matches = (value, pattern) => typeof value === "string" && pattern.test(value);
+
+function isMessage(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.length > 0 && text.length <= MAX_MESSAGE * 2 && [...text].length <= MAX_MESSAGE;
+}
+
+function isPhoto(data) {
+  if (typeof data !== "string" || !data.startsWith("/9j/") || data.length % 4 !== 0) return false;
+  const padding = data.endsWith("==") ? 2 : Number(data.endsWith("="));
+  const size = (data.length / 4) * 3 - padding;
+  if (size > MAX_PHOTO_BYTES) return false;
+  try {
+    return atob(data).length === size;
+  } catch {
+    return false;
+  }
+}
+
+function fieldError({ id, kind, topic, message, lang, appVersion, images }) {
+  if (!matches(id, UUID)) return "id_invalid";
+  if (!KINDS.includes(kind)) return "kind_invalid";
+  if (topic !== undefined && !TOPICS.includes(topic)) return "topic_invalid";
+  if (!isMessage(message)) return "message_invalid";
+  if (!matches(lang, LANG)) return "lang_invalid";
+  if (!matches(appVersion, APP_VERSION)) return "app_version_invalid";
+  if (!Array.isArray(images) || images.length < 1 || images.length > MAX_PHOTOS || !images.every(isPhoto)) return "images_invalid";
+  return null;
+}
+
+async function sendMessage({ env, input }) {
+  const claims = await tokenClaims(env, input.idToken, Date.now());
+  if (!claims?.email || !claims.sub) return reply(401, { error: "token_invalid" });
+  const error = fieldError(input);
+  if (error) return reply(400, { error });
+  const allowed = (await take(env, `message:${claims.sub}`, env.MESSAGE_ACCOUNT_LIMIT)) && (await take(env, "messages", env.MESSAGE_DAILY_LIMIT));
+  if (!allowed) return reply(429, { error: "rate_limited" });
+  const { id, kind, topic, message, lang, appVersion, images } = input;
+  const content = messageMail({ kind, topic, message: message.trim(), lang, appVersion, email: claims.email, confirmed: claims.email_verified === true });
+  const attachments = images.map((data, index) => ({ filename: `photo-${index + 1}.jpg`, content: data }));
+  const key = await digest(`${claims.sub}:${id.toLowerCase()}`);
+  await resend(env, { to: [SUPPORT], reply_to: claims.email, ...content, attachments }, DELIVERY_TIMEOUT_MS.message, { "idempotency-key": key });
+  return reply(200, { ok: true });
+}
+
 export function visitor(ip) {
   if (!ip) return "unknown";
   if (!ip.includes(":") || ip.includes(".")) return ip;
@@ -213,11 +271,10 @@ export function visitor(ip) {
   return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":");
 }
 
-const ROUTES = { "/v1/account/reset": reset, "/v1/account/verify": verify };
+const ROUTES = { "/v1/account/reset": reset, "/v1/account/verify": verify, "/v1/account/message": sendMessage };
 
-async function readJson(request) {
-  const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+function readJson(text, limit) {
+  if (text.length > limit) return null;
   try {
     const value = JSON.parse(text);
     return value && typeof value === "object" ? value : null;
@@ -251,12 +308,18 @@ async function answer(request, env, ctx) {
   if (request.method !== "POST") return reply(405, { error: "method_not_allowed" });
   if (!JSON_TYPE.test(request.headers.get("content-type") ?? "")) return reply(415, { error: "unsupported_type" });
   if (!env.RESEND_API_KEY || !env.FIREBASE_SA_EMAIL || !env.FIREBASE_SA_KEY) return reply(503, { error: "not_configured" });
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return reply(413, { error: "too_large" });
-  const input = await readJson(request);
-  if (!input) return reply(400, { error: "bad_json" });
+  const large = route === sendMessage;
+  const limit = large ? MAX_MESSAGE_BODY : MAX_BODY;
+  if (Number(request.headers.get("content-length") ?? 0) > limit) return reply(413, { error: "too_large" });
+  const ip = request.headers.get("cf-connecting-ip") ?? undefined;
+  const admitted = () => take(env, `visitor:${visitor(ip)}`, env.VISITOR_LIMIT);
   try {
-    const ip = request.headers.get("cf-connecting-ip") ?? undefined;
-    if (!(await take(env, `visitor:${visitor(ip)}`, env.VISITOR_LIMIT))) return reply(429, { error: "rate_limited" });
+    if (large && !(await admitted())) return reply(429, { error: "rate_limited" });
+    const text = await request.text();
+    if (large && text.length > limit) return reply(413, { error: "too_large" });
+    const input = readJson(text, limit);
+    if (!input) return reply(400, { error: "bad_json" });
+    if (!large && !(await admitted())) return reply(429, { error: "rate_limited" });
     return await route({ env, input, ctx, ip });
   } catch (error) {
     console.error("request_failed", error.message);

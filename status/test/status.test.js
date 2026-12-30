@@ -374,7 +374,7 @@ test("the guard reads the routes that exist today", () => {
   ]);
   assert.ok(paidAccountRoutes(paidAccount).includes("data.gheymatapp.com/v1/account/billing"));
   assert.deepEqual([...new Set(twoStepRoutes(twoStep))].toSorted(), ["check", "confirm", "key", "off", "recover", "start"].map((action) => `data.gheymatapp.com/v1/account/2fa/${action}`));
-  assert.deepEqual(accountMailRoutes(accountMail), ["api.gheymatapp.com/v1/account/reset", "api.gheymatapp.com/v1/account/verify"]);
+  assert.deepEqual(accountMailRoutes(accountMail), ["api.gheymatapp.com/v1/account/reset", "api.gheymatapp.com/v1/account/verify", "api.gheymatapp.com/v1/account/message"]);
   assert.deepEqual([...new Set(wranglers.flatMap(wranglerRoutes))].toSorted(), [
     "admin.gheymatapp.com", "api.gheymatapp.com/v1/account/*", "data.gheymatapp.com", "gheymatapp.com/live/status.json",
   ]);
