@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.6.1 (2026-12-30)
+
+Every coin in Invest shows an answer of the AI. Installed apps keep working and need no update.
+
+- A coin without a usable answer today shows its last one, with the day it was given, for up to three days. An older idea comes back only while it is still open.
+- The two price sources of a coin may differ by up to 0.6% over a day and 1% in the last hour, in place of 0.3% and 0.5%. The old limits left Solana without an answer.
+- A card text a little over the asked length is shown and no longer loses the whole answer. The AI is still asked for the same short texts, and no rule about promises or numbers is looser.
+- A new version of the document reaches the apps the same day and keeps the answers of that day.
+- The live check counts the answers and names a missing text as a problem.
+- The checks changed, so the track record of the ideas starts again with this version. Costs and the monthly cap are unchanged.
+
 ## 3.6.0 (2026-12-29)
 
 AI assistants can read prices from the paid API with an API key.
