@@ -350,6 +350,16 @@ def test_older_or_incomplete_contract_prices_are_not_used(tmp_path, found):
     assert mk.group_of(docs[mk.MARKETS], "energy")["credit"] == mk.CREDITS["energy"]
 
 
+def test_the_official_prices_are_saved_before_the_document_is_written(tmp_path):
+    saved = []
+
+    def write(name, doc):
+        saved.append(json.loads((tmp_path / mk.STATE_FILE).read_text(encoding="utf-8")).get("energy", {}).get("credit"))
+
+    mk.publish({}.get, write, tmp_path, {"ENERGY_DATA_KEY": "e"}, Session(), NOW, lambda line: None)
+    assert saved[0] == mk.CREDITS["energy"]
+
+
 def test_a_contract_price_without_a_change_has_no_previous():
     doc = contracts()
     del doc["markets"][0]["change_percent"]
