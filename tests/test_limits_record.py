@@ -386,6 +386,13 @@ def test_only_the_newest_three_readable_downloads_are_used():
     assert sorted(dr.stored_days(Hub(*copies), KEYS)[0]) == ["2026-06-03", "2026-06-04", "2026-06-05"]
 
 
+def test_older_copies_are_read_while_a_day_is_missing():
+    full = {f"2026-12-{day}.bin": copy_of(1) for day in (23, 24, 25)}
+    short = {"2026-12-26.bin": copy_of(2)}
+    files, _, problems = dr.stored_days(Hub(full, short, short, short), KEYS)
+    assert sorted(files) == ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"] and problems == []
+
+
 def test_a_failed_download_is_replaced_by_an_older_copy(monkeypatch):
     real = dr.downloaded
 

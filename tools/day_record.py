@@ -308,6 +308,11 @@ def made_at(body: dict) -> datetime:
     return datetime.fromisoformat(body["made"])
 
 
+def enough(copies: list[dict[str, bytes]]) -> bool:
+    days = {match[1]: name for found in copies for name in found if (match := MEMBER.fullmatch(name))}
+    return len(copies) >= KEEP_COPIES and bool(days) and not missed(days, date.fromisoformat(max(days)))
+
+
 def stored_days(hub: GitHub, keys, artifact=ARTIFACT, required=REQUIRED) -> tuple[dict[str, bytes], list[dict], list[str]]:
     files: dict[str, bytes] = {}
     records: dict[str, dict] = {}
@@ -315,7 +320,7 @@ def stored_days(hub: GitHub, keys, artifact=ARTIFACT, required=REQUIRED) -> tupl
     items = hub.get("/actions/artifacts", name=artifact, per_page=100).json()["artifacts"]
     copies: list[dict[str, bytes]] = []
     for item in sorted(items, key=itemgetter("created_at"), reverse=True):
-        if len(copies) == KEEP_COPIES:
+        if enough(copies):
             break
         run = item["workflow_run"]
         if item["expired"] or run["head_repository_id"] != run["repository_id"]:
