@@ -502,11 +502,11 @@ def call_bounded(fn, seconds: float):
     return value
 
 
-def valid_summary(text, script, source_quantities: set[str]) -> str | None:
+def valid_summary(text, script, source_quantities: set[str], limit: int = SUMMARY_MAX) -> str | None:
     if not isinstance(text, str):
         return None
     text = SPACE.sub(" ", text).strip()
-    if not text or len(text) > SUMMARY_MAX or UNSAFE.search(text):
+    if not text or len(text) > limit or UNSAFE.search(text):
         return None
     letters = ARABIC.findall(text) if script == "fa" else LATIN.findall(text)
     if not letters or len(letters) < 0.6 * sum(1 for c in text if c.isalpha()):

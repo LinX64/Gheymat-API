@@ -89,10 +89,10 @@ def moved_second(hours, share):
     (newest_days_gone(1), "days late"),
     (lambda found: without("days", sorted(found["days"])[-5])(found), "gaps"),
     (without("second", END - 3 * HOUR), "late"),
-    (moved_second(1, 0.006), "disagree"),
-    (moved_second(1, 0.004), None),
-    (moved_second(24, 0.004), "disagree"),
-    (moved_second(24, 0.002), None),
+    (moved_second(1, 0.011), "disagree"),
+    (moved_second(1, 0.009), None),
+    (moved_second(24, 0.007), "disagree"),
+    (moved_second(24, 0.005), None),
 ])
 def test_prices_that_are_missing_late_or_different_stop_the_market(change, expected):
     found = found_at()

@@ -778,3 +778,75 @@ def test_the_step_gets_the_mode_and_the_withdrawals():
     step = PUBLISH.split("- name: Invest documents\n")[1].split("- name: ")[0]
     assert "SUGGESTIONS_MODE: ${{ vars.SUGGESTIONS_MODE }}\n" in step
     assert "SUGGESTIONS_WITHDRAWN: ${{ secrets.SUGGESTIONS_WITHDRAWN }}\n" in step
+
+
+def later_day(records, **outcomes):
+    last = json.loads(json.dumps(records[-1]))
+    last |= {"day": sh.day_of(last["made"] + DAY), "made": last["made"] + DAY, "as_of": last["as_of"] + DAY, "settled": {}}
+    for market, found in last["markets"].items():
+        found.pop("idea", None)
+        found["outcome"] = outcomes.get(market, "quiet")
+    return [*records, last]
+
+
+def told(records, market, now=None):
+    now = now or records[-1]["made"] + HOUR
+    return next(row for row in analysts(records, now=now)["verdicts"] if row["market_id"] == market)
+
+
+@pytest.mark.parametrize("outcome", ["failed", "source problem", "cap", "no time"])
+def test_a_coin_without_an_answer_today_shows_its_last_one_with_its_own_day(two_days, outcome):
+    records = later_day(later_day(two_days), xrp=outcome)
+    row = told(records, "xrp")
+    assert row["state"] == "quiet" and row["chart"] and row["judged_at"] == sh.stamp(records[-2]["made"])
+    assert told(records, "btc")["judged_at"] == sh.stamp(records[-1]["made"])
+
+
+def test_an_answer_older_than_three_days_is_not_shown(two_days):
+    records = later_day(two_days)
+    for _ in range(2):
+        records = later_day(records, xrp="failed")
+    assert told(records, "xrp")["judged_at"] == sh.stamp(records[-3]["made"])
+    records = later_day(records, xrp="failed")
+    row = told(records, "xrp")
+    assert row["state"] == "failed" and row["judged_at"] == sh.stamp(records[-1]["made"])
+
+
+def test_an_older_idea_is_shown_again_only_while_it_is_open(two_days):
+    records = later_day(two_days[:1], btc="failed", eth="failed")
+    now = records[-1]["made"] + HOUR
+    assert two_days[0]["markets"]["btc"]["outcome"] == two_days[0]["markets"]["eth"]["outcome"] == "idea"
+    assert sd.last_answer(records, "btc", now, {"btc"}) is records[0]
+    assert sd.last_answer(records, "eth", now, {"btc"}) is records[1]
+
+
+@pytest.mark.parametrize("where", ["variable", "record"])
+def test_a_withdrawn_idea_does_not_come_back_as_the_last_answer(two_days, where):
+    records = later_day(two_days[:1], btc="failed")
+    ident = two_days[0]["markets"]["btc"]["idea"]["id"]
+    if where == "record":
+        records[-1]["withdrawn"] = [ident]
+    env = {**MODE, "SUGGESTIONS_WITHDRAWN": ident} if where == "variable" else MODE
+    now = records[-1]["made"] + HOUR
+    assert told(records, "btc", now)["state"] == ("idea" if where == "variable" else "failed")
+    assert next(row for row in analysts(records, env, now)["verdicts"] if row["market_id"] == "btc")["state"] == "failed"
+
+
+def test_a_stopped_method_shows_no_older_answer(two_days):
+    records = later_day(later_day(two_days), xrp="off", btc="failed")
+    records[-1]["markets"]["xrp"]["why"] = "checkpoint"
+    assert told(records, "xrp")["state"] == told(records, "btc")["state"] == "failed"
+
+
+def test_a_new_engine_keeps_the_answers_of_the_day(two_days, monkeypatch):
+    before = analysts(two_days)["verdicts"]
+    monkeypatch.setattr(sd, "ENGINE", "another")
+    assert before and analysts(two_days)["verdicts"] == before
+    assert sd.ideas_doc(two_days, LATER, MODE)["how_it_works"] == sd.HOW
+
+
+def test_a_new_layout_makes_the_document_again_the_same_day(stored, monkeypatch):
+    run_docs(stored, ON)
+    assert run_docs(stored, ON)[1] == ["suggestion documents: already made today"]
+    monkeypatch.setattr(sd, "LAYOUT", sd.LAYOUT + 1)
+    assert run_docs(stored, ON)[1] == ["suggestion documents: 2 made"]
