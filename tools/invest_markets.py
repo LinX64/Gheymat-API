@@ -22,7 +22,7 @@ INTERVALS = {"gold": 900, "forex": 3600, "forex_all": 86400, "fear_greed": 3600,
 ALL_RATES_BYTES = 20_000_000
 FETCH_SECONDS = 5
 KEPT_DAYS = 400
-METAL_MAX_AGE = timedelta(days=4)
+METAL_MAX_AGE = mk.METAL_MAX_AGE
 ENERGY_MAX_AGE = timedelta(days=14)
 FOREX_MAX_AGE = timedelta(days=7)
 MOOD_MAX_AGE = timedelta(hours=48)

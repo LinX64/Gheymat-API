@@ -122,7 +122,8 @@ def test_each_market_tells_its_series_length_and_a_missing_change_and_absent_mar
     assert code == 0
     assert "energy 1.0 h, 2 days since 2026-01-05;" in lines[1] and "forex 1.0 h, 0 days, no change" in lines[1]
     assert "absent brent; absent copper" in lines[1] and "absent brent" not in lines[0]
-    assert lines[-1].endswith("made 1.0 h ago; silver 4.0 h, no previous; copper 2.0 h)")
+    assert lines[-1].endswith("made 1.0 h ago; silver 4.0 h, no previous; copper 2.0 h; "
+                              "absent brent; absent wti; absent natgas; absent platinum; absent palladium)")
 
 
 def test_the_raw_rows_never_fail_the_check_and_odd_rows_keep_the_other_facts():

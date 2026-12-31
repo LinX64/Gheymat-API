@@ -88,3 +88,8 @@ def test_only_the_publish_loop_gets_the_signing_secret():
     assert "secrets.GHEYMAT_SIGNING_KEY" in loop
     assert publish.count("secrets.GHEYMAT_SIGNING_KEY") == 1
     assert "GHEYMAT_SIGNING_KEY" not in (ROOT / ".github/workflows/report.yml").read_text()
+
+
+def test_a_message_step_that_cannot_read_the_prices_says_so(tmp_path, capsys):
+    assert gheymat_snapshot.notify(tmp_path) == 0
+    assert capsys.readouterr().out.splitlines() == ["live-notify: failed (TypeError)", "telegram-rates: failed (TypeError)"]

@@ -235,6 +235,26 @@ def test_a_missing_metal_keeps_its_last_row(tmp_path):
     assert [(r["code"], r["price"]) for r in rows[:2]] == [("silver", 42.1), ("platinum", 1290.0)]
 
 
+def test_a_metal_that_returns_after_it_was_dropped_still_has_to_confirm_a_jump(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    run(tmp_path, docs, Session(failing=("XAG", "XPT", "XPD", "HG")), NOW + 5 * 86400)
+    assert mk.group_of(docs[mk.MARKETS], "metals") is None
+    session = Session()
+    session.scale["XAG"] = 2
+    for day, shown in ((29, False), (30, False), (31, True)):
+        session.metal_time = f"2026-12-{day}T10:00:00Z"
+        run(tmp_path, docs, session, NOW + (day - 23) * 86400)
+        assert ("silver" in metal_rows(docs)) is shown
+
+
+def test_the_document_is_emptied_when_every_group_is_too_old(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    written = run(tmp_path, docs, Session(failing=("XAG", "XPT", "XPD", "HG", "seriesid")), NOW + 40 * 86400)
+    assert written[mk.MARKETS]["groups"] == []
+
+
 def test_a_page_over_the_byte_cap_is_refused(monkeypatch):
     monkeypatch.setattr(mk, "MAX_PAGE_BYTES", 100)
     with pytest.raises(ValueError, match="too large"):
@@ -317,8 +337,31 @@ def test_history_is_capped_and_long_unseen_cars_are_dropped():
 
 def test_old_energy_data_is_refused(tmp_path):
     docs = {}
-    run(tmp_path, docs, Session(), NOW + 40 * 86400)
+    session = Session()
+    session.metal_time = "2027-02-01T10:00:00Z"
+    run(tmp_path, docs, session, NOW + 40 * 86400)
     assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == ["metals"]
+
+
+def test_a_metal_whose_source_stopped_is_dropped_after_four_days(tmp_path):
+    docs = {}
+    run(tmp_path, docs, Session())
+    session = Session(failing=("XAG",))
+    for days, codes in ((3, ["silver", "platinum", "palladium", "copper"]), (5, ["platinum", "palladium", "copper"])):
+        session.metal_time = f"2026-12-{23 + days}T10:00:00Z"
+        run(tmp_path, docs, session, NOW + days * 86400)
+        assert list(metal_rows(docs)) == codes
+
+
+@pytest.mark.parametrize("failing, days, left", [
+    (("XAG", "XPT", "XPD", "HG", "seriesid"), 5, ["energy"]), (("seriesid",), 40, ["metals"])])
+def test_a_group_whose_source_is_down_is_dropped_past_its_age(tmp_path, failing, days, left):
+    docs = {}
+    run(tmp_path, docs, Session())
+    session = Session(failing=failing)
+    session.metal_time = "2027-02-01T10:00:00Z"
+    run(tmp_path, docs, session, NOW + days * 86400)
+    assert [g["id"] for g in docs[mk.MARKETS]["groups"]] == left
 
 
 def contracts(at="2026-12-23T18:00:00Z", codes=("brent", "wti", "natgas")):

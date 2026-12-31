@@ -32,6 +32,8 @@ STEP_SECONDS = 15
 FETCH_SECONDS = 9
 SEEN_DAYS = 180
 ENERGY_MAX_AGE = timedelta(days=30)
+METAL_MAX_AGE = timedelta(days=4)
+MAX_AGE = {"energy": ENERGY_MAX_AGE, "metals": METAL_MAX_AGE}
 ENERGY_DAYS = 400
 CAR_GROUPS = {"domestic": ("45", "factory", 80), "imported": ("46", "dealer", 100)}
 CAR_RANGES = {"domestic": (2 * 10 ** 9, 3 * 10 ** 10), "imported": (3 * 10 ** 9, 10 ** 11)}
@@ -449,10 +451,15 @@ def merged(old: dict | None, fresh: dict, order, check, log) -> list[dict]:
     return groups
 
 
+def within_age(groups: list[dict], now: datetime) -> list[dict]:
+    kept = [{**g, "rows": [r for r in g["rows"] if now - parsed(r["asOf"]) <= MAX_AGE[g["id"]]]} for g in groups]
+    return [g for g in kept if g["rows"]]
+
+
 def write_cars(write, old: dict | None, groups: list[dict], stamp: str) -> None:
-    groups, photos = car_photos.attached(groups)
+    groups, photos = car_photos.attached(car_types.attached(groups))
     groups, specs_credit = car_specs.attached(groups)
-    groups, brands, popular = car_brands.attached(car_types.attached(groups))
+    groups, brands, popular = car_brands.attached(groups)
     fresh = {"specsCredit": specs_credit, "photos": photos, "brands": brands, "popularBrands": popular, "groups": groups}
     if groups and any((old or {}).get(key, type(value)()) != value for key, value in fresh.items()):
         shown = {key: value for key, value in fresh.items() if value or key != "specsCredit"}
@@ -475,15 +482,15 @@ def publish(load, write, state_dir, env=None, session=None, now: float | None = 
     jumps = state.setdefault("pending", {}).setdefault("metals", {})
     checks = {"energy": lambda new, old: checked_energy(new, old, moment),
               "metals": lambda new, old: checked_metals(new, old, jumps, moment, log)}
-    known = [group for group in (official_energy(state, markets), group_of(markets, "metals")) if group]
+    known = [group for group in (official_energy(state, markets), state.get("metals") or group_of(markets, "metals")) if group]
     groups = merged({"groups": known}, fresh, ("energy", "metals"), checks, log)
     official = group_of({"groups": groups}, "energy")
-    if official:
-        state["energy"] = official
+    if groups:
+        state.update({group["id"]: group for group in groups})
         save()
     energy = newest_energy(official, contract_energy(load(INVEST_MARKETS)))
-    groups = [*([energy] if energy else []), *(group for group in groups if group["id"] != "energy")]
-    if groups and groups != (markets or {}).get("groups"):
+    groups = within_age([*([energy] if energy else []), *(group for group in groups if group["id"] != "energy")], moment)
+    if groups != (markets or {}).get("groups", []):
         write(MARKETS, {"generatedAt": stamp, "groups": groups})
     if fresh.keys() & checks.keys():
         log("markets: " + ", ".join(f"{len(g['rows'])} {g['id']}" for g in groups))
