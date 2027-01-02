@@ -20,7 +20,9 @@ test("window edges", () => {
   assert.equal(inWindow(tehran(2026, 11, 19, 12, 59)), true);
   assert.equal(inWindow(tehran(2026, 11, 19, 13, 0)), false);
   for (let h = 0; h < 24; h++) {
-    assert.equal(inWindow(tehran(2026, 11, 20, h, 30)), h === 20 || h === 23);
+    assert.equal(inWindow(tehran(2026, 11, 20, h, 30)), [18, 20, 23].includes(h), `${h}:30`);
+    assert.equal(inWindow(tehran(2026, 11, 20, h, 0)), [3, 6, 9, 12, 15, 22].includes(h), `friday ${h}:00`);
+    assert.equal(inNightSlot(tehran(2026, 11, 19, h, 0)), [3, 6, 22].includes(h), `thursday ${h}:00`);
   }
   assert.equal(inWindow(tehran(2026, 11, 14, 7, 59)), false);
   assert.equal(inWindow(tehran(2026, 11, 14, 8, 0)), true);
@@ -279,7 +281,7 @@ test("closed just outside a night slot", async () => {
 });
 
 test("report dispatches at 01:00 and 02:00 only", async () => {
-  for (const [h, m, expected] of [[1, 0, "report-dispatched"], [2, 0, "report-dispatched"], [1, 1, "closed"], [3, 0, "closed"], [0, 0, "closed"], [2, 59, "closed"]]) {
+  for (const [h, m, expected] of [[1, 0, "report-dispatched"], [2, 0, "report-dispatched"], [1, 1, "closed"], [4, 0, "closed"], [0, 0, "closed"], [2, 59, "closed"]]) {
     const f = makeFetch([{ status: 204 }]);
     assert.equal(await tick(env, tehran(2026, 11, 20, h, m), f), expected, `${h}:${m}`);
     assert.equal(f.calls.length, expected === "closed" ? 0 : 1);
@@ -309,7 +311,7 @@ test("report dispatch errors surface", async () => {
 });
 
 test("the day record is asked for at 01:30, 03:30 and 05:30 only", async () => {
-  for (const [h, m, expected] of [[1, 30, "record-dispatched"], [3, 30, "record-dispatched"], [5, 30, "record-dispatched"], [1, 29, "closed"], [1, 31, "closed"], [2, 30, "closed"], [3, 0, "closed"], [4, 30, "closed"], [7, 30, "closed"]]) {
+  for (const [h, m, expected] of [[1, 30, "record-dispatched"], [3, 30, "record-dispatched"], [5, 30, "record-dispatched"], [1, 29, "closed"], [1, 31, "closed"], [2, 30, "closed"], [3, 5, "closed"], [4, 30, "closed"], [7, 30, "closed"]]) {
     const f = makeFetch([{ status: 204 }]);
     assert.equal(await tick(env, tehran(2026, 11, 20, h, m), f), expected, `${h}:${m}`);
     assert.equal(f.calls.length, expected === "closed" ? 0 : 1);
@@ -341,7 +343,7 @@ test("the range record is asked for at 00:30 and 06:30 only, on its own workflow
     assert.equal(f.calls[0].url, "https://api.github.com/repos/o/r/actions/workflows/range.yml/dispatches");
     assert.deepEqual(JSON.parse(f.calls[0].init.body), { ref: "ranges" });
   }
-  for (const [h, m] of [[0, 29], [0, 31], [6, 0], [6, 29], [6, 31], [12, 30], [18, 30]]) {
+  for (const [h, m] of [[0, 29], [0, 31], [6, 5], [6, 29], [6, 31], [12, 30], [19, 30]]) {
     assert.equal(await tick(env, tehran(2026, 11, 20, h, m), makeFetch([])), "closed", `${h}:${m}`);
   }
 });

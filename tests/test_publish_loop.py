@@ -558,6 +558,133 @@ def test_flush_respects_the_push_throttle():
     assert env.counts["push"] == 1
 
 
+def closed_and_open():
+    closed, opened = T0, T0 + 16 * 3600
+    assert not cadence.in_day_window(closed) and cadence.in_day_window(opened)
+    return closed, opened
+
+
+def test_news_found_after_hours_is_saved_at_the_end_of_the_run():
+    loop, env = ready_to_flush(T0 - 60)
+    env.t, _ = closed_and_open()
+    loop.news_unsaved = True
+    loop.flush()
+    assert env.counts["push"] == 1
+    assert loop.news_unsaved is False and loop.last_gh == T0
+
+
+def test_news_found_after_the_only_publish_is_saved_too():
+    loop, env = ready_to_flush(T0)
+    loop.news_unsaved = True
+    loop.flush()
+    assert env.counts["push"] == 1
+
+
+def test_news_in_open_hours_waits_for_the_normal_push():
+    loop, env = ready_to_flush(0)
+    _, env.t = closed_and_open()
+    loop.last_gh, loop.last_publish = env.t - 60, env.t
+    loop.news_unsaved = True
+    loop.flush()
+    assert env.calls == [] and loop.news_unsaved is True
+
+
+def test_a_failed_save_keeps_the_news_marked_for_the_next_run():
+    loop, env = ready_to_flush(T0 - 60)
+    env.script["push"] = 1
+    loop.news_unsaved = True
+    loop.flush()
+    assert loop.news_unsaved is True and "::warning::Final GitHub push failed" in env.lines
+
+
+def test_unsaved_news_still_needs_a_clean_feed_and_time():
+    loop, env = ready_to_flush(T0 - 60)
+    loop.news_unsaved = True
+    loop.clean = False
+    loop.flush()
+    loop.clean = True
+    loop.hard = env.t + pl.CHAIN_RESERVE + pl.FLUSH_MIN - 1
+    loop.flush()
+    assert env.calls == []
+    assert env.lines == ["::warning::News is not saved, no time left in this run"]
+
+
+def test_news_not_yet_published_is_sent_to_the_app_after_the_save():
+    loop, env = ready_to_flush(T0)
+    loop.news_unsaved = loop.force = True
+    loop.hard = env.t + pl.CHAIN_RESERVE + pl.NEWS_DEPLOY_MIN
+    loop.flush()
+    kinds = env.kinds()
+    assert kinds.index("verify") < kinds.index("push") < kinds.index("assemble") < kinds.index("verify_site") < kinds.index("deploy")
+    assert env.rmtrees.index("dist/.git") < env.rmtrees.index("site") and env.rmtrees[-1] == "site"
+
+
+def test_news_already_published_is_not_sent_again():
+    loop, env = ready_to_flush(T0 - 60)
+    loop.news_unsaved = True
+    loop.flush()
+    assert env.counts["push"] == 1 and "deploy" not in env.counts
+
+
+def test_a_normal_last_push_does_not_deploy():
+    loop, env = ready_to_flush(0)
+    loop.force = True
+    loop.flush()
+    assert env.counts["push"] == 1 and "deploy" not in env.counts
+
+
+def test_news_is_not_sent_when_time_runs_out_after_the_save():
+    loop, env = ready_to_flush(T0)
+    loop.news_unsaved = loop.force = True
+    env.durations["push"] = 1
+    loop.hard = env.t + pl.CHAIN_RESERVE + pl.NEWS_DEPLOY_MIN
+    loop.flush()
+    assert env.counts["push"] == 1 and "assemble" not in env.counts
+    assert env.lines == ["::warning::News is saved, but there was no time left to send it to the app"]
+
+
+@pytest.mark.parametrize("mirror,mode", [(False, "every"), (True, "shell")])
+def test_late_news_is_only_sent_where_the_app_reads_cloudflare(mirror, mode):
+    loop, env = ready_to_flush(T0)
+    loop.mirror, loop.pages_mode = mirror, mode
+    loop.hard = env.t
+    loop.deploy_news()
+    assert env.calls == [] and env.lines == []
+
+
+def test_a_news_step_that_was_cut_off_still_counts_as_unsaved():
+    loop, env = make(1)
+    env.script["news"] = 124
+    loop.refresh_news()
+    assert loop.news_unsaved is True
+
+
+def test_a_news_refresh_is_marked_until_a_push_or_a_restore():
+    loop, env = make(1)
+    assert loop.news_unsaved is False
+    env.outputs["news"] = "news: unchanged\n"
+    loop.refresh_news()
+    assert loop.news_unsaved is False
+    env.outputs["news"] = "news: refreshed\n"
+    loop.refresh_news()
+    assert loop.news_unsaved is True
+    assert loop.publish_github(env.t) == "ok" and loop.news_unsaved is False
+    loop.news_unsaved = True
+    loop.restore()
+    assert loop.news_unsaved is False
+
+
+def test_the_next_run_in_the_slot_saves_news_the_first_had_no_time_for():
+    env = FakeEnv()
+    first = run_loop(env, **state_environ())
+    first.serve()
+    first.news_unsaved = True
+    first.save_state()
+    second = run_loop(env, **state_environ())
+    assert second.load_state() is True
+    assert second.news_unsaved is True
+
+
 def test_knob_warnings():
     loop, env = make(1, FLOOR_SECONDS="abc", GHEYMAT_ORDER="weird", GHEYMAT_LIVE_FIRST_FROM="yesterday")
     loop.serve()

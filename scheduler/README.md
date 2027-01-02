@@ -23,8 +23,8 @@ All times are Tehran time.
 | Saturday to Wednesday 08:00-17:00 | day window |
 | Thursday 08:00-13:00 | day window |
 | Friday | day window off |
-| 20:30 and 23:30, every day | short run, 5 minutes (:00 to :04:59) |
-| 12:00, Friday only | short run, 5 minutes |
+| 03:00, 06:00, 18:30, 20:30, 22:00 and 23:30, every day | short run, 5 minutes (:00 to :04:59) |
+| 09:00, 12:00 and 15:00, Friday only | short run, 5 minutes |
 | 00:30 | range record dispatch |
 | 01:00 | report dispatch |
 | 01:30 | day record dispatch |

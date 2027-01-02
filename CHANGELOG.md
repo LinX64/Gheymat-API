@@ -6,6 +6,14 @@ Photos in messages, for a coming iPhone version. The code is on `master` with 3.
 
 - `POST /v1/account/message` of the mail service emails a signed-in person's message with 1 to 3 photos to support. It has its own daily limits.
 
+## 3.10.0 (2027-01-02)
+
+More updates after hours, and news that stays. No client changes needed.
+
+- Short publish runs also at 03:00, 06:00, 18:30 and 22:00 Tehran every day, and at 09:00 and 15:00 on Fridays. The new times take effect with the next scheduler deploy.
+- News found in a short run is saved at the end of that run. Before, the next short run started from an older copy and lost it. When no publish followed the news, it is also sent to the app.
+- A story on topic ranks higher while it is new: up to 2 extra points that fade over 6 hours. The ranking version is 4.
+
 ## 3.9.0 (2026-12-31)
 
 Every car has a picture. Installed apps keep working and need no update.

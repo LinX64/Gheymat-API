@@ -1117,8 +1117,8 @@ def test_ties_break_by_newer_first_then_id():
     assert [c["id"] for c in news.choose(fresh, same)] == [fresh[1]["id"]]
 
 
-def test_ranking_version_is_three():
-    assert news.RANKING_VERSION == 3
+def test_ranking_version_is_four():
+    assert news.RANKING_VERSION == 4
 
 
 def test_source_cut_keeps_the_best_scored_stories_not_the_newest():
@@ -1178,7 +1178,22 @@ def test_cheap_is_not_a_currency_but_currency_words_with_plural_still_match():
 
 def test_category_prior_applies_only_with_hits():
     assert news.score_of(0, "fx", NOW, NOW) == pytest.approx(1.0)
-    assert news.score_of(1, "fx", NOW, NOW) == pytest.approx(3.5)
+    assert news.score_of(1, "fx", NOW, NOW) == pytest.approx(5.5)
+
+
+@pytest.mark.parametrize("hours,expected", [(-0.1, 5.5), (3, 4.4375), (6, 3.375), (24, 3.0), (48, 2.5)])
+def test_a_story_on_topic_gains_up_to_two_points_that_fade_over_six_hours(hours, expected):
+    assert news.score_of(1, "fx", NOW - timedelta(hours=hours), NOW) == pytest.approx(expected)
+
+
+def test_freshness_adds_nothing_to_a_story_off_topic():
+    assert news.score_of(0, "fx", NOW - timedelta(hours=3), NOW) == pytest.approx(1 - 3 / 48)
+
+
+def test_a_breaking_story_ranks_above_older_stories_with_as_many_matches():
+    breaking = news.score_of(3, "politics", NOW - timedelta(minutes=30), NOW)
+    assert breaking > news.score_of(4, "fx", NOW - timedelta(hours=12), NOW)
+    assert news.score_of(1, "politics", NOW - timedelta(minutes=30), NOW) < news.score_of(4, "fx", NOW - timedelta(hours=12), NOW)
 
 
 def test_extra_sources_are_appended_and_deduplicated_by_url():
