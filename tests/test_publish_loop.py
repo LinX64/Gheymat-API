@@ -606,6 +606,61 @@ def test_unsaved_news_still_needs_a_clean_feed_and_time():
     loop.hard = env.t + pl.CHAIN_RESERVE + pl.FLUSH_MIN - 1
     loop.flush()
     assert env.calls == []
+    assert env.lines == ["::warning::News is not saved, no time left in this run"]
+
+
+def test_news_not_yet_published_is_sent_to_the_app_after_the_save():
+    loop, env = ready_to_flush(T0)
+    loop.news_unsaved = loop.force = True
+    loop.hard = env.t + pl.CHAIN_RESERVE + pl.NEWS_DEPLOY_MIN
+    loop.flush()
+    kinds = env.kinds()
+    assert kinds.index("verify") < kinds.index("push") < kinds.index("assemble") < kinds.index("verify_site") < kinds.index("deploy")
+    assert env.rmtrees.index("dist/.git") < env.rmtrees.index("site") and env.rmtrees[-1] == "site"
+
+
+def test_news_already_published_is_not_sent_again():
+    loop, env = ready_to_flush(T0 - 60)
+    loop.news_unsaved = True
+    loop.flush()
+    assert env.counts["push"] == 1 and "deploy" not in env.counts
+
+
+def test_a_normal_last_push_does_not_deploy():
+    loop, env = ready_to_flush(0)
+    loop.force = True
+    loop.flush()
+    assert env.counts["push"] == 1 and "deploy" not in env.counts
+
+
+def test_news_is_not_sent_when_time_runs_out_after_the_save():
+    loop, env = ready_to_flush(T0)
+    loop.news_unsaved = loop.force = True
+    env.durations["push"] = 1
+    loop.hard = env.t + pl.CHAIN_RESERVE + pl.NEWS_DEPLOY_MIN
+    loop.flush()
+    assert env.counts["push"] == 1 and "assemble" not in env.counts
+    assert env.lines == ["::warning::News is saved, but there was no time left to send it to the app"]
+
+
+def test_news_goes_to_the_feed_store_too(monkeypatch):
+    loop, env = ready_to_flush(T0)
+    sent = []
+    monkeypatch.setattr(loop, "sync_store", lambda *args: sent.append(args))
+    loop.mirror, loop.store_mode = False, "on"
+    loop.deploy_news()
+    assert sent == [(T0, True, True)] and "deploy" not in env.counts
+    loop.store_mode = "off"
+    env.calls.clear()
+    loop.deploy_news()
+    assert env.calls == []
+
+
+def test_a_news_step_that_was_cut_off_still_counts_as_unsaved():
+    loop, env = make(1)
+    env.script["news"] = 124
+    loop.refresh_news()
+    assert loop.news_unsaved is True
 
 
 def test_a_news_refresh_is_marked_until_a_push_or_a_restore():

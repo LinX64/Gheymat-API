@@ -5,7 +5,7 @@
 More updates after hours, and news that stays. No client changes needed.
 
 - Short publish runs also at 03:00, 06:00, 18:30 and 22:00 Tehran every day, and at 09:00 and 15:00 on Fridays. The new times take effect with the next scheduler deploy.
-- News found in a short run is saved at the end of that run. Before, the next short run started from an older copy and lost it.
+- News found in a short run is saved at the end of that run. Before, the next short run started from an older copy and lost it. When no publish followed the news, it is also sent to the app.
 - A story on topic ranks higher while it is new: up to 2 extra points that fade over 6 hours. The ranking version is 4.
 
 Photos in messages, for a coming iPhone version. The code is on `master` with 3.8.0, but the mail service is deployed by hand and is not deployed yet.
