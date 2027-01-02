@@ -75,6 +75,7 @@ STATE_FIELDS = (
     "have_dist",
     "fresh_restore",
     "slow_pending",
+    "news_unsaved",
 )
 ALERT_PAGES = "Feed: Cloudflare deploy failing"
 ALERT_STORE = "Feed: store failing"
@@ -268,6 +269,7 @@ class Loop:
     fresh_restore = True
     force_slow = False
     slow_pending = False
+    news_unsaved = False
     floor_seconds = 90
     order = "default"
     started = 0
@@ -604,6 +606,7 @@ class Loop:
             self.have_dist = True
             self.fresh_restore = True
             self.want_fetch = False
+            self.news_unsaved = False
             if not self.seeded:
                 code, output = self.env.run(["git", "log", "-1", "--format=%ct", "FETCH_HEAD"], env=env, timeout=self.bounded(None))
                 text = output.strip()
@@ -774,6 +777,7 @@ class Loop:
             self.gh_failures = 0
             self.alerted.discard(ALERT_BUILD)
             self.last_gh = now
+            self.news_unsaved = False
             self.say(f"#{self.iteration} published {self.clock(self.env.now())}")
             return "ok"
         self.failures += 1
@@ -834,6 +838,7 @@ class Loop:
         if "news: refreshed" in output.splitlines():
             self.force = True
             self.force_slow = True
+            self.news_unsaved = True
             self.say(f"#{self.iteration} news refreshed")
 
     def publish_channels(self, now, build_seconds):
@@ -976,9 +981,11 @@ class Loop:
         return True
 
     def flush(self):
-        if not (self.clean and self.have_dist and self.last_gh < self.last_publish):
+        now = self.env.now()
+        keep_news = self.news_unsaved and not cadence.in_day_window(now)
+        if not (self.clean and self.have_dist and (keep_news or self.last_gh < self.last_publish)):
             return
-        if self.env.now() - self.last_gh < GITHUB_PUSH_SPACING:
+        if not keep_news and now - self.last_gh < GITHUB_PUSH_SPACING:
             return
         left = self.time_left()
         if left is not None and left < FLUSH_MIN:
@@ -988,6 +995,7 @@ class Loop:
         )
         if verified and self.push_pages("Publish final"):
             self.last_gh = self.env.now()
+            self.news_unsaved = False
         else:
             self.say("::warning::Final GitHub push failed")
         self.env.rmtree("dist/.git")
