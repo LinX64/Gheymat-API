@@ -643,17 +643,13 @@ def test_news_is_not_sent_when_time_runs_out_after_the_save():
     assert env.lines == ["::warning::News is saved, but there was no time left to send it to the app"]
 
 
-def test_news_goes_to_the_feed_store_too(monkeypatch):
+@pytest.mark.parametrize("mirror,mode", [(False, "every"), (True, "shell")])
+def test_late_news_is_only_sent_where_the_app_reads_cloudflare(mirror, mode):
     loop, env = ready_to_flush(T0)
-    sent = []
-    monkeypatch.setattr(loop, "sync_store", lambda *args: sent.append(args))
-    loop.mirror, loop.store_mode = False, "on"
+    loop.mirror, loop.pages_mode = mirror, mode
+    loop.hard = env.t
     loop.deploy_news()
-    assert sent == [(T0, True, True)] and "deploy" not in env.counts
-    loop.store_mode = "off"
-    env.calls.clear()
-    loop.deploy_news()
-    assert env.calls == []
+    assert env.calls == [] and env.lines == []
 
 
 def test_a_news_step_that_was_cut_off_still_counts_as_unsaved():

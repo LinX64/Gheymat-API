@@ -983,19 +983,15 @@ class Loop:
         return True
 
     def deploy_news(self):
+        if not (self.mirror and self.pages_mode == "every"):
+            return
         left = self.time_left()
         if left is not None and left < NEWS_DEPLOY_MIN:
             self.say("::warning::News is saved, but there was no time left to send it to the app")
             return
         now = self.env.now()
-        pages = self.mirror and self.pages_mode == "every"
-        if not pages and not self.store_active():
-            return
         ready, log = self.assemble_site()
-        if pages:
-            self.deploy_cloudflare(now, 0, ready, log)
-        if self.store_active():
-            self.sync_store(now, True, ready)
+        self.deploy_cloudflare(now, 0, ready, log)
         self.env.rmtree("site")
 
     def flush(self):
