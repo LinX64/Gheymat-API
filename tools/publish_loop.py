@@ -45,6 +45,7 @@ ITERATION_MIN = 60
 INSTALL_CAP = 60
 TOOL_CHECK_CAP = 30
 FLUSH_MIN = 20
+NEWS_DEPLOY_MIN = 20
 NEWS_MIN_SECONDS = 40
 SLOW_MIN_SECONDS = 125
 DEPLOY_CAP = 90
@@ -75,6 +76,7 @@ STATE_FIELDS = (
     "have_dist",
     "fresh_restore",
     "slow_pending",
+    "news_unsaved",
 )
 ALERT_PAGES = "Feed: Cloudflare deploy failing"
 ALERT_STORE = "Feed: store failing"
@@ -268,6 +270,7 @@ class Loop:
     fresh_restore = True
     force_slow = False
     slow_pending = False
+    news_unsaved = False
     floor_seconds = 90
     order = "default"
     started = 0
@@ -604,6 +607,7 @@ class Loop:
             self.have_dist = True
             self.fresh_restore = True
             self.want_fetch = False
+            self.news_unsaved = False
             if not self.seeded:
                 code, output = self.env.run(["git", "log", "-1", "--format=%ct", "FETCH_HEAD"], env=env, timeout=self.bounded(None))
                 text = output.strip()
@@ -774,6 +778,7 @@ class Loop:
             self.gh_failures = 0
             self.alerted.discard(ALERT_BUILD)
             self.last_gh = now
+            self.news_unsaved = False
             self.say(f"#{self.iteration} published {self.clock(self.env.now())}")
             return "ok"
         self.failures += 1
@@ -828,12 +833,14 @@ class Loop:
         )
         if code != 0:
             self.say(f"::warning::#{self.iteration} news step exit {code}")
+            self.news_unsaved = True
         for line in output.splitlines():
             if line.startswith(NEWS_LOG_PREFIXES):
                 self.say(line)
         if "news: refreshed" in output.splitlines():
             self.force = True
             self.force_slow = True
+            self.news_unsaved = True
             self.say(f"#{self.iteration} news refreshed")
 
     def publish_channels(self, now, build_seconds):
@@ -975,22 +982,42 @@ class Loop:
             return False
         return True
 
-    def flush(self):
-        if not (self.clean and self.have_dist and self.last_gh < self.last_publish):
+    def deploy_news(self):
+        if not (self.mirror and self.pages_mode == "every"):
             return
-        if self.env.now() - self.last_gh < GITHUB_PUSH_SPACING:
+        left = self.time_left()
+        if left is not None and left < NEWS_DEPLOY_MIN:
+            self.say("::warning::News is saved, but there was no time left to send it to the app")
+            return
+        now = self.env.now()
+        ready, log = self.assemble_site()
+        self.deploy_cloudflare(now, 0, ready, log)
+        self.env.rmtree("site")
+
+    def flush(self):
+        now = self.env.now()
+        keep_news = self.news_unsaved and not cadence.in_day_window(now)
+        if not (self.clean and self.have_dist and (keep_news or self.last_gh < self.last_publish)):
+            return
+        if not keep_news and now - self.last_gh < GITHUB_PUSH_SPACING:
             return
         left = self.time_left()
         if left is not None and left < FLUSH_MIN:
+            if keep_news:
+                self.say("::warning::News is not saved, no time left in this run")
             return
         verified = (
             self.env.run([self.python, VERIFY, "dist"], env=self.child_env("GHEYMAT_PAYLOAD_KEY"), timeout=self.bounded(None))[0] == 0
         )
-        if verified and self.push_pages("Publish final"):
-            self.last_gh = self.env.now()
-        else:
-            self.say("::warning::Final GitHub push failed")
+        pushed = verified and self.push_pages("Publish final")
         self.env.rmtree("dist/.git")
+        if not pushed:
+            self.say("::warning::Final GitHub push failed")
+            return
+        self.last_gh = self.env.now()
+        self.news_unsaved = False
+        if keep_news and self.force:
+            self.deploy_news()
 
     def state_path(self):
         directory = self.environ.get("GHEYMAT_STATE_DIR", "")

@@ -20,8 +20,8 @@ FRIDAY, THURSDAY = 4, 3
 WINDOW_START = 8
 WINDOW_END = 17
 WINDOW_DAYS = (5, 6, 0, 1, 2, 3)
-NIGHT_SLOTS = ((20, 30), (23, 30))
-FRIDAY_SLOTS = ((12, 0),)
+NIGHT_SLOTS = ((3, 0), (6, 0), (18, 30), (20, 30), (22, 0), (23, 30))
+FRIDAY_SLOTS = ((9, 0), (12, 0), (15, 0))
 NIGHT_SLOT_MINUTES = 5
 
 

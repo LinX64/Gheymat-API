@@ -148,7 +148,11 @@ def test_window_closed_friday(clock):
 @pytest.mark.parametrize("clock,expected", [
     ("20:29", False), ("20:30", True), ("20:34", True), ("20:35", False),
     ("23:29", False), ("23:30", True), ("23:34", True), ("23:35", False),
-    ("22:00", False),
+    ("02:59", False), ("03:00", True), ("03:04", True), ("03:05", False),
+    ("05:59", False), ("06:00", True), ("06:04", True), ("06:05", False),
+    ("18:29", False), ("18:30", True), ("18:34", True), ("18:35", False),
+    ("21:59", False), ("22:00", True), ("22:04", True), ("22:05", False),
+    ("01:00", False), ("02:00", False), ("19:30", False),
 ])
 def test_night_slots_open_every_day(day, clock, expected):
     assert c.in_window(epoch(day, clock)) is expected
@@ -167,9 +171,9 @@ def test_next_day_open_ignores_night_slots():
 
 
 def test_next_night_start():
-    assert c.next_night_start(epoch("friday", "13:00")) == epoch("friday", "20:30")
-    assert c.next_night_start(epoch("friday", "20:30")) == epoch("friday", "23:30")
-    assert c.next_night_start(epoch("friday", "23:40")) == epoch("friday", "20:30") + 86400
+    assert c.next_night_start(epoch("friday", "13:00")) == epoch("friday", "15:00")
+    assert c.next_night_start(epoch("friday", "20:30")) == epoch("friday", "22:00")
+    assert c.next_night_start(epoch("friday", "23:40")) == epoch("friday", "03:00") + 86400
 
 
 def test_night_slot_tier_is_night_or_mid_as_before():
@@ -178,8 +182,10 @@ def test_night_slot_tier_is_night_or_mid_as_before():
 
 
 @pytest.mark.parametrize("day", SAT_TO_WED + ["thursday"])
-def test_noon_slot_is_friday_only(day):
-    assert c.in_night_slot(epoch(day, "12:00")) is False
+@pytest.mark.parametrize("clock", ["09:00", "12:00", "15:00"])
+def test_friday_slots_are_friday_only(day, clock):
+    assert c.in_night_slot(epoch(day, clock)) is False
+    assert c.in_night_slot(epoch("friday", clock)) is True
 
 
 @pytest.mark.parametrize("clock,expected", [
@@ -191,17 +197,17 @@ def test_friday_noon_slot_edges(clock, expected):
 
 
 def test_friday_noon_slot_has_night_slot_length():
-    assert c.FRIDAY_SLOTS == ((12, 0),)
+    assert c.FRIDAY_SLOTS == ((9, 0), (12, 0), (15, 0))
     start = epoch("friday", "12:00")
     assert c.in_night_slot(start + c.NIGHT_SLOT_MINUTES * 60 - 1) is True
     assert c.in_night_slot(start + c.NIGHT_SLOT_MINUTES * 60) is False
 
 
 def test_next_night_start_includes_friday_noon():
-    assert c.next_night_start(epoch("friday", "08:00")) == epoch("friday", "12:00")
-    assert c.next_night_start(epoch("friday", "12:00")) == epoch("friday", "20:30")
-    assert c.next_night_start(epoch("thursday", "23:40")) == epoch("friday", "12:00")
-    assert c.next_night_start(epoch("saturday", "10:00")) == epoch("saturday", "20:30")
+    assert c.next_night_start(epoch("friday", "08:00")) == epoch("friday", "09:00")
+    assert c.next_night_start(epoch("friday", "12:00")) == epoch("friday", "15:00")
+    assert c.next_night_start(epoch("thursday", "23:40")) == epoch("friday", "03:00")
+    assert c.next_night_start(epoch("saturday", "10:00")) == epoch("saturday", "18:30")
 
 
 def test_saturday_evening_slot_is_mid_tier():

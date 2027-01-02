@@ -41,7 +41,7 @@ MODEL_WORKERS = 4
 MEMO_SECONDS = 6 * 3600
 MEMO_FILE = "news_failed.json"
 FEED_DEADLINE_SECONDS = 12.0
-RANKING_VERSION = 3
+RANKING_VERSION = 4
 HEALTH_FILE = "news_health.json"
 HEALTH_HOUR = 12
 SUMMARY_MAX = 140
@@ -55,6 +55,8 @@ CATEGORIES = ("fx", "gold", "oil", "sanctions", "politics", "economy", "general"
 CATEGORY_PRIOR = {"fx": 1.5, "gold": 1.5, "oil": 1.5, "sanctions": 1.5, "economy": 1.0, "politics": 0.5, "general": 0.0}
 TOPICS = ("fx", "gold", "oil", "sanctions", "politics")
 MAX_HITS = 4
+FRESH_BONUS = 2.0
+FRESH_FOR = timedelta(hours=6)
 MAX_CONSECUTIVE_API_ERRORS = 3
 NEAR_DUPLICATE = 0.85
 TAGS_ENABLED = True
@@ -340,9 +342,12 @@ def lexicon_topics(text: str) -> tuple[list[str], int]:
 
 
 def score_of(hits: int, category: str, published: datetime, now: datetime) -> float:
-    age = max(0.0, (now - published).total_seconds()) / WINDOW.total_seconds()
-    prior = CATEGORY_PRIOR.get(category, 0.0) if hits > 0 else 0.0
-    return min(hits, MAX_HITS) + prior + max(0.0, 1.0 - age)
+    age = max(timedelta(0), now - published)
+    recency = max(0.0, 1.0 - age / WINDOW)
+    if hits <= 0:
+        return recency
+    fresh = FRESH_BONUS * max(0.0, 1.0 - age / FRESH_FOR)
+    return min(hits, MAX_HITS) + CATEGORY_PRIOR.get(category, 0.0) + recency + fresh
 
 
 def text_of(node, *names: str) -> str:
